@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app",
+    "crates/browser-core",
+    "crates/browser-domain",
+    "crates/browser-engine",
+    "crates/browser-engine-wry",
+    "crates/mcp-server",
+    "crates/page-bridge",
+    "crates/persistence",
+    "crates/snapshot",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
