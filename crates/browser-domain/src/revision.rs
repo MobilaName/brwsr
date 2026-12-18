@@ -1,5 +1,7 @@
 //! Document revisions and the tab-scoped element handles bound to them.
 
+use serde::{Deserialize, Serialize};
+
 use crate::ids::{ElementId, TabId};
 
 /// Monotonic revision of a tab's document.
@@ -37,6 +39,26 @@ impl DocumentRevision {
 impl From<DocumentRevision> for u64 {
     fn from(revision: DocumentRevision) -> u64 {
         revision.value()
+    }
+}
+
+/// Serializes as the raw revision number: the `document_revision` field of
+/// `page_snapshot` responses is a JSON number (MCP_SPEC.md §4).
+impl Serialize for DocumentRevision {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentRevision {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = u64::deserialize(deserializer)?;
+        if value == 0 {
+            return Err(serde::de::Error::custom(
+                "document_revision must be at least 1",
+            ));
+        }
+        Ok(DocumentRevision(value))
     }
 }
 
@@ -101,5 +123,19 @@ mod tests {
     fn u64_conversion_exposes_the_raw_number() {
         assert_eq!(u64::from(DocumentRevision::first()), 1);
         assert_eq!(u64::from(DocumentRevision::first().next()), 2);
+    }
+
+    #[test]
+    fn serde_serializes_as_the_raw_number_and_rejects_zero() {
+        assert_eq!(
+            serde_json::to_string(&DocumentRevision::first()).expect("revision json"),
+            "1"
+        );
+        let back: DocumentRevision = serde_json::from_str("2").expect("revision back");
+        assert_eq!(back, DocumentRevision::first().next());
+        assert!(
+            serde_json::from_str::<DocumentRevision>("0").is_err(),
+            "zero is not a valid revision"
+        );
     }
 }

@@ -13,7 +13,7 @@ Legend: each task = one fresh dev agent session; TDD at the public boundary; the
 
 - [x] **T3. browser-domain: IDs & revisions**
 - [x] **T4. browser-domain: errors & capabilities** — `BrowserError` mapping 1:1 to the 12 MCP_SPEC §5 error codes; `EngineCapabilities` set. AC: table-tested mapping; no paths/stack traces in `Display`. (S)
-- [ ] **T5. browser-domain: snapshot model, limits, URL policy** — `Snapshot`/`SnapshotElement`, `SnapshotLimits`/`ScreenshotLimits`/`RequestLimits` (validated ctors), `UrlPolicy` (http/https allowed; file:/custom denied by default). AC: snapshot JSON matches MCP_SPEC §4; URL policy accepts/rejects per SECURITY §4. (M)
+- [x] **T5. browser-domain: snapshot model, limits, URL policy** — `Snapshot`/`SnapshotElement`, `SnapshotLimits`/`ScreenshotLimits`/`RequestLimits` (validated ctors), `UrlPolicy` (http/https allowed; file:/custom denied by default). AC: snapshot JSON matches MCP_SPEC §4; URL policy accepts/rejects per SECURITY §4. (M)
 - [ ] **T6. persistence: db + migrations + settings (+ADR-009)** — `rusqlite` `Db`, `PRAGMA user_version` migrations, typed settings repo. AC: idempotent migrations on `tempfile`; DECISIONS.md ADR-009 written; no secret columns. (M)
 - [ ] **T7. persistence: profiles & MCP endpoint metadata repos** — `profiles` table + repo; MCP endpoint metadata (enabled, port policy, token_file *path only*). AC: duplicate profile names typed-error; test asserts no token column. (S/M)
 - [ ] **T8. page-bridge: bridge protocol (Rust)** — versioned `BridgeMessage`/`BridgeRequest`/`BridgeResponse` schema (snapshot request, interaction ops, events) with strict serde + `deny_unknown_fields`. AC: round-trip and malformed-message rejection tests; protocol version field. (S/M)

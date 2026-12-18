@@ -37,37 +37,58 @@ pub enum Capability {
     /// Read and write supported cookies, where the platform permits.
     Cookies,
     /// Manage downloads, where supported.
+    /// Manage downloads, where supported.
     Downloads,
 }
 
 impl Capability {
+    /// Number of capabilities; also the discriminant one past the last.
+    pub const COUNT: usize = 9;
+}
+/// The single source of truth for the capability vocabulary: each
+/// capability paired with its stable wire name, in canonical
+/// (declaration) order. `ALL`, `WIRE_NAMES`, `name`, and the serde
+/// implementations all derive from this table.
+const WIRE: [(Capability, &str); Capability::COUNT] = [
+    (Capability::Tabs, "tabs"),
+    (Capability::Navigation, "navigation"),
+    (Capability::State, "state"),
+    (Capability::BridgeScript, "bridge_script"),
+    (Capability::Snapshot, "snapshot"),
+    (Capability::Input, "input"),
+    (Capability::Screenshot, "screenshot"),
+    (Capability::Cookies, "cookies"),
+    (Capability::Downloads, "downloads"),
+];
+/// [`EngineCapabilities`].
+const _: () = {
+    let mut i = 0;
+    while i < Capability::COUNT {
+        assert!(
+            WIRE[i].0 as usize == i,
+            "WIRE order must match discriminants"
+        );
+        i += 1;
+    }
+};
+impl Capability {
     /// All capabilities, in canonical (declaration) order.
-    pub const ALL: [Capability; 9] = [
-        Capability::Tabs,
-        Capability::Navigation,
-        Capability::State,
-        Capability::BridgeScript,
-        Capability::Snapshot,
-        Capability::Input,
-        Capability::Screenshot,
-        Capability::Cookies,
-        Capability::Downloads,
+    pub const ALL: [Capability; Capability::COUNT] = [
+        WIRE[0].0, WIRE[1].0, WIRE[2].0, WIRE[3].0, WIRE[4].0, WIRE[5].0, WIRE[6].0, WIRE[7].0,
+        WIRE[8].0,
     ];
 
     /// The stable wire name, used for serialization and `Display`.
     pub const fn name(self) -> &'static str {
-        match self {
-            Capability::Tabs => "tabs",
-            Capability::Navigation => "navigation",
-            Capability::State => "state",
-            Capability::BridgeScript => "bridge_script",
-            Capability::Snapshot => "snapshot",
-            Capability::Input => "input",
-            Capability::Screenshot => "screenshot",
-            Capability::Cookies => "cookies",
-            Capability::Downloads => "downloads",
-        }
+        WIRE[self as usize].1
     }
+
+    /// Wire names for serde's unknown-variant message, derived from
+    /// [`WIRE`]. Private because it only feeds the serde error text.
+    const WIRE_NAMES: [&'static str; Capability::COUNT] = [
+        WIRE[0].1, WIRE[1].1, WIRE[2].1, WIRE[3].1, WIRE[4].1, WIRE[5].1, WIRE[6].1, WIRE[7].1,
+        WIRE[8].1,
+    ];
 }
 
 impl fmt::Display for Capability {
@@ -85,27 +106,11 @@ impl Serialize for Capability {
 impl<'de> Deserialize<'de> for Capability {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        Capability::ALL
-            .into_iter()
-            .find(|c| c.name() == text)
+        WIRE.iter()
+            .find(|(_, name)| *name == text)
+            .map(|(cap, _)| *cap)
             .ok_or_else(|| D::Error::unknown_variant(&text, &Self::WIRE_NAMES))
     }
-}
-
-impl Capability {
-    /// Wire names for serde's unknown-variant message. Private because it
-    /// only feeds the serde error text.
-    const WIRE_NAMES: [&'static str; 9] = [
-        "tabs",
-        "navigation",
-        "state",
-        "bridge_script",
-        "snapshot",
-        "input",
-        "screenshot",
-        "cookies",
-        "downloads",
-    ];
 }
 
 /// A set of capabilities declared by an engine.
@@ -135,13 +140,13 @@ impl EngineCapabilities {
 
     /// Returns a copy of this set with `cap` added (idempotent).
     pub const fn with(mut self, cap: Capability) -> Self {
-        self.bits |= 1 << (cap as u16);
+        self.bits |= Self::bit(cap);
         self
     }
 
     /// Whether `cap` was declared.
     pub const fn has(self, cap: Capability) -> bool {
-        (self.bits >> (cap as u16)) & 1 == 1
+        self.bits & Self::bit(cap) != 0
     }
 
     /// The declared capabilities, in canonical order.
@@ -149,10 +154,11 @@ impl EngineCapabilities {
         let bits = self.bits;
         Capability::ALL
             .into_iter()
-            .filter(move |cap| (bits >> (*cap as u16)) & 1 == 1)
+            .filter(move |cap| bits & Self::bit(*cap) != 0)
     }
 
-    fn bit(cap: Capability) -> u16 {
+    /// The single bit for `cap` in the set's storage.
+    const fn bit(cap: Capability) -> u16 {
         1 << (cap as u16)
     }
 }

@@ -1,10 +1,24 @@
 //! Random sources used to mint opaque identifiers.
+//!
+//! Production uses [`OsRandom`]: OS cryptographic randomness via
+//! `getrandom`, retried up to [`OS_RETRIES`] times. If every retry
+//! fails, the source degrades to mixed local entropy (clock, address,
+//! counter through SplitMix64) — weaker, but IDs remain opaque handles
+//! rather than secrets, so a panic would be worse.
+//!
+//! The degradation is never silent to callers: the first time the
+//! fallback runs, a process-wide flag is set and stays set. Read it
+//! with [`OsRandom::fallback_used`]. No entropy bytes or failure
+//! details are logged — the flag is a boolean, nothing more.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many times [`OsRandom`] retries the OS RNG before falling back.
 const OS_RETRIES: u8 = 8;
+
+/// Set once any [`OsRandom`] fill took the local-entropy fallback.
+static FALLBACK_USED: AtomicBool = AtomicBool::new(false);
 
 /// Fills buffers with the bytes used to mint opaque IDs.
 pub trait RandomSource {
@@ -15,10 +29,38 @@ pub trait RandomSource {
 /// Production source: OS cryptographic randomness via `getrandom`.
 pub struct OsRandom;
 
+impl OsRandom {
+    /// Whether any [`OsRandom`] fill in this process had to fall back
+    /// to the weaker local-entropy path because the OS RNG failed.
+    ///
+    /// Once `true` it stays `true` for the process lifetime. Callers
+    /// (e.g. the `browser_status` tool or diagnostics surfaces) may
+    /// surface this as degraded entropy; the flag carries no secret
+    /// material by construction.
+    pub fn fallback_used() -> bool {
+        FALLBACK_USED.load(Ordering::Relaxed)
+    }
+}
+
 impl RandomSource for OsRandom {
     fn fill_bytes(&mut self, dest: &mut [u8]) {
+        // The OS attempt is a seam: production calls `getrandom::fill`
+        // over the process-wide flag; tests inject a failing source and
+        // a local flag to exercise the fallback path deterministically
+        // without touching shared state.
+        Self::fill_via(dest, &FALLBACK_USED, |buf| getrandom::fill(buf).is_ok());
+    }
+}
+
+impl OsRandom {
+    /// Fills `dest`, trying `os_fill` up to [`OS_RETRIES`] times before
+    /// recording the fallback in `flag` and mixing local entropy.
+    fn fill_via<F>(dest: &mut [u8], flag: &AtomicBool, os_fill: F)
+    where
+        F: Fn(&mut [u8]) -> bool,
+    {
         for _ in 0..OS_RETRIES {
-            if getrandom::fill(dest).is_ok() {
+            if os_fill(dest) {
                 return;
             }
         }
@@ -26,6 +68,7 @@ impl RandomSource for OsRandom {
         // not secrets, so we fall back to mixed local entropy instead of
         // panicking. Documented limitation: the fallback is only as
         // unpredictable as this host's clocks, addresses, and counter.
+        flag.store(true, Ordering::Relaxed);
         let mut state = fallback_state();
         for chunk in dest.chunks_mut(8) {
             let z = splitmix64(&mut state);
@@ -129,5 +172,43 @@ mod tests {
         assert!(tab.to_string().parse::<TabId>().is_ok());
         assert!(element.to_string().parse::<ElementId>().is_ok());
         assert_ne!(TabId::generate(&mut rng), tab);
+    }
+
+    #[test]
+    fn failing_os_rng_sets_the_fallback_flag_and_still_fills() {
+        // A stubbed OS source that never succeeds: the fill must still
+        // complete with non-zero bytes and the flag must be observable
+        // and sticky. Uses a local flag so parallel tests stay isolated.
+        let flag = AtomicBool::new(false);
+        assert!(!flag.load(Ordering::Relaxed), "flag starts clear");
+
+        let mut dest = [0u8; 16];
+        OsRandom::fill_via(&mut dest, &flag, |_| false);
+        assert!(
+            dest.iter().any(|b| *b != 0),
+            "fallback must still fill the buffer"
+        );
+        assert!(flag.load(Ordering::Relaxed), "flag is set after fallback");
+
+        // Sticky: a later successful fill does not clear it.
+        let mut ok = [0u8; 16];
+        OsRandom::fill_via(&mut ok, &flag, |buf| {
+            buf.fill(7);
+            true
+        });
+        assert!(ok.iter().all(|b| *b == 7));
+        assert!(flag.load(Ordering::Relaxed), "flag stays set once tripped");
+    }
+
+    #[test]
+    fn successful_os_rng_keeps_the_fallback_flag_clear() {
+        let flag = AtomicBool::new(false);
+        let mut dest = [0u8; 16];
+        OsRandom::fill_via(&mut dest, &flag, |buf| {
+            buf.fill(9);
+            true
+        });
+        assert!(dest.iter().all(|b| *b == 9));
+        assert!(!OsRandom::fallback_used());
     }
 }
