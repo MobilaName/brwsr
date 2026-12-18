@@ -20,7 +20,7 @@ use std::str::FromStr;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::error::DomainError;
+use crate::error::BrowserError;
 use crate::random::RandomSource;
 
 /// Number of lowercase hex digits after the ID prefix.
@@ -63,10 +63,10 @@ macro_rules! opaque_id {
             }
 
             /// Parses the prefixed 16-hex-digit string, failing with a typed
-            /// [`DomainError::InvalidId`] on wrong prefix, wrong length, or
-            /// non-hex characters.
-            pub fn parse(s: &str) -> Result<Self, DomainError> {
-                let bad = || DomainError::InvalidId { value: s.to_owned() };
+            /// [`BrowserError::InvalidArgument`] on wrong prefix, wrong
+            /// length, or non-hex characters.
+            pub fn parse(s: &str) -> Result<Self, BrowserError> {
+                let bad = || BrowserError::invalid_id(s);
                 let body = s.strip_prefix($prefix).ok_or_else(bad)?;
                 if body.len() != HEX_LEN {
                     return Err(bad());
@@ -93,7 +93,7 @@ macro_rules! opaque_id {
         }
 
         impl FromStr for $name {
-            type Err = DomainError;
+            type Err = BrowserError;
 
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 Self::parse(s)
@@ -171,6 +171,8 @@ mod tests {
     fn parse_rejects_wrong_prefix() {
         // Bodies are valid 16-hex strings; the prefix is wrong for the
         // target type (including another type's valid prefix).
+        let invalid =
+            |s: &str| matches!(TabId::parse(s), Err(BrowserError::InvalidArgument { .. }));
         for bad in [
             "web_0123456789abcdef",
             "prof_0123456789abcdef",
@@ -178,10 +180,7 @@ mod tests {
             "tab",
             "_0123456789abcdef",
         ] {
-            assert!(
-                matches!(TabId::parse(bad), Err(DomainError::InvalidId { .. })),
-                "TabId::parse({bad}) should fail"
-            );
+            assert!(invalid(bad), "TabId::parse({bad}) should fail");
         }
         for bad in [
             "web_0123456789abcdef",
@@ -189,17 +188,23 @@ mod tests {
             "EL_0123456789abcdef",
         ] {
             assert!(
-                matches!(ElementId::parse(bad), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    ElementId::parse(bad),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "ElementId::parse({bad}) should fail"
             );
         }
         for bad in [
             "web_0123456789abcdef",
-            "el_0123456789abcdef",
+            "tab_0123456789abcdef",
             "PROF_0123456789abcdef",
         ] {
             assert!(
-                matches!(ProfileId::parse(bad), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    ProfileId::parse(bad),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "ProfileId::parse({bad}) should fail"
             );
         }
@@ -214,15 +219,24 @@ mod tests {
             "",                      // empty
         ] {
             assert!(
-                matches!(bad.parse::<TabId>(), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    bad.parse::<TabId>(),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "TabId::parse({bad:?}) should fail"
             );
             assert!(
-                matches!(bad.parse::<ElementId>(), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    bad.parse::<ElementId>(),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "ElementId::parse({bad:?}) should fail"
             );
             assert!(
-                matches!(bad.parse::<ProfileId>(), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    bad.parse::<ProfileId>(),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "ProfileId::parse({bad:?}) should fail"
             );
         }
@@ -237,15 +251,21 @@ mod tests {
             "prof_zzzzzzzzzzzzzzzz",
         ] {
             assert!(
-                matches!(TabId::parse(bad), Err(DomainError::InvalidId { ref value }) if value == bad),
+                matches!(TabId::parse(bad), Err(BrowserError::InvalidArgument { message: ref value }) if value.contains(bad)),
                 "TabId::parse({bad}) should fail with the input preserved"
             );
             assert!(
-                matches!(ElementId::parse(bad), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    ElementId::parse(bad),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "ElementId::parse({bad}) should fail"
             );
             assert!(
-                matches!(ProfileId::parse(bad), Err(DomainError::InvalidId { .. })),
+                matches!(
+                    ProfileId::parse(bad),
+                    Err(BrowserError::InvalidArgument { .. })
+                ),
                 "ProfileId::parse({bad}) should fail"
             );
         }
