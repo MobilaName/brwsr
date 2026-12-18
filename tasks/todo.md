@@ -11,7 +11,7 @@ Legend: each task = one fresh dev agent session; TDD at the public boundary; the
 
 ## Phase 1 — Foundation crates (pure logic, host-testable)
 
-- [ ] **T3. browser-domain: IDs & revisions** — `TabId`, `ElementId` (opaque), `DocumentRevision`, `ElementHandle`, `ProfileId`; typed parse errors, serde round-trips, stable wire format. AC: malformed IDs fail typed; no panics. (S)
+- [x] **T3. browser-domain: IDs & revisions**
 - [ ] **T4. browser-domain: errors & capabilities** — `BrowserError` mapping 1:1 to the 12 MCP_SPEC §5 error codes; `EngineCapabilities` set. AC: table-tested mapping; no paths/stack traces in `Display`. (S)
 - [ ] **T5. browser-domain: snapshot model, limits, URL policy** — `Snapshot`/`SnapshotElement`, `SnapshotLimits`/`ScreenshotLimits`/`RequestLimits` (validated ctors), `UrlPolicy` (http/https allowed; file:/custom denied by default). AC: snapshot JSON matches MCP_SPEC §4; URL policy accepts/rejects per SECURITY §4. (M)
 - [ ] **T6. persistence: db + migrations + settings (+ADR-009)** — `rusqlite` `Db`, `PRAGMA user_version` migrations, typed settings repo. AC: idempotent migrations on `tempfile`; DECISIONS.md ADR-009 written; no secret columns. (M)
