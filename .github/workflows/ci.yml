@@ -1,0 +1,63 @@
+# Continuous Integration — macOS-only subset (deliberate, see below).
+#
+# Linux/Windows jobs are intentionally DEFERRED until their native WebView
+# dependencies (WebKitGTK dev packages, WebView2 SDK/runtime) can be installed
+# and honestly verified in CI. Per AGENTS.md ("Do not claim the platform build
+# passed" when a prerequisite is missing), we run only the platform we can
+# actually verify: macOS with its system WebKit. Cross-OS coverage is tracked
+# as deferred work in tasks/plan.md (T20, T33) and docs/PLATFORMS.md.
+#
+# rust-toolchain.toml pins `stable`; dtolnay/rust-toolchain@stable mirrors that
+# pin and installs the toolchain explicitly (actions/setup-rust would not
+# resolve the file's channel automatically).
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  gates:
+    name: quality gates (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable (per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Print toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # The four gates from AGENTS.md, in the documented order.
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: cargo check
+        run: cargo check --workspace

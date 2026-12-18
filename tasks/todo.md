@@ -5,7 +5,7 @@ Legend: each task = one fresh dev agent session; TDD at the public boundary; the
 ## Phase 0 — Groundwork
 
 - [x] **T1. Workspace skeleton + quality gates**
-- [ ] **T2. CI workflow (macOS-only subset)** — `.github/workflows/ci.yml` runs the 4 gates on `macos-latest`; comment documents Linux/Windows deferral. AC: green CI run on `main`. (S)
+- [x] **T2. CI workflow (macOS-only subset)**
 
 **Checkpoint A:** workspace builds; all gates green locally + CI.
 
