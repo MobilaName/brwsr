@@ -133,16 +133,10 @@ fn masks_sensitive_values_across_bridge_flag_input_type_and_heuristics() {
         .build(tab_id, rev, raw, &mut registry, &mut rng)
         .expect("build snapshot");
 
-    for idx in 0..4 {
-        assert!(
-            snap.elements[idx].sensitive,
-            "element {idx} must be sensitive"
-        );
-        assert_eq!(
-            snap.elements[idx].value, None,
-            "element {idx} value must be None"
-        );
-        assert_eq!(snap.elements[idx].value(), None);
+    for (idx, element) in snap.elements.iter().enumerate().take(4) {
+        assert!(element.sensitive, "element {idx} must be sensitive");
+        assert_eq!(element.value, None, "element {idx} value must be None");
+        assert_eq!(element.value(), None);
     }
     assert!(!snap.elements[4].sensitive);
     assert_eq!(snap.elements[4].value.as_deref(), Some("alice"));
