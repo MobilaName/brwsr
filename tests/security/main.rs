@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod bridge;
+mod credentials_leak;
 mod logs_and_masking;
 mod stale_id;
 mod support;

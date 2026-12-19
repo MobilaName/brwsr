@@ -39,6 +39,11 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
    - Poll incrementally with `transcription_read` (`session_id`, `since_seq`, `limit: 1..=500`), advancing `since_seq = next_seq` while `has_more` is true.
    - Finish with `transcription_stop` (`session_id`).
 
+6. **Credential Vault (blind autofill on HTTPS)**
+   - Call `credential_list` (`domain?`) to inspect non-secret metadata (`entry_id`, `domain`, `allowed_domains`, `username`, `label`, `has_password`, `has_totp`).
+   - Use `credential_save` (with `password` or `generate_password: true`, optional `totp_secret`) or `credential_update` to create/update entries; secrets are stored in the OS keychain and never returned.
+   - Call `credential_fill` (`tab_id`, `element_id`, `expected_revision`, `kind: "username" | "password" | "otp"`, optional `domain`/`username`/`entry_id`) to type credentials directly into form fields without exposing secrets. Deletion is UI-only (`Keys` button in browser chrome).
+
 ## Rules & Pitfalls
 
 - **Never** fabricate `element_id`s or reuse them across navigations.

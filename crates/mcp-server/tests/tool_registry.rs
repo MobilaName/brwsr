@@ -113,8 +113,8 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
 
     assert_eq!(
         actual_tools.as_array().map(Vec::len),
-        Some(19),
-        "expected exactly 19 MVP tools"
+        Some(23),
+        "expected exactly 23 MVP tools"
     );
     assert_eq!(
         actual_tools, &expected_tools,

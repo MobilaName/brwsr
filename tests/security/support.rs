@@ -27,6 +27,19 @@ pub struct McpTestClient {
 }
 
 impl McpTestClient {
+    pub fn for_server(server: &mcp_server::McpServerHandle, token: Option<&str>) -> Self {
+        let endpoint = server.endpoint_url();
+        let origin = format!("http://{}", server.addr());
+        Self {
+            client: reqwest::Client::new(),
+            endpoint,
+            origin,
+            token: token.map(str::to_owned),
+            session_id: String::new(),
+            next_id: 1,
+        }
+    }
+
     pub fn from_manifest_dir(
         dir: &Path,
     ) -> Result<(Self, ConnectionManifest), Box<dyn std::error::Error>> {
