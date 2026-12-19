@@ -6,3 +6,31 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+axum = "0.8.9"
+base64 = "0.23.1"
+browser-core = { path = "../browser-core" }
+browser-domain = { path = "../browser-domain" }
+browser-engine = { path = "../browser-engine" }
+bytes = "1.12.2"
+getrandom = "0.4.4"
+http = "1.6.0"
+http-body-util = "0.1.5"
+page-bridge = { path = "../page-bridge" }
+rmcp = { version = "3.16.0", default-features = false, features = [
+    "server",
+    "transport-streamable-http-server",
+    "transport-streamable-http-server-session",
+] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.53.3", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = "0.7.20"
+tracing = "0.1.45"
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+tempfile = "3.27.0"
+tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -1,0 +1,332 @@
+[
+  {
+    "name": "browser_status",
+    "description": "Return browser readiness, app version, MCP protocol version, engine info, platform, and supported capabilities.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "tabs_list",
+    "description": "List all open browser tabs with their tab_id, url, title, loading, and active state.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "tabs_open",
+    "description": "Open a new browser tab and navigate to the given URL.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "description": "Target URL to open (http or https by default).",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "tabs_close",
+    "description": "Close an open browser tab by tab_id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Opaque identifier of the tab to close.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_navigate",
+    "description": "Navigate an existing tab to a new URL.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "description": "Destination URL (http or https by default).",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_snapshot",
+    "description": "Capture a bounded, accessibility-oriented snapshot of the page with opaque element IDs and document revision.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_non_interactive": {
+          "default": false,
+          "description": "Include non-interactive elements in the snapshot.",
+          "type": "boolean"
+        },
+        "max_elements": {
+          "default": 500,
+          "description": "Maximum number of elements to include in the snapshot.",
+          "maximum": 2000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_click",
+    "description": "Click an element identified by element_id at expected_revision.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "description": "Opaque element identifier from the latest snapshot.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "element_id",
+        "expected_revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_type",
+    "description": "Type text into an element identified by element_id at expected_revision.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "description": "Opaque element identifier from the latest snapshot.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "description": "Text to type into the element.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "element_id",
+        "text",
+        "expected_revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_scroll",
+    "description": "Scroll the page in a given direction by a bounded pixel amount.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "description": "Bounded scroll distance in pixels.",
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "direction": {
+          "description": "Scroll direction.",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "direction",
+        "amount"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_wait",
+    "description": "Wait for a bounded page condition (navigation_complete, dom_ready, or element_visible).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "description": "Condition to wait for.",
+          "enum": [
+            "navigation_complete",
+            "dom_ready",
+            "element_visible"
+          ],
+          "type": "string"
+        },
+        "element_id": {
+          "description": "Opaque element identifier, required when condition is element_visible.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeout_ms": {
+          "default": 10000,
+          "description": "Maximum wait timeout in milliseconds.",
+          "maximum": 30000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tab_id",
+        "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_screenshot",
+    "description": "Capture a bounded screenshot of the tab in png or jpeg format.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": "png",
+          "description": "Image encoding format.",
+          "enum": [
+            "png",
+            "jpeg"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_back",
+    "description": "Navigate back in the tab's history.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_forward",
+    "description": "Navigate forward in the tab's history.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_reload",
+    "description": "Reload the current page in the tab.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  }
+]

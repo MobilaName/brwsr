@@ -1,0 +1,311 @@
+//! Canonical registry of the 14 MVP MCP tools and their JSON input schemas.
+//!
+//! Tool names, parameters, and bounds are kept in lockstep with `MCP_SPEC.md` §4
+//! and the committed golden schema fixture. Future tools listed in `MCP_SPEC.md`
+//! §7 are intentionally excluded.
+
+use std::sync::Arc;
+
+use browser_domain::SnapshotLimits;
+use rmcp::model::Tool;
+use serde_json::{json, Map, Value};
+
+/// Maximum pixel distance accepted by `page_scroll`.
+pub const MAX_SCROLL_AMOUNT: u64 = 10_000;
+/// Default timeout in milliseconds for `page_wait`.
+pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 10_000;
+/// Maximum timeout in milliseconds accepted by `page_wait`.
+pub const MAX_WAIT_TIMEOUT_MS: u64 = 30_000;
+
+/// Builds the complete list of MVP tools returned by `tools/list`.
+#[must_use]
+pub fn mvp_tools() -> Vec<Tool> {
+    vec![
+        tool(
+            "browser_status",
+            "Return browser readiness, app version, MCP protocol version, engine info, platform, and supported capabilities.",
+            object_schema(Vec::new(), &[]),
+        ),
+        tool(
+            "tabs_list",
+            "List all open browser tabs with their tab_id, url, title, loading, and active state.",
+            object_schema(Vec::new(), &[]),
+        ),
+        tool(
+            "tabs_open",
+            "Open a new browser tab and navigate to the given URL.",
+            object_schema(
+                vec![("url", non_empty_string_prop("Target URL to open (http or https by default)."))],
+                &["url"],
+            ),
+        ),
+        tool(
+            "tabs_close",
+            "Close an open browser tab by tab_id.",
+            tab_id_only_schema("Opaque identifier of the tab to close."),
+        ),
+        tool(
+            "page_navigate",
+            "Navigate an existing tab to a new URL.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    ("url", non_empty_string_prop("Destination URL (http or https by default).")),
+                ],
+                &["tab_id", "url"],
+            ),
+        ),
+        tool(
+            "page_snapshot",
+            "Capture a bounded, accessibility-oriented snapshot of the page with opaque element IDs and document revision.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "include_non_interactive",
+                        bool_prop("Include non-interactive elements in the snapshot.", false),
+                    ),
+                    (
+                        "max_elements",
+                        int_prop(
+                            "Maximum number of elements to include in the snapshot.",
+                            1,
+                            Some(SnapshotLimits::MAX_ELEMENTS_CEILING as u64),
+                            Some(SnapshotLimits::DEFAULT_MAX_ELEMENTS as u64),
+                        ),
+                    ),
+                ],
+                &["tab_id"],
+            ),
+        ),
+        tool(
+            "page_click",
+            "Click an element identified by element_id at expected_revision.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Opaque element identifier from the latest snapshot."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id", "element_id", "expected_revision"],
+            ),
+        ),
+        tool(
+            "page_type",
+            "Type text into an element identified by element_id at expected_revision.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Opaque element identifier from the latest snapshot."),
+                    ),
+                    ("text", string_prop("Text to type into the element.")),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id", "element_id", "text", "expected_revision"],
+            ),
+        ),
+        tool(
+            "page_scroll",
+            "Scroll the page in a given direction by a bounded pixel amount.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "direction",
+                        enum_prop("Scroll direction.", &["up", "down", "left", "right"], None),
+                    ),
+                    (
+                        "amount",
+                        int_prop(
+                            "Bounded scroll distance in pixels.",
+                            1,
+                            Some(MAX_SCROLL_AMOUNT),
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id", "direction", "amount"],
+            ),
+        ),
+        tool(
+            "page_wait",
+            "Wait for a bounded page condition (navigation_complete, dom_ready, or element_visible).",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "condition",
+                        enum_prop(
+                            "Condition to wait for.",
+                            &["navigation_complete", "dom_ready", "element_visible"],
+                            None,
+                        ),
+                    ),
+                    (
+                        "element_id",
+                        non_empty_string_prop(
+                            "Opaque element identifier, required when condition is element_visible.",
+                        ),
+                    ),
+                    (
+                        "timeout_ms",
+                        int_prop(
+                            "Maximum wait timeout in milliseconds.",
+                            1,
+                            Some(MAX_WAIT_TIMEOUT_MS),
+                            Some(DEFAULT_WAIT_TIMEOUT_MS),
+                        ),
+                    ),
+                ],
+                &["tab_id", "condition"],
+            ),
+        ),
+        tool(
+            "page_screenshot",
+            "Capture a bounded screenshot of the tab in png or jpeg format.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "format",
+                        enum_prop("Image encoding format.", &["png", "jpeg"], Some("png")),
+                    ),
+                ],
+                &["tab_id"],
+            ),
+        ),
+        tool(
+            "page_back",
+            "Navigate back in the tab's history.",
+            tab_id_only_schema("Opaque identifier of the target tab."),
+        ),
+        tool(
+            "page_forward",
+            "Navigate forward in the tab's history.",
+            tab_id_only_schema("Opaque identifier of the target tab."),
+        ),
+        tool(
+            "page_reload",
+            "Reload the current page in the tab.",
+            tab_id_only_schema("Opaque identifier of the target tab."),
+        ),
+    ]
+}
+
+fn tool(name: &'static str, description: &'static str, schema: Map<String, Value>) -> Tool {
+    Tool::new(name, description, Arc::new(schema))
+}
+
+fn tab_id_only_schema(tab_id_desc: &str) -> Map<String, Value> {
+    object_schema(
+        vec![("tab_id", non_empty_string_prop(tab_id_desc))],
+        &["tab_id"],
+    )
+}
+
+fn object_schema(properties: Vec<(&str, Value)>, required: &[&str]) -> Map<String, Value> {
+    let mut props = Map::new();
+    for (name, prop_schema) in properties {
+        props.insert(name.to_owned(), prop_schema);
+    }
+
+    let mut schema = Map::new();
+    schema.insert("type".to_owned(), Value::String("object".to_owned()));
+    schema.insert("properties".to_owned(), Value::Object(props));
+    if !required.is_empty() {
+        schema.insert(
+            "required".to_owned(),
+            Value::Array(
+                required
+                    .iter()
+                    .map(|field| Value::String((*field).to_owned()))
+                    .collect(),
+            ),
+        );
+    }
+    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
+    schema
+}
+
+fn string_prop(description: &str) -> Value {
+    json!({
+        "type": "string",
+        "description": description,
+    })
+}
+
+fn non_empty_string_prop(description: &str) -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "description": description,
+    })
+}
+
+fn bool_prop(description: &str, default: bool) -> Value {
+    json!({
+        "type": "boolean",
+        "default": default,
+        "description": description,
+    })
+}
+
+fn int_prop(description: &str, minimum: u64, maximum: Option<u64>, default: Option<u64>) -> Value {
+    let mut obj = Map::new();
+    obj.insert("type".to_owned(), Value::String("integer".to_owned()));
+    obj.insert("minimum".to_owned(), Value::from(minimum));
+    if let Some(max) = maximum {
+        obj.insert("maximum".to_owned(), Value::from(max));
+    }
+    if let Some(def) = default {
+        obj.insert("default".to_owned(), Value::from(def));
+    }
+    obj.insert(
+        "description".to_owned(),
+        Value::String(description.to_owned()),
+    );
+    Value::Object(obj)
+}
+
+fn enum_prop(description: &str, variants: &[&str], default: Option<&str>) -> Value {
+    let mut obj = Map::new();
+    obj.insert("type".to_owned(), Value::String("string".to_owned()));
+    obj.insert(
+        "enum".to_owned(),
+        Value::Array(
+            variants
+                .iter()
+                .map(|v| Value::String((*v).to_owned()))
+                .collect(),
+        ),
+    );
+    if let Some(def) = default {
+        obj.insert("default".to_owned(), Value::String(def.to_owned()));
+    }
+    obj.insert(
+        "description".to_owned(),
+        Value::String(description.to_owned()),
+    );
+    Value::Object(obj)
+}
