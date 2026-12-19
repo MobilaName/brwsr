@@ -18,7 +18,7 @@ use page_bridge::{
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
-use wry::{PageLoadEvent, Rect, WebView, WebViewBuilder};
+use wry::{PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebView, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
 use crate::linux as platform;
@@ -290,6 +290,7 @@ impl WryBackend {
             .with_url(&url)
             .with_visible(true)
             .with_initialization_script(BRIDGE_JS_V1)
+            .with_permission_handler(permission_policy)
             .with_ipc_handler(|req| {
                 // Validate untrusted page-bridge events without logging payloads.
                 let _ = BridgeMessage::from_json(req.body());
@@ -316,6 +317,8 @@ impl WryBackend {
         .map_err(|err| BrowserError::EngineError {
             detail: format!("failed to build webview: {err}"),
         })?;
+
+        platform::configure_webview(&webview);
 
         if let Some(prev_id) = self.active_tab {
             self.set_tab_visible(prev_id, false);
@@ -660,9 +663,64 @@ impl WryBackend {
     }
 }
 
+fn permission_policy(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::ClipboardRead => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    }
+}
+
 fn content_rect(width: f64, height: f64, top_inset: f64) -> Rect {
     Rect {
         position: LogicalPosition::new(0.0, top_inset).into(),
         size: LogicalSize::new(width.max(0.0), (height - top_inset).max(0.0)).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permission_policy;
+    use wry::{PermissionKind, PermissionResponse};
+
+    #[test]
+    fn permission_policy_denies_clipboard_read() {
+        assert_eq!(
+            permission_policy(PermissionKind::ClipboardRead),
+            PermissionResponse::Deny
+        );
+    }
+
+    #[test]
+    fn permission_policy_uses_default_for_media_and_other_permissions() {
+        let default_kinds = [
+            PermissionKind::Camera,
+            PermissionKind::Microphone,
+            PermissionKind::DisplayCapture,
+            PermissionKind::Geolocation,
+            PermissionKind::Notifications,
+            PermissionKind::Midi,
+            PermissionKind::Sensors,
+            PermissionKind::MediaKeySystemAccess,
+            PermissionKind::LocalFonts,
+            PermissionKind::WindowManagement,
+            PermissionKind::PointerLock,
+            PermissionKind::AutomaticDownloads,
+            PermissionKind::FileSystemAccess,
+            PermissionKind::Autoplay,
+            PermissionKind::Other,
+        ];
+
+        for kind in default_kinds {
+            assert_eq!(
+                permission_policy(kind),
+                PermissionResponse::Default,
+                "expected Default for {kind}"
+            );
+            assert_ne!(
+                permission_policy(kind),
+                PermissionResponse::Allow,
+                "must never auto-grant {kind}"
+            );
+        }
     }
 }

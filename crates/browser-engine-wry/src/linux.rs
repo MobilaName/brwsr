@@ -9,7 +9,8 @@
 use browser_domain::{BrowserError, Capability};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
 use tao::event_loop::{EventLoop, EventLoopBuilder};
-use wry::WebView;
+use webkit2gtk::{SettingsExt, WebViewExt};
+use wry::{WebView, WebViewExtUnix};
 
 use crate::protocol::{ReplyTx, WryUserEvent};
 
@@ -24,6 +25,20 @@ pub(crate) fn configure_event_loop(_event_loop: &mut EventLoop<WryUserEvent>, _v
 /// Unverified on Linux (X11/Wayland).
 pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
+}
+
+/// Configures Linux `WebKitGTK` `WebView` settings after creation.
+///
+/// `WebKitGTK` disables WebRTC and `getUserMedia` by default; enabling both
+/// `set_enable_webrtc(true)` and `set_enable_media_stream(true)` aligns it
+/// with `WKWebView` and `WebView2`.
+///
+/// Unverified on Linux (X11/Wayland); not compiled or executed on macOS host.
+pub(crate) fn configure_webview(webview: &WebView) {
+    if let Some(settings) = webview.webview().settings() {
+        settings.set_enable_webrtc(true);
+        settings.set_enable_media_stream(true);
+    }
 }
 
 /// Captures a screenshot from a Linux `WebKitGTK` `WebView`.

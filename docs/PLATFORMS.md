@@ -29,6 +29,7 @@ This document records verified platform behavior for Agent Browser. Capabilities
 | Structured script eval | `WebView::evaluate_script_with_callback` returning JSON | Passed |
 | Navigation + load observation | `WebView::load_url` + `with_on_page_load_handler` (`PageLoadEvent::Finished`) | Passed |
 | PNG screenshot | `WebViewExtMacOS::webview()` -> `WKWebView::takeSnapshotWithConfiguration:completionHandler:` -> `NSBitmapImageRep` PNG | Passed (`35710` bytes valid PNG) |
+| WebRTC & `mediaDevices` | `macos::configure_webview` (`WKPreferences` `mediaDevicesEnabled`) + `permission_policy` (`PermissionResponse::Default` for media, `Deny` for `ClipboardRead`) | Passed (`wry_contract` loopback `RTCPeerConnection` + `RTCDataChannel` + `navigator.mediaDevices.getUserMedia` check over `http://127.0.0.1`) |
 
 ### Spike Notes & Architectural Implications
 
@@ -39,8 +40,9 @@ This document records verified platform behavior for Agent Browser. Capabilities
 ## Platform Gating Notes (T20)
 
 - `crates/browser-engine-wry` gates OS-specific `tao`/`wry` integration behind `#[cfg(target_os = "...")]` modules:
-  - `macos.rs` (`#[cfg(target_os = "macos")]`): verified on this macOS host (`wry-webkit`, includes `Capability::Screenshot` via `WKWebView`).
-  - `linux.rs` (`#[cfg(target_os = "linux")]`): code present, **not verified on this host** (`wry-webkitgtk`, `Capability::Screenshot` omitted/returns `UnsupportedCapability` until implemented and verified on Linux X11/Wayland).
-  - `windows.rs` (`#[cfg(target_os = "windows")]`): code present, **not verified on this host** (`wry-webview2`, `Capability::Screenshot` omitted/returns `UnsupportedCapability` until implemented and verified on Windows).
+  - `macos.rs` (`#[cfg(target_os = "macos")]`): verified on this macOS host (`wry-webkit`, includes `Capability::Screenshot` via `WKWebView`, and `configure_webview` enabling `WKPreferences` `mediaDevicesEnabled` so `navigator.mediaDevices` is exposed in secure contexts alongside `RTCPeerConnection` / `RTCDataChannel`).
+  - `linux.rs` (`#[cfg(target_os = "linux")]`): code present, **not verified on this host** (`wry-webkitgtk`, `Capability::Screenshot` omitted/returns `UnsupportedCapability` until implemented and verified on Linux X11/Wayland; `configure_webview` enables `set_enable_webrtc(true)` and `set_enable_media_stream(true)` via `webkit2gtk::SettingsExt`, unverified on host).
+  - `windows.rs` (`#[cfg(target_os = "windows")]`): code present, **not verified on this host** (`wry-webview2`, `Capability::Screenshot` omitted/returns `UnsupportedCapability` until implemented and verified on Windows; `WebView2` enables WebRTC by default so `configure_webview` is a no-op, unverified on host).
   - `unsupported.rs` (`#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]`): fallback stub (`wry-unsupported`).
+- `WryBackend::create_tab` attaches `.with_permission_handler(permission_policy)`, returning `PermissionResponse::Deny` for `PermissionKind::ClipboardRead` and `PermissionResponse::Default` for `Camera`, `Microphone`, `DisplayCapture`, `Geolocation`, `Notifications`, and all other permission kinds (never auto-granting).
 - Linux and Windows builds and runtime behavior have **not** been executed or verified on this host.

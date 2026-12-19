@@ -35,7 +35,12 @@ target/release/bundle/macos/AgentBrowser.app/
     Resources/
 ```
 
-`Info.plist` is validated with `plutil -lint` during packaging.
+`Info.plist` and `crates/app/macos/entitlements.plist` are both validated with `plutil -lint` during packaging.
+
+### Privacy Usage Descriptions & Hardened Runtime Entitlements
+
+- **`crates/app/macos/Info.plist`:** Declares `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` so macOS TCC can present native camera/microphone permission prompts when a website requests WebRTC media input.
+- **`crates/app/macos/entitlements.plist`:** Declares `com.apple.security.device.camera` (`true`) and `com.apple.security.device.audio-input` (`true`) for Hardened Runtime (`--options runtime`) code signing.
 
 ## 4. App Data & Profile Directory
 
@@ -63,7 +68,7 @@ For distribution outside the local dev machine, perform the following steps with
      ./scripts/package-macos.sh
    ```
 
-   (`scripts/package-macos.sh` runs `codesign --force --deep --options runtime --sign "$MACOS_SIGN_IDENTITY"` when `MACOS_SIGN_IDENTITY` is set.)
+   (`scripts/package-macos.sh` runs `codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY"` when `MACOS_SIGN_IDENTITY` is set, applying `crates/app/macos/entitlements.plist`.)
 
 2. **Verify signature:**
 

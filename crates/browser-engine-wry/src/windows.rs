@@ -26,6 +26,12 @@ pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
 }
 
+/// Configures Windows `WebView2` `WebView` settings after creation.
+///
+/// Unverified on Windows (`WebView2`); Chromium/`WebView2` enables WebRTC by
+/// default, so this is currently a no-op.
+pub(crate) fn configure_webview(_webview: &WebView) {}
+
 /// Captures a screenshot from a Windows `WebView2` `WebView`.
 ///
 /// Unverified and not yet implemented for `WebView2`; returns

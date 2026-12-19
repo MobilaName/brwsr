@@ -26,5 +26,9 @@
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Agent Browser needs camera access when a website requests video input and you approve the permission prompt.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Agent Browser needs microphone access when a website requests audio input and you approve the permission prompt.</string>
 </dict>
 </plist>

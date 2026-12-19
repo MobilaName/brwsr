@@ -40,37 +40,41 @@ mod macos_tests {
         assert_eq!(AppConfig::default_app_data_dir(), expected);
     }
 
-    #[test]
-    fn macos_info_plist_is_valid_and_matches_crate_version() {
-        let plist_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("macos")
-            .join("Info.plist");
-        assert!(
-            plist_path.exists(),
-            "missing Info.plist at {}",
-            plist_path.display()
-        );
+    fn lint_and_parse_plist(path: &Path) -> Value {
+        assert!(path.exists(), "missing plist at {}", path.display());
 
         let lint = Command::new("plutil")
             .arg("-lint")
-            .arg(&plist_path)
+            .arg(path)
             .output()
             .expect("run plutil -lint");
         assert!(
             lint.status.success(),
-            "plutil -lint failed: {}",
+            "plutil -lint failed for {}: {}",
+            path.display(),
             String::from_utf8_lossy(&lint.stderr)
         );
 
         let json_out = Command::new("plutil")
             .args(["-convert", "json", "-o", "-"])
-            .arg(&plist_path)
+            .arg(path)
             .output()
-            .expect("convert Info.plist to json");
-        assert!(json_out.status.success());
+            .expect("convert plist to json");
+        assert!(
+            json_out.status.success(),
+            "plutil -convert json failed for {}",
+            path.display()
+        );
 
-        let plist: serde_json::Value =
-            serde_json::from_slice(&json_out.stdout).expect("parse plist json");
+        serde_json::from_slice(&json_out.stdout).expect("parse plist json")
+    }
+
+    #[test]
+    fn macos_info_plist_is_valid_and_matches_crate_version() {
+        let plist_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("macos")
+            .join("Info.plist");
+        let plist = lint_and_parse_plist(&plist_path);
         assert_eq!(plist["CFBundlePackageType"], "APPL");
         assert_eq!(plist["CFBundleExecutable"], "agent-browser");
         assert_eq!(plist["CFBundleIdentifier"], "io.agentbrowser.desktop");
@@ -80,6 +84,32 @@ mod macos_tests {
         );
         assert_eq!(plist["CFBundleVersion"], env!("CARGO_PKG_VERSION"));
         assert_eq!(plist["NSHighResolutionCapable"], true);
+        assert!(
+            !plist["NSCameraUsageDescription"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty(),
+            "Info.plist must contain a non-empty NSCameraUsageDescription"
+        );
+        assert!(
+            !plist["NSMicrophoneUsageDescription"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty(),
+            "Info.plist must contain a non-empty NSMicrophoneUsageDescription"
+        );
+    }
+
+    #[test]
+    fn macos_entitlements_plist_is_valid_and_enables_camera_and_audio_input() {
+        let entitlements_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("macos")
+            .join("entitlements.plist");
+        let entitlements = lint_and_parse_plist(&entitlements_path);
+        assert_eq!(entitlements["com.apple.security.device.camera"], true);
+        assert_eq!(entitlements["com.apple.security.device.audio-input"], true);
     }
 
     #[test]
@@ -100,6 +130,39 @@ mod macos_tests {
             mode & 0o111,
             0,
             "scripts/package-macos.sh must have executable bit set"
+        );
+    }
+
+    #[test]
+    fn macos_package_script_lints_and_passes_entitlements() {
+        let script_path = workspace_root().join("scripts").join("package-macos.sh");
+        let syntax = Command::new("bash")
+            .arg("-n")
+            .arg(&script_path)
+            .output()
+            .expect("run bash -n on package-macos.sh");
+        assert!(
+            syntax.status.success(),
+            "bash -n failed: {}",
+            String::from_utf8_lossy(&syntax.stderr)
+        );
+
+        let script = fs::read_to_string(&script_path).expect("read package-macos.sh");
+        assert!(
+            script.contains("entitlements.plist"),
+            "scripts/package-macos.sh must reference entitlements.plist"
+        );
+        assert!(
+            script.contains("plutil -lint") && script.contains("ENTITLEMENTS_SRC"),
+            "scripts/package-macos.sh must lint entitlements.plist with plutil -lint"
+        );
+        assert!(
+            script.lines().any(|line| {
+                line.contains("codesign")
+                    && line.contains("--entitlements")
+                    && line.contains("ENTITLEMENTS_SRC")
+            }),
+            "scripts/package-macos.sh must pass --entitlements \"$ENTITLEMENTS_SRC\" to codesign when MACOS_SIGN_IDENTITY is set"
         );
     }
 

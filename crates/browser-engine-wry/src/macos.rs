@@ -28,6 +28,38 @@ pub(crate) fn build_event_loop() -> tao::event_loop::EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
 }
 
+/// Configures macOS `WKWebView` settings after creation.
+///
+/// `WKWebView` enables `RTCPeerConnection` and `RTCDataChannel` by default,
+/// but `navigator.mediaDevices` is gated behind `WKPreferences`'s
+/// `_setMediaDevicesEnabled:` / `setMediaDevicesEnabled:` selector on macOS.
+/// Enable it when supported so `navigator.mediaDevices` is exposed in secure
+/// contexts.
+pub(crate) fn configure_webview(webview: &WebView) {
+    let wk = webview.webview();
+    unsafe {
+        let config: *mut objc2::runtime::AnyObject = objc2::msg_send![&*wk, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut objc2::runtime::AnyObject = objc2::msg_send![config, preferences];
+        if prefs.is_null() {
+            return;
+        }
+        let responds_private: bool =
+            objc2::msg_send![prefs, respondsToSelector: objc2::sel!(_setMediaDevicesEnabled:)];
+        if responds_private {
+            let _: () = objc2::msg_send![prefs, _setMediaDevicesEnabled: true];
+            return;
+        }
+        let responds_public: bool =
+            objc2::msg_send![prefs, respondsToSelector: objc2::sel!(setMediaDevicesEnabled:)];
+        if responds_public {
+            let _: () = objc2::msg_send![prefs, setMediaDevicesEnabled: true];
+        }
+    }
+}
+
 /// Captures a bounded PNG or JPEG screenshot from a `WKWebView` asynchronously
 /// and delivers the result on `reply`.
 pub(crate) fn capture_screenshot_async(

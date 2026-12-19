@@ -75,6 +75,89 @@ mod macos_tests {
 </html>
 "#;
 
+    const WEBRTC_HTML: &str = r#"<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>WebRTC Loopback</title></head>
+  <body>
+    <h1>WebRTC Loopback</h1>
+    <p id="webrtc-status">pending</p>
+    <p id="webrtc-done" style="display:none">WebRTC Done</p>
+    <script>
+      (async function () {
+        const statusEl = document.getElementById('webrtc-status');
+        const doneEl = document.getElementById('webrtc-done');
+        function fail(msg) {
+          statusEl.textContent = 'err:' + msg;
+          doneEl.style.display = 'block';
+        }
+        try {
+          if (!window.isSecureContext) {
+            return fail('not-secure-context');
+          }
+          if (typeof RTCPeerConnection !== 'function') {
+            return fail('missing-RTCPeerConnection');
+          }
+          if (typeof RTCDataChannel !== 'function') {
+            return fail('missing-RTCDataChannel');
+          }
+          if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            return fail('missing-getUserMedia:md=' + typeof navigator.mediaDevices + ':sec=' + window.isSecureContext);
+          }
+
+          const pc1 = new RTCPeerConnection();
+          const pc2 = new RTCPeerConnection();
+
+          pc1.onicecandidate = (e) => {
+            if (e.candidate) {
+              pc2.addIceCandidate(e.candidate).catch((err) => fail('pc2-ice:' + err.message));
+            }
+          };
+          pc2.onicecandidate = (e) => {
+            if (e.candidate) {
+              pc1.addIceCandidate(e.candidate).catch((err) => fail('pc1-ice:' + err.message));
+            }
+          };
+
+          pc2.ondatachannel = (event) => {
+            const rx = event.channel;
+            rx.onmessage = (msg) => {
+              if (msg.data === 'ping') {
+                rx.send('pong');
+              }
+            };
+          };
+
+          const tx = pc1.createDataChannel('echo');
+          tx.onopen = () => {
+            tx.send('ping');
+          };
+          tx.onmessage = (msg) => {
+            if (msg.data === 'pong') {
+              statusEl.textContent = 'ok:pong';
+              doneEl.style.display = 'block';
+              pc1.close();
+              pc2.close();
+            } else {
+              fail('unexpected-msg:' + msg.data);
+            }
+          };
+          tx.onerror = (err) => fail('tx-error:' + (err && err.message ? err.message : 'unknown'));
+
+          const offer = await pc1.createOffer();
+          await pc1.setLocalDescription(offer);
+          await pc2.setRemoteDescription(pc1.localDescription);
+          const answer = await pc2.createAnswer();
+          await pc2.setLocalDescription(answer);
+          await pc1.setRemoteDescription(pc2.localDescription);
+        } catch (err) {
+          fail(err && err.message ? err.message : String(err));
+        }
+      })();
+    </script>
+  </body>
+</html>
+"#;
+
     struct FixtureServer {
         base_url: String,
         stop: Arc<AtomicBool>,
@@ -107,6 +190,7 @@ mod macos_tests {
                                 "/page1" => ("200 OK", PAGE1_HTML),
                                 "/page2" => ("200 OK", PAGE2_HTML),
                                 "/form" => ("200 OK", FORM_HTML),
+                                "/webrtc" => ("200 OK", WEBRTC_HTML),
                                 _ => ("404 Not Found", "<h1>404</h1>"),
                             };
                             let resp = format!(
@@ -224,6 +308,7 @@ mod macos_tests {
                     test_tokio_engine_actor_dispatch(engine.clone());
                     test_end_to_end_snapshot_and_navigation_invalidation(engine.clone());
                     test_fixture_form_type_click_scroll_wait_and_tracing_redaction(engine.clone());
+                    test_webrtc_loopback_over_http(engine.clone());
                 }));
                 let _ = engine.shutdown();
                 if outcome.is_ok() {
@@ -733,6 +818,49 @@ mod macos_tests {
             !logs.contains("secret-typed-input-7719"),
             "typed text must NEVER appear in tracing output! logs: {logs}"
         );
+    }
+
+    fn test_webrtc_loopback_over_http(mut engine: WryEngine) {
+        let server = FixtureServer::start();
+        let webrtc_url = server.url("/webrtc");
+        let tab = engine.create_tab(Some(&webrtc_url)).expect("create_tab");
+        let raw = wait_for_engine_snapshot(&mut engine, tab.tab_id, &webrtc_url);
+
+        let done_el = raw
+            .elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("WebRTC Done"))
+            .expect("WebRTC Done element in initial snapshot");
+
+        let wait_res = engine
+            .wait(
+                tab.tab_id,
+                &WaitRequest {
+                    condition: BridgeWaitCondition::ElementVisible {
+                        element_id: done_el.bridge_id.clone(),
+                    },
+                    timeout_ms: 5000,
+                },
+            )
+            .expect("wait ElementVisible for WebRTC loopback completion");
+        assert!(wait_res.performed);
+
+        let snap = engine
+            .capture_snapshot(tab.tab_id, &default_snapshot_request())
+            .expect("capture_snapshot after WebRTC loopback");
+        let status_text = snap.elements.iter().find_map(|el| {
+            el.text
+                .as_deref()
+                .or(el.name.as_deref())
+                .filter(|t| t.starts_with("ok:") || t.starts_with("err:") || *t == "pending")
+        });
+        assert_eq!(
+            status_text,
+            Some("ok:pong"),
+            "expected WebRTC loopback to echo ping->pong, got {status_text:?}"
+        );
+
+        engine.close_tab(tab.tab_id).expect("close_tab");
     }
 
     fn test_post_shutdown_returns_engine_error(engine: &WryEngine) {
