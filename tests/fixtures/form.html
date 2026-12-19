@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>E2E Form &amp; Sensitive Fields</title>
+  </head>
+  <body>
+    <h1>Checkout Form</h1>
+    <form id="checkout" onsubmit="return false;">
+      <label for="customer">Customer Name</label>
+      <input id="customer" name="customer" type="text" value="" />
+
+      <label for="secret-pw">Password</label>
+      <input id="secret-pw" name="password" type="password" value="hunter2-secret-pw" />
+
+      <label for="card-num">Card Number</label>
+      <input id="card-num" name="cardnumber" type="text" autocomplete="cc-number" value="4111-1111-1111-9999" />
+
+      <button id="submit-btn" type="button" onclick="handleCheckout()">Submit Order</button>
+    </form>
+
+    <p id="status">idle</p>
+    <div id="dynamic-container"></div>
+
+    <script>
+      function handleCheckout() {
+        var name = document.getElementById('customer').value;
+        document.getElementById('status').textContent = 'submitted:' + name;
+        var container = document.getElementById('dynamic-container');
+        if (!document.getElementById('receipt-btn')) {
+          var btn = document.createElement('button');
+          btn.id = 'receipt-btn';
+          btn.type = 'button';
+          btn.textContent = 'View Receipt for ' + name;
+          container.appendChild(btn);
+        }
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,668 @@
+//! End-to-end tests for Agent Browser over the real macOS desktop shell,
+//! `WryEngine` (`WKWebView`), `AppRuntime`, and local MCP Streamable HTTP API.
+//!
+//! Uses `harness = false` because `tao`'s macOS `EventLoop` must run on the OS
+//! main thread while the MCP client drives the browser over HTTP from Tokio.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    println!("e2e: skipped on non-macOS host");
+}
+
+#[cfg(target_os = "macos")]
+fn main() -> std::process::ExitCode {
+    macos_e2e::run()
+}
+
+#[cfg(target_os = "macos")]
+mod macos_e2e {
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::Path;
+    use std::process::ExitCode;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use app::lifecycle::{AppConfig, AppRuntime};
+    use app::shell::{run_desktop_shell, McpStatus, ShellConfig};
+    use mcp_server::{ConnectionManifest, DEFAULT_MANIFEST_FILENAME};
+    use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+    use reqwest::StatusCode;
+    use serde_json::{json, Value};
+    use tempfile::tempdir;
+
+    const FORM_HTML: &str = include_str!("../../../tests/fixtures/form.html");
+    const PAGE2_HTML: &str = include_str!("../../../tests/fixtures/page2.html");
+    const SPA_HTML: &str = include_str!("../../../tests/fixtures/spa.html");
+    const DELAYED_HTML: &str = include_str!("../../../tests/fixtures/delayed.html");
+
+    struct FixtureServer {
+        base_url: String,
+        stop: Arc<AtomicBool>,
+        handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl FixtureServer {
+        fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture server");
+            listener
+                .set_nonblocking(true)
+                .expect("set nonblocking fixture listener");
+            let addr = listener.local_addr().expect("fixture local_addr");
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_flag = Arc::clone(&stop);
+
+            let handle = thread::spawn(move || {
+                while !stop_flag.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            thread::spawn(move || {
+                                let _ = stream.set_nonblocking(false);
+                                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                                let mut buf = [0u8; 2048];
+                                let n = stream.read(&mut buf).unwrap_or(0);
+                                if n == 0 {
+                                    return;
+                                }
+                                let req = String::from_utf8_lossy(&buf[..n]);
+                                let target = req
+                                    .lines()
+                                    .next()
+                                    .and_then(|line| line.split_whitespace().nth(1))
+                                    .unwrap_or("/");
+                                let (status, body) = serve_fixture_route(target);
+                                let resp = format!(
+                                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                    body.len()
+                                );
+                                let _ = stream.write_all(resp.as_bytes());
+                                let _ = stream.flush();
+                            });
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+
+            Self {
+                base_url: format!("http://{addr}"),
+                stop,
+                handle: Some(handle),
+            }
+        }
+    }
+
+    impl Drop for FixtureServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn serve_fixture_route(target: &str) -> (&'static str, String) {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        match path {
+            "/form" => ("200 OK", FORM_HTML.to_owned()),
+            "/page2" => ("200 OK", PAGE2_HTML.to_owned()),
+            "/spa" | "/spa/settings" => ("200 OK", SPA_HTML.to_owned()),
+            "/delayed" => {
+                thread::sleep(Duration::from_millis(150));
+                ("200 OK", DELAYED_HTML.to_owned())
+            }
+            "/large" => {
+                let count = query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("count="))
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(2200);
+                ("200 OK", build_large_dom_html(count))
+            }
+            _ => ("404 Not Found", "<h1>404 Not Found</h1>".to_owned()),
+        }
+    }
+
+    fn build_large_dom_html(count: usize) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::with_capacity(count * 48 + 256);
+        out.push_str(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Large DOM</title></head><body><h1>Large DOM</h1><div id=\"items\">",
+        );
+        for i in 0..count {
+            let _ = write!(out, "<button id=\"b{i}\" type=\"button\">Item {i}</button>");
+        }
+        out.push_str("</div></body></html>");
+        out
+    }
+
+    fn extract_json_rpc_payload(content_type: &str, body: &str) -> Value {
+        if content_type.contains("text/event-stream") {
+            let last = body
+                .lines()
+                .filter_map(|line| line.strip_prefix("data:"))
+                .map(str::trim)
+                .rfind(|line| !line.is_empty())
+                .expect("SSE response must contain a data event");
+            serde_json::from_str(last).expect("valid JSON-RPC SSE payload")
+        } else {
+            serde_json::from_str(body).expect("valid JSON-RPC payload")
+        }
+    }
+
+    struct McpClient {
+        client: reqwest::Client,
+        endpoint: String,
+        origin: String,
+        token: String,
+        session_id: Option<String>,
+        next_id: u64,
+    }
+
+    impl McpClient {
+        async fn connect_from_manifest(manifest_path: &Path) -> Self {
+            let manifest_raw = fs::read_to_string(manifest_path).expect("read manifest");
+            let manifest: ConnectionManifest =
+                serde_json::from_str(&manifest_raw).expect("parse manifest");
+            let token = fs::read_to_string(&manifest.token_file)
+                .expect("read token_file")
+                .trim()
+                .to_owned();
+            assert!(!token.is_empty(), "bearer token must not be empty");
+            assert!(
+                !manifest_raw.contains(&token),
+                "manifest must never contain the bearer token"
+            );
+
+            let origin = manifest
+                .endpoint
+                .strip_suffix("/mcp")
+                .expect("endpoint ends with /mcp")
+                .to_owned();
+            let client = reqwest::Client::new();
+
+            let init_req = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "e2e-harness", "version": "0.1.0" }
+                }
+            });
+            let (status, session_id, init_resp) = Self::post_raw(
+                &client,
+                &manifest.endpoint,
+                &origin,
+                &token,
+                None,
+                &init_req,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "initialize failed: {init_resp:?}");
+
+            let notif = json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            });
+            let (notif_status, _, _) = Self::post_raw(
+                &client,
+                &manifest.endpoint,
+                &origin,
+                &token,
+                session_id.as_deref(),
+                &notif,
+            )
+            .await;
+            assert!(
+                notif_status.is_success(),
+                "notifications/initialized failed"
+            );
+
+            Self {
+                client,
+                endpoint: manifest.endpoint,
+                origin,
+                token,
+                session_id,
+                next_id: 2,
+            }
+        }
+
+        async fn post_raw(
+            client: &reqwest::Client,
+            endpoint: &str,
+            origin: &str,
+            token: &str,
+            session_id: Option<&str>,
+            payload: &Value,
+        ) -> (StatusCode, Option<String>, Option<Value>) {
+            let mut builder = client
+                .post(endpoint)
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json, text/event-stream")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(ORIGIN, origin)
+                .json(payload);
+            if let Some(sid) = session_id {
+                builder = builder.header("mcp-session-id", sid);
+            }
+            let resp = builder.send().await.expect("send MCP HTTP request");
+            let status = resp.status();
+            let new_sid = resp
+                .headers()
+                .get("mcp-session-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let ct = resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            let body = resp.text().await.expect("read MCP response body");
+            let parsed = if body.trim().is_empty() {
+                None
+            } else {
+                Some(extract_json_rpc_payload(&ct, &body))
+            };
+            (status, new_sid, parsed)
+        }
+
+        async fn call_tool_raw(&mut self, name: &str, arguments: Value) -> Value {
+            let id = self.next_id;
+            self.next_id += 1;
+            let payload = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": name,
+                    "arguments": arguments,
+                }
+            });
+            let (status, _, body) = Self::post_raw(
+                &self.client,
+                &self.endpoint,
+                &self.origin,
+                &self.token,
+                self.session_id.as_deref(),
+                &payload,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "HTTP status for {name}: {body:?}");
+            body.expect("tools/call must return JSON-RPC response")
+        }
+
+        async fn call_tool_json(
+            &mut self,
+            name: &str,
+            arguments: Value,
+            expect_err: bool,
+        ) -> Value {
+            let resp = self.call_tool_raw(name, arguments).await;
+            assert!(
+                resp.get("error").is_none(),
+                "unexpected JSON-RPC error for {name}: {resp}"
+            );
+            let result = resp.get("result").expect("result present");
+            let is_err = result.get("isError").and_then(Value::as_bool) == Some(true);
+            assert_eq!(
+                is_err, expect_err,
+                "unexpected isError={is_err} (expected {expect_err}) for {name}: {result}"
+            );
+            let text = result["content"][0]["text"]
+                .as_str()
+                .expect("tool content[0].text must be string");
+            serde_json::from_str(text).expect("tool result text must be JSON")
+        }
+
+        async fn call_tool_ok(&mut self, name: &str, arguments: Value) -> Value {
+            self.call_tool_json(name, arguments, false).await
+        }
+
+        async fn call_tool_err(&mut self, name: &str, arguments: Value) -> Value {
+            self.call_tool_json(name, arguments, true).await
+        }
+    }
+
+    async fn wait_for_manifest(path: &Path, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if path.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("timed out waiting for manifest at {}", path.display());
+    }
+
+    fn find_element<'a>(snapshot: &'a Value, needle: &str) -> &'a Value {
+        snapshot["elements"]
+            .as_array()
+            .expect("snapshot.elements array")
+            .iter()
+            .find(|el| {
+                el["name"].as_str().is_some_and(|n| n.contains(needle))
+                    || el["text"].as_str().is_some_and(|t| t.contains(needle))
+            })
+            .unwrap_or_else(|| panic!("element matching '{needle}' not found in {snapshot}"))
+    }
+
+    async fn wait_and_snapshot(mcp: &mut McpClient, tab_id: &str) -> Value {
+        mcp.call_tool_ok(
+            "page_wait",
+            json!({ "tab_id": tab_id, "condition": "navigation_complete", "timeout_ms": 5000 }),
+        )
+        .await;
+        mcp.call_tool_ok("page_snapshot", json!({ "tab_id": tab_id }))
+            .await
+    }
+
+    async fn verify_form_and_masking(mcp: &mut McpClient, form_url: &str) -> (String, String, u64) {
+        let opened = mcp
+            .call_tool_ok("tabs_open", json!({ "url": form_url }))
+            .await;
+        let tab_id = opened["tab_id"]
+            .as_str()
+            .expect("tabs_open returns tab_id")
+            .to_owned();
+
+        mcp.call_tool_ok(
+            "page_wait",
+            json!({ "tab_id": tab_id, "condition": "dom_ready", "timeout_ms": 5000 }),
+        )
+        .await;
+
+        let snap1 = mcp
+            .call_tool_ok("page_snapshot", json!({ "tab_id": tab_id }))
+            .await;
+        let snap1_raw = snap1.to_string();
+        assert!(
+            !snap1_raw.contains("hunter2-secret-pw"),
+            "password value must be masked in snapshot: {snap1_raw}"
+        );
+        assert!(
+            !snap1_raw.contains("4111-1111-1111-9999"),
+            "payment card value must be masked in snapshot: {snap1_raw}"
+        );
+
+        let rev1 = snap1["document_revision"].as_u64().expect("revision");
+        let customer_id = find_element(&snap1, "Customer Name")["element_id"]
+            .as_str()
+            .expect("customer element_id")
+            .to_owned();
+        let submit_id = find_element(&snap1, "Submit Order")["element_id"]
+            .as_str()
+            .expect("submit element_id")
+            .to_owned();
+
+        mcp.call_tool_ok(
+            "page_type",
+            json!({
+                "tab_id": tab_id,
+                "element_id": customer_id,
+                "text": "Alice",
+                "expected_revision": rev1,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": submit_id,
+                "expected_revision": rev1,
+            }),
+        )
+        .await;
+        let snap_dyn = mcp
+            .call_tool_ok(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "include_non_interactive": true }),
+            )
+            .await;
+        let _receipt_btn = find_element(&snap_dyn, "View Receipt for Alice");
+        let _status_el = find_element(&snap_dyn, "submitted:Alice");
+
+        (tab_id, submit_id, rev1)
+    }
+
+    async fn verify_navigation_and_history(
+        mcp: &mut McpClient,
+        tab_id: &str,
+        page2_url: &str,
+        stale_element_id: &str,
+        stale_revision: u64,
+    ) {
+        mcp.call_tool_ok(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": page2_url }),
+        )
+        .await;
+        let snap2 = wait_and_snapshot(mcp, tab_id).await;
+        assert_eq!(snap2["title"], json!("E2E Page Two"));
+        let _page2_btn = find_element(&snap2, "Page Two Button");
+
+        let stale_err = mcp
+            .call_tool_err(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": stale_element_id,
+                    "expected_revision": stale_revision,
+                }),
+            )
+            .await;
+        assert_eq!(stale_err["code"], json!("STALE_ELEMENT"));
+
+        mcp.call_tool_ok("page_back", json!({ "tab_id": tab_id }))
+            .await;
+        let snap_back = wait_and_snapshot(mcp, tab_id).await;
+        assert_eq!(snap_back["title"], json!("E2E Form & Sensitive Fields"));
+
+        mcp.call_tool_ok("page_forward", json!({ "tab_id": tab_id }))
+            .await;
+        let snap_fwd = wait_and_snapshot(mcp, tab_id).await;
+        assert_eq!(snap_fwd["title"], json!("E2E Page Two"));
+    }
+
+    async fn verify_delayed_and_spa(
+        mcp: &mut McpClient,
+        tab_id: &str,
+        delayed_url: &str,
+        spa_url: &str,
+    ) {
+        mcp.call_tool_ok(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": delayed_url }),
+        )
+        .await;
+        let snap_delayed = wait_and_snapshot(mcp, tab_id).await;
+        assert_eq!(snap_delayed["title"], json!("E2E Delayed Page"));
+        let _delayed_btn = find_element(&snap_delayed, "Delayed Ready");
+
+        mcp.call_tool_ok("page_navigate", json!({ "tab_id": tab_id, "url": spa_url }))
+            .await;
+        let snap_spa1 = wait_and_snapshot(mcp, tab_id).await;
+        assert_eq!(snap_spa1["title"], json!("E2E SPA Home"));
+        let spa_rev = snap_spa1["document_revision"].as_u64().expect("spa rev");
+        let spa_btn = find_element(&snap_spa1, "Go to SPA Settings")["element_id"]
+            .as_str()
+            .expect("spa nav button")
+            .to_owned();
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": spa_btn,
+                "expected_revision": spa_rev,
+            }),
+        )
+        .await;
+        let snap_spa2 = mcp
+            .call_tool_ok(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "include_non_interactive": true }),
+            )
+            .await;
+        assert_eq!(snap_spa2["title"], json!("E2E SPA Settings"));
+        assert!(
+            snap_spa2["url"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("/spa/settings")),
+            "SPA pushState URL must update: {snap_spa2}"
+        );
+        let _spa_heading = find_element(&snap_spa2, "SPA Settings");
+    }
+
+    async fn verify_screenshot(mcp: &mut McpClient, tab_id: &str) {
+        let shot_resp = mcp
+            .call_tool_raw(
+                "page_screenshot",
+                json!({ "tab_id": tab_id, "format": "png" }),
+            )
+            .await;
+        assert!(
+            shot_resp.get("error").is_none(),
+            "unexpected JSON-RPC error for page_screenshot: {shot_resp}"
+        );
+        let shot_result = shot_resp.get("result").expect("screenshot result");
+        assert_ne!(
+            shot_result.get("isError").and_then(Value::as_bool),
+            Some(true),
+            "unexpected tool error for page_screenshot: {shot_result}"
+        );
+        let shot_block = &shot_result["content"][0];
+        assert_eq!(shot_block["type"], json!("image"));
+        assert_eq!(shot_block["mimeType"], json!("image/png"));
+        let png_b64 = shot_block["data"]
+            .as_str()
+            .expect("screenshot content[0].data");
+        assert!(
+            png_b64.starts_with("iVBORw0KGgo"),
+            "screenshot must be PNG base64"
+        );
+    }
+
+    async fn verify_large_dom_and_tab_close(mcp: &mut McpClient, tab_id: &str, large_url: &str) {
+        mcp.call_tool_ok(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": large_url }),
+        )
+        .await;
+        let snap_500 = wait_and_snapshot(mcp, tab_id).await;
+        let count_500 = snap_500["elements"].as_array().expect("elements").len();
+        assert_eq!(count_500, 500, "default snapshot cap must be 500");
+        assert_eq!(snap_500["truncated"], json!(true));
+
+        let snap_2000 = mcp
+            .call_tool_ok(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "max_elements": 2000 }),
+            )
+            .await;
+        let count_2000 = snap_2000["elements"].as_array().expect("elements").len();
+        assert_eq!(count_2000, 2000, "max_elements=2000 cap must be 2000");
+        assert_eq!(snap_2000["truncated"], json!(true));
+
+        let limit_err = mcp
+            .call_tool_err(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "max_elements": 2001 }),
+            )
+            .await;
+        assert_eq!(limit_err["code"], json!("RESOURCE_LIMIT"));
+
+        let close_rev = snap_2000["document_revision"].as_u64().expect("close rev");
+        let close_el = snap_2000["elements"][0]["element_id"]
+            .as_str()
+            .expect("first element_id")
+            .to_owned();
+
+        mcp.call_tool_ok("tabs_close", json!({ "tab_id": tab_id }))
+            .await;
+
+        let closed_click_err = mcp
+            .call_tool_err(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": close_el,
+                    "expected_revision": close_rev,
+                }),
+            )
+            .await;
+        assert_eq!(closed_click_err["code"], json!("TAB_NOT_FOUND"));
+
+        let closed_snap_err = mcp
+            .call_tool_err("page_snapshot", json!({ "tab_id": tab_id }))
+            .await;
+        assert_eq!(closed_snap_err["code"], json!("TAB_NOT_FOUND"));
+    }
+
+    pub fn run() -> ExitCode {
+        let _ = tracing_subscriber::fmt::try_init();
+        let server = FixtureServer::start();
+        let base_url = server.base_url.clone();
+        let app_data_dir = tempdir().expect("create temp app_data_dir");
+        let app_data_path = app_data_dir.path().to_path_buf();
+
+        let shell_config = ShellConfig {
+            title: "Agent Browser E2E".to_owned(),
+            width: 1024.0,
+            height: 768.0,
+            visible: false,
+            initial_url: Some("about:blank".to_owned()),
+            initial_mcp_status: McpStatus::Starting,
+        };
+
+        let result = run_desktop_shell(shell_config, move |shell| async move {
+            let url = |path: &str| format!("{base_url}{path}");
+            let app_config = AppConfig::new(&app_data_path);
+            let runtime = AppRuntime::boot_with_browser(app_config, shell.browser().clone())
+                .await
+                .expect("AppRuntime::boot_with_browser");
+
+            let manifest_path = app_data_path.join(DEFAULT_MANIFEST_FILENAME);
+            wait_for_manifest(&manifest_path, Duration::from_secs(5)).await;
+
+            let mut mcp = McpClient::connect_from_manifest(&manifest_path).await;
+            let status = mcp.call_tool_ok("browser_status", json!({})).await;
+            assert_eq!(status["ready"], json!(true));
+            assert_eq!(status["platform"], json!("macos"));
+
+            let (tab_id, submit_id, rev1) = verify_form_and_masking(&mut mcp, &url("/form")).await;
+            verify_navigation_and_history(&mut mcp, &tab_id, &url("/page2"), &submit_id, rev1)
+                .await;
+            verify_delayed_and_spa(&mut mcp, &tab_id, &url("/delayed"), &url("/spa")).await;
+            verify_screenshot(&mut mcp, &tab_id).await;
+            verify_large_dom_and_tab_close(&mut mcp, &tab_id, &url("/large?count=2200")).await;
+
+            runtime.shutdown().await.expect("runtime shutdown");
+            assert!(!manifest_path.exists(), "manifest removed on shutdown");
+            shell.shutdown().await.expect("shell shutdown");
+        });
+
+        drop(server);
+        match result {
+            Ok(()) => {
+                println!("e2e: all macOS end-to-end tests passed");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("e2e failed: {err}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+}

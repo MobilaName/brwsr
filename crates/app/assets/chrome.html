@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #eceef1;
+    --bar-bg: #f7f8fa;
+    --tab-bg: #dfe3e8;
+    --tab-active: #ffffff;
+    --border: #cfd5dd;
+    --text: #1c2026;
+    --muted: #5d6673;
+    --accent: #0a66c2;
+    --ok: #1a7f37;
+    --warn: #9a6700;
+    --err: #cf222e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 76px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--bg);
+    user-select: none;
+  }
+  .chrome {
+    display: flex;
+    flex-direction: column;
+    height: 76px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-bar {
+    display: flex;
+    align-items: center;
+    height: 34px;
+    padding: 4px 8px 0 8px;
+    gap: 4px;
+    background: var(--bg);
+    overflow-x: auto;
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 190px;
+    min-width: 90px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px 6px 0 0;
+    background: var(--tab-bg);
+    color: var(--muted);
+    cursor: pointer;
+    border: 1px solid transparent;
+    border-bottom: none;
+  }
+  .tab.active {
+    background: var(--tab-active);
+    color: var(--text);
+    border-color: var(--border);
+    font-weight: 500;
+  }
+  .tab-title {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab-close {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 1px 3px;
+    border-radius: 3px;
+  }
+  .tab-close:hover { background: rgba(0, 0, 0, 0.08); color: var(--text); }
+  .new-tab {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .new-tab:hover { background: rgba(0, 0, 0, 0.08); color: var(--text); }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    height: 41px;
+    padding: 0 8px;
+    gap: 6px;
+    background: var(--bar-bg);
+  }
+  .nav-btn {
+    width: 26px;
+    height: 26px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .nav-btn:hover:not(:disabled) { background: rgba(0, 0, 0, 0.06); }
+  .nav-btn:disabled { opacity: 0.35; cursor: default; }
+  .address-form {
+    flex: 1;
+    display: flex;
+    align-items: center;
+  }
+  .address-input {
+    width: 100%;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #ffffff;
+    color: var(--text);
+    font-size: 12px;
+    outline: none;
+    user-select: text;
+  }
+  .address-input:focus { border-color: var(--accent); }
+  .loading-pill {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(10, 102, 194, 0.1);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+  .loading-pill.active { display: inline-flex; }
+  .mcp-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    font-size: 11px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .mcp-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .mcp-pill.ready .mcp-dot { background: var(--ok); }
+  .mcp-pill.ready { color: var(--ok); }
+  .mcp-pill.starting .mcp-dot { background: var(--warn); }
+  .mcp-pill.error .mcp-dot { background: var(--err); }
+  .mcp-pill.error { color: var(--err); }
+</style>
+</head>
+<body>
+  <div class="chrome">
+    <div class="tab-bar" id="tab-bar">
+      <button class="new-tab" id="new-tab-btn" title="New Tab">+</button>
+    </div>
+    <div class="toolbar">
+      <button class="nav-btn" id="back-btn" title="Back" disabled>&#8592;</button>
+      <button class="nav-btn" id="forward-btn" title="Forward" disabled>&#8594;</button>
+      <button class="nav-btn" id="reload-btn" title="Reload">&#8635;</button>
+      <form class="address-form" id="address-form">
+        <input class="address-input" id="address-input" type="text" placeholder="Enter URL..." autocomplete="off" spellcheck="false" />
+      </form>
+      <span class="loading-pill" id="loading-pill">Loading</span>
+      <span class="mcp-pill" id="mcp-pill" title="MCP Server Status">
+        <span class="mcp-dot"></span>
+        <span id="mcp-label">MCP: Stopped</span>
+      </span>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const post = (payload) => {
+        if (window.ipc && typeof window.ipc.postMessage === "function") {
+          window.ipc.postMessage(JSON.stringify(payload));
+        }
+      };
+
+      const tabBar = document.getElementById("tab-bar");
+      const newTabBtn = document.getElementById("new-tab-btn");
+      const backBtn = document.getElementById("back-btn");
+      const forwardBtn = document.getElementById("forward-btn");
+      const reloadBtn = document.getElementById("reload-btn");
+      const addressForm = document.getElementById("address-form");
+      const addressInput = document.getElementById("address-input");
+      const loadingPill = document.getElementById("loading-pill");
+      const mcpPill = document.getElementById("mcp-pill");
+      const mcpLabel = document.getElementById("mcp-label");
+
+      newTabBtn.addEventListener("click", () => post({ type: "new_tab" }));
+      backBtn.addEventListener("click", () => post({ type: "go_back" }));
+      forwardBtn.addEventListener("click", () => post({ type: "go_forward" }));
+      reloadBtn.addEventListener("click", () => post({ type: "reload" }));
+      addressForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        post({ type: "navigate", url: addressInput.value });
+        addressInput.blur();
+      });
+
+      window.__updateShellState = function(state) {
+        if (!state) return;
+
+        // Render tabs before the "+" button.
+        while (tabBar.firstChild && tabBar.firstChild !== newTabBtn) {
+          tabBar.removeChild(tabBar.firstChild);
+        }
+        for (const tab of state.tabs || []) {
+          const el = document.createElement("div");
+          el.className = "tab" + (tab.active ? " active" : "");
+          el.title = tab.url || tab.title;
+          el.addEventListener("click", () => post({ type: "switch_tab", tab_id: tab.tab_id }));
+
+          const titleSpan = document.createElement("span");
+          titleSpan.className = "tab-title";
+          titleSpan.textContent = (tab.loading ? "\u2022 " : "") + (tab.title || "New Tab");
+          el.appendChild(titleSpan);
+
+          const closeBtn = document.createElement("button");
+          closeBtn.className = "tab-close";
+          closeBtn.textContent = "\u00d7";
+          closeBtn.title = "Close Tab";
+          closeBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            post({ type: "close_tab", tab_id: tab.tab_id });
+          });
+          el.appendChild(closeBtn);
+
+          tabBar.insertBefore(el, newTabBtn);
+        }
+
+        backBtn.disabled = !state.can_go_back;
+        forwardBtn.disabled = !state.can_go_forward;
+        if (document.activeElement !== addressInput) {
+          addressInput.value = state.address_url || "";
+        }
+
+        loadingPill.classList.toggle("active", Boolean(state.loading));
+
+        const mcp = state.mcp_status || { state: "stopped" };
+        mcpPill.className = "mcp-pill " + mcp.state;
+        if (mcp.state === "ready") {
+          mcpLabel.textContent = "MCP: Ready";
+          mcpPill.title = mcp.endpoint || "MCP Ready";
+        } else if (mcp.state === "starting") {
+          mcpLabel.textContent = "MCP: Starting";
+          mcpPill.title = "MCP server starting";
+        } else if (mcp.state === "error") {
+          mcpLabel.textContent = "MCP: Error";
+          mcpPill.title = mcp.message || "MCP error";
+        } else {
+          mcpLabel.textContent = "MCP: Stopped";
+          mcpPill.title = "MCP server stopped";
+        }
+
+        if (state.last_error) {
+          addressInput.title = state.last_error;
+        } else {
+          addressInput.title = "";
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

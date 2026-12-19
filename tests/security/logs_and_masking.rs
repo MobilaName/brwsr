@@ -1,0 +1,296 @@
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use app::lifecycle::{AppConfig, AppRuntime};
+use browser_domain::{
+    BrowserError, Capability, DeterministicRandom, DocumentRevision, ElementId, SnapshotLimits,
+    TabId,
+};
+use mcp_server::{ConnectionManifest, DEFAULT_MANIFEST_FILENAME};
+use page_bridge::{RawBridgeElement, RawSnapshot};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+use reqwest::StatusCode;
+use serde_json::json;
+use snapshot::{ElementRegistry, SnapshotBuilder};
+use tempfile::tempdir;
+
+use crate::support::{McpTestClient, UrlSnapshotMockEngine};
+
+#[derive(Clone, Default)]
+struct SharedLogBuffer {
+    bytes: Arc<Mutex<Vec<u8>>>,
+}
+
+impl SharedLogBuffer {
+    fn contents(&self) -> String {
+        let guard = self.bytes.lock().expect("lock log buffer");
+        String::from_utf8_lossy(&guard).into_owned()
+    }
+}
+
+impl io::Write for SharedLogBuffer {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.bytes
+            .lock()
+            .expect("lock log buffer")
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedLogBuffer {
+    type Writer = SharedLogBuffer;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[test]
+fn security_password_and_secret_values_never_appear_in_snapshots(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rng = DeterministicRandom::new(7);
+    let tab_id = TabId::generate(&mut rng);
+    let rev = DocumentRevision::first();
+    let mut registry = ElementRegistry::new();
+
+    let secret_pw = "hunter2-super-secret-pw";
+    let secret_cc = "4111-2222-3333-4444";
+    let secret_hidden = "csrf-hidden-token-999";
+
+    let raw = RawSnapshot {
+        url: "https://example.com/checkout".to_owned(),
+        title: "Checkout".to_owned(),
+        elements: vec![
+            RawBridgeElement {
+                bridge_id: "b_pw".to_owned(),
+                role: "textbox".to_owned(),
+                name: Some("Password".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: Some("password".to_owned()),
+                value: Some(secret_pw.to_owned()),
+            },
+            RawBridgeElement {
+                bridge_id: "b_cc".to_owned(),
+                role: "textbox".to_owned(),
+                name: Some("Credit Card Number".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: Some("text".to_owned()),
+                value: Some(secret_cc.to_owned()),
+            },
+            RawBridgeElement {
+                bridge_id: "b_hid".to_owned(),
+                role: "textbox".to_owned(),
+                name: Some("Hidden Token".to_owned()),
+                text: None,
+                visible: false,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: Some("hidden".to_owned()),
+                value: Some(secret_hidden.to_owned()),
+            },
+        ],
+        truncated: false,
+        warnings: vec![],
+    };
+
+    let snap = SnapshotBuilder::new(SnapshotLimits::default()).build(
+        tab_id,
+        rev,
+        raw,
+        &mut registry,
+        &mut rng,
+    )?;
+    let json = serde_json::to_string(&snap)?;
+
+    assert!(!json.contains(secret_pw), "password leaked into snapshot");
+    assert!(
+        !json.contains(secret_cc),
+        "card number leaked into snapshot"
+    );
+    assert!(
+        !json.contains(secret_hidden),
+        "hidden input value leaked into snapshot"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn security_secrets_absent_from_logs_manifest_and_error_reports(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let log_buf = SharedLogBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(log_buf.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let dir = tempdir()?;
+    let page_url = "https://example.com/auth".to_owned();
+    let secret_typed_password = "S3cr3t!TypedPassword#2026";
+    let secret_form_password = "ExistingFormPassword#9876".to_owned();
+
+    let mut pages = HashMap::new();
+    pages.insert(
+        page_url.clone(),
+        RawSnapshot {
+            url: page_url.clone(),
+            title: "Auth".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_pw".to_owned(),
+                role: "textbox".to_owned(),
+                name: Some("Password".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: true,
+                input_type: Some("password".to_owned()),
+                value: Some(secret_form_password.clone()),
+            }],
+            truncated: false,
+            warnings: vec![],
+        },
+    );
+
+    let mut runtime = AppRuntime::boot_headless(AppConfig::new(dir.path()), move || {
+        UrlSnapshotMockEngine::new(pages)
+    })
+    .await?;
+
+    let manifest_raw = fs::read_to_string(dir.path().join(DEFAULT_MANIFEST_FILENAME))?;
+    let manifest: ConnectionManifest = serde_json::from_str(&manifest_raw)?;
+    let initial_token = fs::read_to_string(&manifest.token_file)?.trim().to_owned();
+
+    // Manifest must never embed the bearer token.
+    assert!(
+        !manifest_raw.contains(&initial_token),
+        "manifest must never contain the bearer token"
+    );
+
+    // Rotate token and verify neither old nor new token is logged.
+    runtime.reset_auth()?;
+    let (mut mcp, _) = McpTestClient::from_manifest_dir(dir.path())?;
+    assert_ne!(initial_token, mcp.token);
+
+    // 1. Trigger unauthorized error with old token
+    let unauth = reqwest::Client::new()
+        .post(&mcp.endpoint)
+        .header(CONTENT_TYPE, "application/json")
+        .header(ORIGIN, &mcp.origin)
+        .header(AUTHORIZATION, format!("Bearer {initial_token}"))
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "sec", "version": "0.1" } }
+        }))
+        .send()
+        .await?;
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. Initialize valid MCP session
+    mcp.initialize().await?;
+
+    // 3. Open tab, snapshot password form, type secret password
+    let open_resp = mcp
+        .call_tool("tabs_open", json!({ "url": page_url }))
+        .await?;
+    let tab_id = open_resp["result"]["structuredContent"]["tab_id"]
+        .as_str()
+        .expect("tab_id")
+        .to_owned();
+
+    let snap_resp = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let snap_text = snap_resp.to_string();
+    assert!(
+        !snap_text.contains(&secret_form_password),
+        "MCP snapshot must mask password value"
+    );
+
+    let elem_id = snap_resp["result"]["structuredContent"]["elements"][0]["element_id"]
+        .as_str()
+        .expect("element_id")
+        .to_owned();
+    let revision = snap_resp["result"]["structuredContent"]["document_revision"]
+        .as_u64()
+        .expect("document_revision");
+
+    let type_resp = mcp
+        .call_tool(
+            "page_type",
+            json!({
+                "tab_id": tab_id,
+                "element_id": elem_id,
+                "text": secret_typed_password,
+                "expected_revision": revision
+            }),
+        )
+        .await?;
+    assert_ne!(type_resp["result"]["isError"], json!(true));
+
+    let rotated_token = mcp.token.clone();
+    runtime.shutdown().await?;
+
+    // Verify captured logs contain zero secrets.
+    let logs = log_buf.contents();
+    for secret in [
+        initial_token.as_str(),
+        rotated_token.as_str(),
+        secret_typed_password,
+        secret_form_password.as_str(),
+        "Bearer ",
+    ] {
+        assert!(
+            !logs.contains(secret),
+            "logs must never contain secret `{secret}`"
+        );
+    }
+
+    // Verify BrowserError::Display (crash/error surface) never exposes paths or stack traces.
+    let mut rng = DeterministicRandom::new(9);
+    let tab = TabId::generate(&mut rng);
+    let elem = ElementId::generate(&mut rng);
+    let errors = [
+        BrowserError::Unauthorized,
+        BrowserError::OriginRejected {
+            origin: "https://evil.example".to_owned(),
+        },
+        BrowserError::TabNotFound { tab_id: tab },
+        BrowserError::StaleElement {
+            tab_id: tab,
+            element_id: elem,
+        },
+        BrowserError::UnsupportedCapability {
+            capability: Capability::Screenshot,
+        },
+    ];
+    for err in errors {
+        let msg = err.to_string();
+        assert!(!msg.contains("/Users/"));
+        assert!(!msg.contains("panicked at"));
+        assert!(!msg.contains(&rotated_token));
+    }
+
+    Ok(())
+}

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>E2E SPA Home</title>
+  </head>
+  <body>
+    <h1 id="spa-heading">SPA Home</h1>
+    <button id="spa-nav-btn" type="button" onclick="navigateSpa()">Go to SPA Settings</button>
+    <div id="spa-view">home-view</div>
+    <script>
+      function navigateSpa() {
+        history.pushState({ view: 'settings' }, 'SPA Settings', '/spa/settings');
+        document.title = 'E2E SPA Settings';
+        document.getElementById('spa-heading').textContent = 'SPA Settings';
+        document.getElementById('spa-view').textContent = 'settings-view';
+      }
+    </script>
+  </body>
+</html>
