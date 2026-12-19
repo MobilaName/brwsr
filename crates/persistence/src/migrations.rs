@@ -1,0 +1,161 @@
+//! Versioned SQLite schema migrations driven by `PRAGMA user_version`.
+
+use rusqlite::Connection;
+
+use crate::error::PersistenceError;
+
+/// Highest schema version known to this build of `persistence`.
+pub const LATEST_SCHEMA_VERSION: u32 = 2;
+
+struct Migration {
+    version: u32,
+    sql: &'static str,
+}
+
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: r#"
+CREATE TABLE IF NOT EXISTS settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    mcp_enabled INTEGER NOT NULL DEFAULT 1,
+    mcp_port INTEGER,
+    profile_root TEXT,
+    session_restore INTEGER NOT NULL DEFAULT 0,
+    allow_sensitive_typing INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO settings (id) VALUES (1);
+"#,
+    },
+    Migration {
+        version: 2,
+        sql: r#"
+CREATE TABLE IF NOT EXISTS profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    data_dir TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    last_active_tab_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_endpoint (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    port_policy TEXT NOT NULL DEFAULT 'ephemeral',
+    fixed_port INTEGER,
+    token_file TEXT
+);
+INSERT OR IGNORE INTO mcp_endpoint (id) VALUES (1);
+"#,
+    },
+];
+
+pub(crate) fn read_user_version(conn: &Connection) -> Result<u32, PersistenceError> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version)
+}
+
+pub(crate) fn apply_migrations(conn: &mut Connection) -> Result<(), PersistenceError> {
+    let current = read_user_version(conn)?;
+    if current > LATEST_SCHEMA_VERSION {
+        return Err(PersistenceError::UnsupportedSchemaVersion {
+            found: current,
+            max_supported: LATEST_SCHEMA_VERSION,
+        });
+    }
+
+    for migration in MIGRATIONS {
+        if migration.version > current {
+            let tx = conn.transaction()?;
+            tx.execute_batch(migration.sql)?;
+            tx.pragma_update(None, "user_version", migration.version)?;
+            tx.commit()?;
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_newer_schema_version() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let future_version = LATEST_SCHEMA_VERSION + 1;
+        conn.pragma_update(None, "user_version", future_version)
+            .unwrap();
+
+        let err = apply_migrations(&mut conn).unwrap_err();
+        assert!(matches!(
+            err,
+            PersistenceError::UnsupportedSchemaVersion {
+                found,
+                max_supported,
+            } if found == future_version && max_supported == LATEST_SCHEMA_VERSION
+        ));
+    }
+
+    #[test]
+    fn schema_contains_no_secret_columns() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_migrations(&mut conn).unwrap();
+
+        let mut tables_stmt = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .unwrap();
+        let tables: Vec<String> = tables_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        assert!(tables.contains(&"settings".to_owned()));
+        assert!(tables.contains(&"profiles".to_owned()));
+        assert!(tables.contains(&"mcp_endpoint".to_owned()));
+
+        const FORBIDDEN_SUBSTRINGS: &[&str] = &[
+            "token",
+            "secret",
+            "password",
+            "api_key",
+            "cookie",
+            "auth",
+            "credential",
+        ];
+
+        for table in tables {
+            let pragma = format!("PRAGMA table_info(\"{table}\")");
+            let mut cols_stmt = conn.prepare(&pragma).unwrap();
+            let cols: Vec<String> = cols_stmt
+                .query_map([], |row| row.get(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+
+            assert!(
+                !cols.iter().any(|c| c.eq_ignore_ascii_case("token")),
+                "table '{table}' must not have a 'token' column"
+            );
+
+            for col in cols {
+                let lower = col.to_ascii_lowercase();
+                // `mcp_endpoint.token_file` stores a filesystem path only, never a token secret.
+                if table == "mcp_endpoint" && lower == "token_file" {
+                    continue;
+                }
+                for forbidden in FORBIDDEN_SUBSTRINGS {
+                    assert!(
+                        !lower.contains(forbidden),
+                        "table '{table}' has forbidden secret-like column '{col}'"
+                    );
+                }
+            }
+        }
+    }
+}
