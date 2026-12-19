@@ -10,6 +10,7 @@ members = [
     "crates/page-bridge",
     "crates/persistence",
     "crates/snapshot",
+    "crates/transcription",
 ]
 
 [workspace.package]
