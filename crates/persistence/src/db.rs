@@ -5,6 +5,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+use crate::credentials::CredentialsRepo;
 use crate::error::PersistenceError;
 use crate::mcp_endpoint::McpEndpointRepo;
 use crate::migrations::{apply_migrations, read_user_version};
@@ -59,6 +60,11 @@ impl Db {
     /// Returns a repository handle for browser profiles.
     pub fn profiles(&self) -> ProfilesRepo<'_> {
         ProfilesRepo::new(&self.conn)
+    }
+
+    /// Returns a repository handle for credential metadata (never secrets).
+    pub fn credentials(&self) -> CredentialsRepo<'_> {
+        CredentialsRepo::new(&self.conn)
     }
 }
 
