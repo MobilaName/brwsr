@@ -16,7 +16,7 @@ mod macos_tests {
 
     use app::lifecycle::{AppConfig, DEFAULT_DB_FILENAME};
     use mcp_server::{ConnectionManifest, DEFAULT_MANIFEST_FILENAME};
-    use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+    use reqwest::header::{ACCEPT, CONTENT_TYPE, ORIGIN};
     use reqwest::StatusCode;
     use serde_json::{json, Value};
     use tempfile::tempdir;
@@ -293,13 +293,11 @@ mod macos_tests {
     async fn mcp_call(
         client: &reqwest::Client,
         endpoint: &str,
-        token: &str,
         session_id: Option<&str>,
         body: Value,
     ) -> (StatusCode, Option<String>, Value) {
         let mut req = client
             .post(endpoint)
-            .header(AUTHORIZATION, format!("Bearer {token}"))
             .header(ORIGIN, "http://127.0.0.1")
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
@@ -414,32 +412,17 @@ mod macos_tests {
         let manifest_raw = fs::read_to_string(&manifest_path).expect("read manifest");
         let manifest: ConnectionManifest =
             serde_json::from_str(&manifest_raw).expect("parse manifest");
-        assert!(manifest.endpoint.starts_with("http://127.0.0.1:"));
-        assert!(manifest.endpoint.ends_with("/mcp"));
-
-        let token = fs::read_to_string(&manifest.token_file)
-            .expect("read token file")
-            .trim()
-            .to_owned();
-        assert!(!token.is_empty());
-        assert!(!manifest_raw.contains(&token));
+        assert_eq!(manifest.endpoint, "http://127.0.0.1:51214/mcp");
+        assert!(
+            manifest.token_file.is_none(),
+            "bearer token auth is disabled by default"
+        );
 
         let client = reqwest::Client::new();
 
-        // 2. Token auth check
-        let unauth = client
-            .post(&manifest.endpoint)
-            .header(CONTENT_TYPE, "application/json")
-            .body(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
-            .send()
-            .await
-            .expect("send unauth");
-        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
-
-        // 3. Origin validation check
+        // 2. Origin validation check
         let bad_origin = client
             .post(&manifest.endpoint)
-            .header(AUTHORIZATION, format!("Bearer {token}"))
             .header(ORIGIN, "https://evil.example")
             .header(CONTENT_TYPE, "application/json")
             .body(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
@@ -448,11 +431,10 @@ mod macos_tests {
             .expect("send bad origin");
         assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
 
-        // 4. MCP initialize + tab/interaction smoke test
+        // 3. MCP initialize + tab/interaction smoke test (unauthenticated)
         let (status, sid, _init_resp) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             None,
             json!({
                 "jsonrpc": "2.0",
@@ -472,7 +454,6 @@ mod macos_tests {
         let _ = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
         )
@@ -481,7 +462,6 @@ mod macos_tests {
         let (_, _, tab_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -500,7 +480,6 @@ mod macos_tests {
         let _ = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -517,7 +496,6 @@ mod macos_tests {
         let (_, _, snap_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -561,7 +539,6 @@ mod macos_tests {
         let (status, _, type_secret_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -584,7 +561,6 @@ mod macos_tests {
         let (status, _, type_name_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -607,7 +583,6 @@ mod macos_tests {
         let (status, _, click_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -629,7 +604,6 @@ mod macos_tests {
         let (status, _, post_click_snap_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -657,7 +631,6 @@ mod macos_tests {
         let (status, _, close_res) = mcp_call(
             &client,
             &manifest.endpoint,
-            &token,
             Some(&sid),
             json!({
                 "jsonrpc": "2.0",
@@ -681,10 +654,6 @@ mod macos_tests {
             "{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            !logs.contains(&token),
-            "logs must never contain bearer token"
         );
         assert!(
             !logs.contains(typed_secret),

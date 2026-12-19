@@ -167,7 +167,7 @@ mod macos_e2e {
         client: reqwest::Client,
         endpoint: String,
         origin: String,
-        token: String,
+        token: Option<String>,
         session_id: Option<String>,
         next_id: u64,
     }
@@ -177,15 +177,18 @@ mod macos_e2e {
             let manifest_raw = fs::read_to_string(manifest_path).expect("read manifest");
             let manifest: ConnectionManifest =
                 serde_json::from_str(&manifest_raw).expect("parse manifest");
-            let token = fs::read_to_string(&manifest.token_file)
-                .expect("read token_file")
-                .trim()
-                .to_owned();
-            assert!(!token.is_empty(), "bearer token must not be empty");
-            assert!(
-                !manifest_raw.contains(&token),
-                "manifest must never contain the bearer token"
-            );
+            let token = manifest.token_file.as_deref().map(|path| {
+                let tok = fs::read_to_string(path)
+                    .expect("read token_file")
+                    .trim()
+                    .to_owned();
+                assert!(!tok.is_empty(), "bearer token must not be empty");
+                assert!(
+                    !manifest_raw.contains(&tok),
+                    "manifest must never contain the bearer token"
+                );
+                tok
+            });
 
             let origin = manifest
                 .endpoint
@@ -208,7 +211,7 @@ mod macos_e2e {
                 &client,
                 &manifest.endpoint,
                 &origin,
-                &token,
+                token.as_deref(),
                 None,
                 &init_req,
             )
@@ -223,7 +226,7 @@ mod macos_e2e {
                 &client,
                 &manifest.endpoint,
                 &origin,
-                &token,
+                token.as_deref(),
                 session_id.as_deref(),
                 &notif,
             )
@@ -247,7 +250,7 @@ mod macos_e2e {
             client: &reqwest::Client,
             endpoint: &str,
             origin: &str,
-            token: &str,
+            token: Option<&str>,
             session_id: Option<&str>,
             payload: &Value,
         ) -> (StatusCode, Option<String>, Option<Value>) {
@@ -255,9 +258,11 @@ mod macos_e2e {
                 .post(endpoint)
                 .header(CONTENT_TYPE, "application/json")
                 .header(ACCEPT, "application/json, text/event-stream")
-                .header(AUTHORIZATION, format!("Bearer {token}"))
                 .header(ORIGIN, origin)
                 .json(payload);
+            if let Some(tok) = token {
+                builder = builder.header(AUTHORIZATION, format!("Bearer {tok}"));
+            }
             if let Some(sid) = session_id {
                 builder = builder.header("mcp-session-id", sid);
             }
@@ -299,7 +304,7 @@ mod macos_e2e {
                 &self.client,
                 &self.endpoint,
                 &self.origin,
-                &self.token,
+                self.token.as_deref(),
                 self.session_id.as_deref(),
                 &payload,
             )
@@ -674,6 +679,13 @@ mod macos_e2e {
         .expect("spawn mock transcription worker");
 
         let dir = tempdir().expect("create transcription e2e tempdir");
+        {
+            let db = persistence::Db::open(dir.path().join(app::lifecycle::DEFAULT_DB_FILENAME))
+                .expect("open e2e db");
+            let mut settings = db.settings().get().expect("get e2e settings");
+            settings.mcp_port = None;
+            db.settings().save(&settings).expect("save e2e settings");
+        }
         let runtime = AppRuntime::boot_headless_with_transcription(
             AppConfig::new(dir.path()),
             MockEngine::new,
@@ -743,6 +755,7 @@ mod macos_e2e {
             visible: false,
             initial_url: Some("about:blank".to_owned()),
             initial_mcp_status: McpStatus::Starting,
+            ..ShellConfig::default()
         };
 
         let result = run_desktop_shell(shell_config, move |shell| async move {

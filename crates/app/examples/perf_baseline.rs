@@ -271,7 +271,7 @@ mod macos_perf {
         client: reqwest::Client,
         endpoint: String,
         origin: String,
-        token: String,
+        token: Option<String>,
         session_id: Option<String>,
         next_id: u64,
     }
@@ -281,10 +281,12 @@ mod macos_perf {
             let manifest_raw = fs::read_to_string(manifest_path).expect("read manifest");
             let manifest: ConnectionManifest =
                 serde_json::from_str(&manifest_raw).expect("parse manifest");
-            let token = fs::read_to_string(&manifest.token_file)
-                .expect("read token_file")
-                .trim()
-                .to_owned();
+            let token = manifest.token_file.as_deref().map(|path| {
+                fs::read_to_string(path)
+                    .expect("read token_file")
+                    .trim()
+                    .to_owned()
+            });
             let origin = manifest
                 .endpoint
                 .strip_suffix("/mcp")
@@ -306,7 +308,7 @@ mod macos_perf {
                 &client,
                 &manifest.endpoint,
                 &origin,
-                &token,
+                token.as_deref(),
                 None,
                 &init_req,
             )
@@ -321,7 +323,7 @@ mod macos_perf {
                 &client,
                 &manifest.endpoint,
                 &origin,
-                &token,
+                token.as_deref(),
                 session_id.as_deref(),
                 &notif,
             )
@@ -345,7 +347,7 @@ mod macos_perf {
             client: &reqwest::Client,
             endpoint: &str,
             origin: &str,
-            token: &str,
+            token: Option<&str>,
             session_id: Option<&str>,
             payload: &Value,
         ) -> (StatusCode, Option<String>, Option<Value>) {
@@ -353,9 +355,11 @@ mod macos_perf {
                 .post(endpoint)
                 .header(CONTENT_TYPE, "application/json")
                 .header(ACCEPT, "application/json, text/event-stream")
-                .header(AUTHORIZATION, format!("Bearer {token}"))
                 .header(ORIGIN, origin)
                 .json(payload);
+            if let Some(tok) = token {
+                builder = builder.header(AUTHORIZATION, format!("Bearer {tok}"));
+            }
             if let Some(sid) = session_id {
                 builder = builder.header("mcp-session-id", sid);
             }
@@ -397,7 +401,7 @@ mod macos_perf {
                 &self.client,
                 &self.endpoint,
                 &self.origin,
-                &self.token,
+                self.token.as_deref(),
                 self.session_id.as_deref(),
                 &payload,
             )

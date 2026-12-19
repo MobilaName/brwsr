@@ -47,6 +47,28 @@ pub enum McpStatus {
     },
 }
 
+/// Whisper speech-to-text model status displayed in the desktop shell toolbar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WhisperModelStatus {
+    /// Pinned Whisper model is present and ready for transcription.
+    Ready,
+    /// Pinned Whisper model is missing from disk.
+    Missing,
+    /// Pinned Whisper model is currently being downloaded.
+    Downloading {
+        /// Number of bytes downloaded so far.
+        downloaded_bytes: u64,
+        /// Total expected bytes, if known.
+        total_bytes: Option<u64>,
+    },
+    /// Whisper model download failed.
+    Error {
+        /// Human-readable status summary (never includes filesystem paths or secrets).
+        message: String,
+    },
+}
+
 /// Tab item projected to the shell tab bar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellTab {
@@ -89,14 +111,35 @@ pub enum ShellAction {
     GoForward,
     /// Reload the active tab.
     Reload,
+    /// Trigger an in-app download of the pinned Whisper model.
+    DownloadWhisperModel,
 }
 
 impl ShellAction {
     /// Parses a JSON IPC payload into a [`ShellAction`] using strict schema rules.
     pub fn from_json(raw: &str) -> Result<Self, ShellError> {
-        serde_json::from_str(raw).map_err(|err| ShellError::InvalidAction {
-            detail: err.to_string(),
-        })
+        let value: serde_json::Value =
+            serde_json::from_str(raw).map_err(|err| ShellError::InvalidAction {
+                detail: err.to_string(),
+            })?;
+        let action: Self =
+            serde_json::from_value(value.clone()).map_err(|err| ShellError::InvalidAction {
+                detail: err.to_string(),
+            })?;
+        if matches!(
+            action,
+            Self::NewTab
+                | Self::GoBack
+                | Self::GoForward
+                | Self::Reload
+                | Self::DownloadWhisperModel
+        ) && value.as_object().is_some_and(|obj| obj.len() != 1)
+        {
+            return Err(ShellError::InvalidAction {
+                detail: "unknown field in shell action".to_owned(),
+            });
+        }
+        Ok(action)
     }
 }
 
@@ -119,6 +162,8 @@ pub struct ShellState {
     pub can_go_forward: bool,
     /// Current MCP server status indicator.
     pub mcp_status: McpStatus,
+    /// Current Whisper model availability / download status.
+    pub whisper_status: WhisperModelStatus,
     /// Last non-fatal error message to surface in the UI, if any.
     pub last_error: Option<String>,
 }
@@ -135,6 +180,7 @@ impl ShellState {
             can_go_back: false,
             can_go_forward: false,
             mcp_status,
+            whisper_status: WhisperModelStatus::Missing,
             last_error: None,
         }
     }
@@ -170,6 +216,12 @@ impl ShellController {
     /// Updates the MCP status indicator and returns the updated state.
     pub fn set_mcp_status(&mut self, status: McpStatus) -> ShellState {
         self.state.mcp_status = status;
+        self.state.clone()
+    }
+
+    /// Updates the Whisper model status indicator and returns the updated state.
+    pub fn set_whisper_status(&mut self, status: WhisperModelStatus) -> ShellState {
+        self.state.whisper_status = status;
         self.state.clone()
     }
 
@@ -274,6 +326,7 @@ impl ShellController {
                 let _ = self.handle.reload(tab_id).await?;
                 Ok(())
             }
+            ShellAction::DownloadWhisperModel => Ok(()),
         }
     }
 

@@ -81,6 +81,7 @@ fn main() {
         visible: false,
         initial_url: Some("about:blank".to_owned()),
         initial_mcp_status: McpStatus::Starting,
+        ..ShellConfig::default()
     };
 
     let url_one = format!("{base_url}/one");

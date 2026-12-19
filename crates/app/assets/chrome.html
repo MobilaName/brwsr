@@ -146,7 +146,8 @@
     flex-shrink: 0;
   }
   .loading-pill.active { display: inline-flex; }
-  .mcp-pill {
+  .mcp-pill,
+  .whisper-pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -158,17 +159,43 @@
     color: var(--muted);
     flex-shrink: 0;
   }
-  .mcp-dot {
+  .mcp-dot,
+  .whisper-dot {
     width: 7px;
     height: 7px;
     border-radius: 50%;
     background: var(--muted);
   }
-  .mcp-pill.ready .mcp-dot { background: var(--ok); }
-  .mcp-pill.ready { color: var(--ok); }
+  .mcp-pill.ready .mcp-dot,
+  .whisper-pill.ready .whisper-dot { background: var(--ok); }
+  .mcp-pill.ready,
+  .whisper-pill.ready { color: var(--ok); }
   .mcp-pill.starting .mcp-dot { background: var(--warn); }
-  .mcp-pill.error .mcp-dot { background: var(--err); }
-  .mcp-pill.error { color: var(--err); }
+  .whisper-pill.downloading .whisper-dot { background: var(--accent); }
+  .whisper-pill.downloading { color: var(--accent); }
+  .mcp-pill.error .mcp-dot,
+  .whisper-pill.error .whisper-dot { background: var(--err); }
+  .mcp-pill.error,
+  .whisper-pill.error { color: var(--err); }
+  .whisper-download-btn {
+    display: none;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .whisper-download-btn.visible { display: inline-flex; align-items: center; }
+  .whisper-download-btn:hover:not(:disabled) {
+    background: rgba(10, 102, 194, 0.08);
+    border-color: var(--accent);
+  }
+  .whisper-download-btn:disabled { opacity: 0.45; cursor: default; }
 </style>
 </head>
 <body>
@@ -188,6 +215,11 @@
         <span class="mcp-dot"></span>
         <span id="mcp-label">MCP: Stopped</span>
       </span>
+      <span class="whisper-pill" id="whisper-pill" title="Whisper Model Status">
+        <span class="whisper-dot"></span>
+        <span id="whisper-label">Whisper: Missing</span>
+      </span>
+      <button class="whisper-download-btn" id="whisper-download-btn" title="Download Whisper speech-to-text model">Download Model</button>
     </div>
   </div>
   <script>
@@ -208,11 +240,18 @@
       const loadingPill = document.getElementById("loading-pill");
       const mcpPill = document.getElementById("mcp-pill");
       const mcpLabel = document.getElementById("mcp-label");
+      const whisperPill = document.getElementById("whisper-pill");
+      const whisperLabel = document.getElementById("whisper-label");
+      const whisperDownloadBtn = document.getElementById("whisper-download-btn");
 
       newTabBtn.addEventListener("click", () => post({ type: "new_tab" }));
       backBtn.addEventListener("click", () => post({ type: "go_back" }));
       forwardBtn.addEventListener("click", () => post({ type: "go_forward" }));
       reloadBtn.addEventListener("click", () => post({ type: "reload" }));
+      whisperDownloadBtn.addEventListener("click", () => {
+        whisperDownloadBtn.disabled = true;
+        post({ type: "download_whisper_model" });
+      });
       addressForm.addEventListener("submit", (e) => {
         e.preventDefault();
         post({ type: "navigate", url: addressInput.value });
@@ -272,6 +311,32 @@
         } else {
           mcpLabel.textContent = "MCP: Stopped";
           mcpPill.title = "MCP server stopped";
+        }
+
+        const whisper = state.whisper_status || { state: "missing" };
+        whisperPill.className = "whisper-pill " + whisper.state;
+        const canDownload = whisper.state === "missing" || whisper.state === "error";
+        whisperDownloadBtn.classList.toggle("visible", canDownload);
+        whisperDownloadBtn.disabled = !canDownload;
+        if (whisper.state === "ready") {
+          whisperLabel.textContent = "Whisper: Ready";
+          whisperPill.title = "Whisper model ready";
+        } else if (whisper.state === "downloading") {
+          const total = whisper.total_bytes;
+          const downloaded = whisper.downloaded_bytes || 0;
+          if (typeof total === "number" && total > 0) {
+            const pct = Math.min(100, Math.floor((downloaded * 100) / total));
+            whisperLabel.textContent = "Whisper: " + pct + "%";
+          } else {
+            whisperLabel.textContent = "Whisper: Downloading...";
+          }
+          whisperPill.title = "Downloading Whisper model";
+        } else if (whisper.state === "error") {
+          whisperLabel.textContent = "Whisper: Error";
+          whisperPill.title = whisper.message || "Whisper model error";
+        } else {
+          whisperLabel.textContent = "Whisper: Missing";
+          whisperPill.title = "Whisper model not downloaded";
         }
 
         if (state.last_error) {

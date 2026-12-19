@@ -5,6 +5,7 @@
 //! bounded channel to a Tokio worker running [`ShellController`], which drives
 //! `browser-core` (`BrowserHandle`) only.
 
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use tao::window::Window;
 use tokio::sync::{mpsc, watch};
 use wry::{PageLoadEvent, Rect, WebView, WebViewBuilder};
 
-use super::{McpStatus, ShellAction, ShellController, ShellState};
+use super::{McpStatus, ShellAction, ShellController, ShellState, WhisperModelStatus};
 
 /// Height in logical pixels of the top browser chrome (tab bar + toolbar).
 pub const CHROME_HEIGHT: f64 = 76.0;
@@ -40,6 +41,8 @@ pub struct ShellConfig {
     pub initial_url: Option<String>,
     /// Initial MCP status indicator state.
     pub initial_mcp_status: McpStatus,
+    /// Initial Whisper model status indicator state.
+    pub initial_whisper_status: WhisperModelStatus,
 }
 
 impl Default for ShellConfig {
@@ -51,6 +54,7 @@ impl Default for ShellConfig {
             visible: true,
             initial_url: Some("about:blank".to_owned()),
             initial_mcp_status: McpStatus::Stopped,
+            initial_whisper_status: WhisperModelStatus::Missing,
         }
     }
 }
@@ -59,6 +63,7 @@ impl Default for ShellConfig {
 enum ShellControl {
     Action(ShellAction),
     SetMcpStatus(McpStatus),
+    SetWhisperStatus(WhisperModelStatus),
     Sync,
     Shutdown,
 }
@@ -70,6 +75,7 @@ pub struct ShellRuntimeHandle {
     control_tx: mpsc::Sender<ShellControl>,
     state_rx: watch::Receiver<ShellState>,
     closed_rx: watch::Receiver<bool>,
+    download_rx: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
 }
 
 impl ShellRuntimeHandle {
@@ -96,6 +102,25 @@ impl ShellRuntimeHandle {
             .map_err(|_| BrowserError::EngineError {
                 detail: "shell worker closed".to_owned(),
             })
+    }
+
+    /// Updates the Whisper model status indicator in the chrome bar.
+    pub async fn set_whisper_status(&self, status: WhisperModelStatus) -> Result<(), BrowserError> {
+        self.control_tx
+            .send(ShellControl::SetWhisperStatus(status))
+            .await
+            .map_err(|_| BrowserError::EngineError {
+                detail: "shell worker closed".to_owned(),
+            })
+    }
+
+    /// Takes the bounded receiver of `DownloadWhisperModel` requests from the chrome UI.
+    /// Returns `None` if already taken.
+    pub fn take_download_requests(&self) -> Option<mpsc::Receiver<()>> {
+        self.download_rx
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
     }
 
     /// Requests that the shell loop exit cleanly.
@@ -251,8 +276,7 @@ where
                     control_tx,
                     control_rx,
                     shutdown_rx,
-                    config.initial_url,
-                    config.initial_mcp_status,
+                    config,
                     on_ready,
                 )
             })
@@ -265,8 +289,7 @@ fn run_shell_worker<F, Fut>(
     control_tx: mpsc::Sender<ShellControl>,
     control_rx: mpsc::Receiver<ShellControl>,
     shutdown_rx: watch::Receiver<bool>,
-    initial_url: Option<String>,
-    initial_mcp_status: McpStatus,
+    config: ShellConfig,
     on_ready: F,
 ) -> Result<(), BrowserError>
 where
@@ -294,8 +317,7 @@ where
             control_tx,
             control_rx,
             shutdown_rx,
-            initial_url,
-            initial_mcp_status,
+            config,
             CALLER_SHUTDOWN_TIMEOUT,
             on_ready,
         )
@@ -314,8 +336,7 @@ async fn drive_shell_loop<F, Fut>(
     control_tx: mpsc::Sender<ShellControl>,
     mut control_rx: mpsc::Receiver<ShellControl>,
     mut shutdown_rx: watch::Receiver<bool>,
-    initial_url: Option<String>,
-    initial_mcp_status: McpStatus,
+    config: ShellConfig,
     caller_shutdown_timeout: Duration,
     on_ready: F,
 ) -> Result<(), BrowserError>
@@ -323,12 +344,14 @@ where
     F: FnOnce(ShellRuntimeHandle) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let mut controller = ShellController::new(browser.clone(), initial_mcp_status.clone());
+    let mut controller = ShellController::new(browser.clone(), config.initial_mcp_status);
+    controller.set_whisper_status(config.initial_whisper_status);
     let mut events = browser.event_bus().subscribe();
-    let (state_tx, state_rx) = watch::channel(ShellState::initial(initial_mcp_status));
+    let (state_tx, state_rx) = watch::channel(controller.state().clone());
     let (closed_tx, closed_rx) = watch::channel(false);
+    let (download_tx, download_rx) = mpsc::channel(8);
 
-    if let Some(url) = initial_url {
+    if let Some(url) = config.initial_url {
         let state = controller.handle_action(ShellAction::NewTab).await;
         emit_state(&notify_shell, &state_tx, state);
         if url != "about:blank" {
@@ -347,6 +370,7 @@ where
         control_tx,
         state_rx,
         closed_rx,
+        download_rx: Arc::new(Mutex::new(Some(download_rx))),
     };
 
     let mut caller_task = tokio::spawn(on_ready(runtime_handle));
@@ -364,12 +388,19 @@ where
             }
             maybe_ctrl = control_rx.recv() => {
                 match maybe_ctrl {
+                    Some(ShellControl::Action(ShellAction::DownloadWhisperModel)) => {
+                        let _ = download_tx.try_send(());
+                    }
                     Some(ShellControl::Action(action)) => {
                         let state = controller.handle_action(action).await;
                         emit_state(&notify_shell, &state_tx, state);
                     }
                     Some(ShellControl::SetMcpStatus(status)) => {
                         let state = controller.set_mcp_status(status);
+                        emit_state(&notify_shell, &state_tx, state);
+                    }
+                    Some(ShellControl::SetWhisperStatus(status)) => {
+                        let state = controller.set_whisper_status(status);
                         emit_state(&notify_shell, &state_tx, state);
                     }
                     Some(ShellControl::Sync) => {
@@ -428,8 +459,7 @@ mod tests {
             control_tx,
             control_rx,
             shutdown_rx,
-            Some("about:blank".to_owned()),
-            McpStatus::Stopped,
+            ShellConfig::default(),
             Duration::from_millis(100),
             |_handle| async move {
                 // Mirrors a hung worker that does not exit on close.
@@ -467,8 +497,7 @@ mod tests {
             control_tx,
             control_rx,
             shutdown_rx,
-            Some("about:blank".to_owned()),
-            McpStatus::Stopped,
+            ShellConfig::default(),
             Duration::from_secs(2),
             |mut handle| async move {
                 handle.wait_closed().await;
@@ -487,6 +516,66 @@ mod tests {
             cleaned_up.load(Ordering::SeqCst),
             "caller cleanup after wait_closed must complete before exit"
         );
+
+        actor_thread.join().expect("actor thread joins cleanly");
+    }
+
+    #[tokio::test]
+    async fn whisper_status_updates_and_download_requests_flow_through_runtime_handle() {
+        let (browser, actor_thread) =
+            EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+        let (control_tx, control_rx) = mpsc::channel(SHELL_ACTION_CHANNEL_CAPACITY);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        let worker = tokio::spawn(drive_shell_loop(
+            browser,
+            |_| {},
+            control_tx,
+            control_rx,
+            shutdown_rx,
+            ShellConfig {
+                initial_url: None,
+                ..ShellConfig::default()
+            },
+            Duration::from_secs(2),
+            |handle| async move {
+                let mut download_rx = handle
+                    .take_download_requests()
+                    .expect("download receiver available once");
+                assert!(
+                    handle.take_download_requests().is_none(),
+                    "second take must return None"
+                );
+
+                handle
+                    .send_action(ShellAction::DownloadWhisperModel)
+                    .await
+                    .expect("send download action");
+                tokio::time::timeout(Duration::from_secs(1), download_rx.recv())
+                    .await
+                    .expect("download request received")
+                    .expect("channel open");
+
+                let mut state_rx = handle.subscribe_state();
+                let _ = state_rx.borrow_and_update();
+                handle
+                    .set_whisper_status(WhisperModelStatus::Ready)
+                    .await
+                    .expect("set whisper status");
+                state_rx
+                    .wait_for(|s| s.whisper_status == WhisperModelStatus::Ready)
+                    .await
+                    .expect("state updated to Ready");
+
+                handle.request_shutdown().await.expect("shutdown");
+            },
+        ));
+
+        let result = tokio::time::timeout(Duration::from_secs(2), worker)
+            .await
+            .expect("shell worker exits")
+            .expect("no panic");
+        assert!(result.is_ok());
 
         actor_thread.join().expect("actor thread joins cleanly");
     }

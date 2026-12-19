@@ -2,8 +2,9 @@
 
 use std::process::ExitCode;
 
-use app::lifecycle::{AppConfig, AppRuntime};
+use app::lifecycle::{AppConfig, AppRuntime, WhisperDownloadCoordinator};
 use app::shell::{run_desktop_shell, McpStatus, ShellConfig};
+use tokio::sync::mpsc;
 
 fn main() -> ExitCode {
     let config = ShellConfig {
@@ -16,12 +17,31 @@ fn main() -> ExitCode {
         match AppRuntime::boot_with_browser(app_config, handle.browser().clone()).await {
             Ok(runtime) => {
                 let _ = handle.set_mcp_status(runtime.mcp_status().clone()).await;
-                tokio::select! {
-                    () = handle.wait_closed() => {}
-                    () = wait_for_termination_signal() => {
-                        let _ = handle.request_shutdown().await;
+                let _ = handle
+                    .set_whisper_status(runtime.initial_whisper_status())
+                    .await;
+
+                let mut download_rx = handle.take_download_requests();
+                let mut downloader = WhisperDownloadCoordinator::new(runtime.whisper_model_path());
+                let (whisper_status_tx, mut whisper_status_rx) = mpsc::channel(16);
+
+                loop {
+                    tokio::select! {
+                        () = handle.wait_closed() => break,
+                        () = wait_for_termination_signal() => {
+                            let _ = handle.request_shutdown().await;
+                            break;
+                        }
+                        Some(()) = recv_download_request(&mut download_rx) => {
+                            downloader.start(whisper_status_tx.clone());
+                        }
+                        Some(status) = whisper_status_rx.recv() => {
+                            let _ = handle.set_whisper_status(status).await;
+                        }
                     }
                 }
+
+                downloader.abort().await;
                 let _ = runtime.shutdown().await;
             }
             Err(err) => {
@@ -69,4 +89,14 @@ async fn wait_for_termination_signal() {
     {
         let _ = tokio::signal::ctrl_c().await;
     }
+}
+
+async fn recv_download_request(rx: &mut Option<mpsc::Receiver<()>>) -> Option<()> {
+    if let Some(receiver) = rx.as_mut() {
+        if let Some(()) = receiver.recv().await {
+            return Some(());
+        }
+        *rx = None;
+    }
+    std::future::pending().await
 }

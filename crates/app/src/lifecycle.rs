@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_core::{
     ActiveProfile, BrowserHandle, EngineActor, ProfileError, ProfileManager,
@@ -30,13 +30,15 @@ use mcp_server::{
 };
 use persistence::{Db, PersistenceError, PortPolicy, Settings};
 use thiserror::Error;
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 use transcription::{
-    default_audio_capture, resolve_model_path, TranscriptionHandle, TranscriptionWorker,
-    WhisperCppTranscriber, WorkerConfig,
+    default_audio_capture, download_model_from_url, is_model_ready, resolve_model_path,
+    DownloadProgress, TranscriptionHandle, TranscriptionWorker, WhisperCppTranscriber,
+    WorkerConfig, MODEL_SHA256, MODEL_URL,
 };
 
-use crate::shell::McpStatus;
+use crate::shell::{McpStatus, WhisperModelStatus};
 
 /// Default SQLite database filename inside the application-data directory.
 pub const DEFAULT_DB_FILENAME: &str = "agent-browser.db";
@@ -105,6 +107,7 @@ pub struct AppRuntime {
     active_profile: Option<ActiveProfile>,
     browser: Option<BrowserHandle>,
     engine_thread: Option<JoinHandle<()>>,
+    whisper_model_path: PathBuf,
     transcription: Option<TranscriptionHandle>,
     mcp_server: Option<McpServerHandle>,
     mcp_status: McpStatus,
@@ -166,37 +169,31 @@ impl AppRuntime {
         let active_profile = profile_manager.open_profile(profile.id)?;
 
         // 2b. Initialize local transcription worker (or use caller-supplied handle).
+        let whisper_model_path = resolve_model_path(&config.app_data_dir);
         let transcription = match transcription_override {
             Some(handle) => handle,
             None => {
-                let model_path = resolve_model_path(&config.app_data_dir);
                 let worker_config = WorkerConfig {
-                    model_path: model_path.clone(),
+                    model_path: whisper_model_path.clone(),
                     ..WorkerConfig::default()
                 };
                 TranscriptionWorker::spawn(
                     default_audio_capture(),
-                    Box::new(WhisperCppTranscriber::new(model_path)),
+                    Box::new(WhisperCppTranscriber::new(whisper_model_path.clone())),
                     worker_config,
                 )?
             }
         };
 
-        // 3-6. Bind MCP listener on 127.0.0.1, load/create token, publish manifest, report status.
-        let (mcp_server, mcp_status, token_file) = if settings.mcp_enabled {
-            let mut server = bind_mcp_server(
-                &config.app_data_dir,
-                &settings,
-                &browser,
-                Some(&transcription),
-            )
-            .await?;
-            let (status, token_path) = publish_mcp_manifest(&config.app_data_dir, &mut server)?;
-            (Some(server), status, Some(token_path))
+        // 3-6. Bind MCP listener on 127.0.0.1, publish manifest, report status.
+        let (mcp_server, mcp_status) = if settings.mcp_enabled {
+            let mut server = bind_mcp_server(&settings, &browser, Some(&transcription)).await?;
+            let status = publish_mcp_manifest(&config.app_data_dir, &mut server)?;
+            (Some(server), status)
         } else {
-            (None, McpStatus::Stopped, None)
+            (None, McpStatus::Stopped)
         };
-        sync_mcp_metadata(&profile_manager, &settings, token_file.as_deref())?;
+        sync_mcp_metadata(&profile_manager, &settings, None)?;
 
         info!(mcp_enabled = settings.mcp_enabled, "app runtime ready");
 
@@ -207,6 +204,7 @@ impl AppRuntime {
             active_profile: Some(active_profile),
             browser: Some(browser),
             engine_thread,
+            whisper_model_path,
             transcription: Some(transcription),
             mcp_server,
             mcp_status,
@@ -235,6 +233,28 @@ impl AppRuntime {
     #[must_use]
     pub fn transcription(&self) -> Option<&TranscriptionHandle> {
         self.transcription.as_ref()
+    }
+
+    /// Returns the resolved filesystem path for the pinned Whisper model.
+    #[must_use]
+    pub fn whisper_model_path(&self) -> &Path {
+        &self.whisper_model_path
+    }
+
+    /// Returns `true` when the pinned Whisper model file is present and non-empty.
+    #[must_use]
+    pub fn is_whisper_model_ready(&self) -> bool {
+        is_model_ready(&self.whisper_model_path)
+    }
+
+    /// Returns the initial [`WhisperModelStatus`] based on local model presence.
+    #[must_use]
+    pub fn initial_whisper_status(&self) -> WhisperModelStatus {
+        if self.is_whisper_model_ready() {
+            WhisperModelStatus::Ready
+        } else {
+            WhisperModelStatus::Missing
+        }
     }
 
     /// Returns a reference to the currently locked [`ActiveProfile`], if still open.
@@ -267,18 +287,12 @@ impl AppRuntime {
                 .ok_or_else(|| BrowserError::EngineError {
                     detail: "browser core is not running".to_owned(),
                 })?;
-            let mut new_server = bind_mcp_server(
-                &self.config.app_data_dir,
-                &new_settings,
-                browser,
-                self.transcription.as_ref(),
-            )
-            .await?;
+            let mut new_server =
+                bind_mcp_server(&new_settings, browser, self.transcription.as_ref()).await?;
             self.profile_manager.db().settings().save(&new_settings)?;
             self.stop_mcp_server().await;
-            let (status, token_path) =
-                publish_mcp_manifest(&self.config.app_data_dir, &mut new_server)?;
-            sync_mcp_metadata(&self.profile_manager, &new_settings, Some(&token_path))?;
+            let status = publish_mcp_manifest(&self.config.app_data_dir, &mut new_server)?;
+            sync_mcp_metadata(&self.profile_manager, &new_settings, None)?;
             self.mcp_server = Some(new_server);
             self.mcp_status = status;
         } else {
@@ -384,15 +398,11 @@ impl AppRuntime {
 }
 
 async fn bind_mcp_server(
-    app_data_dir: &Path,
     settings: &Settings,
     browser: &BrowserHandle,
     transcription: Option<&TranscriptionHandle>,
 ) -> Result<McpServerHandle, AppError> {
-    let token_store = TokenStore::in_app_data_dir(app_data_dir);
-    let bearer_token = token_store.load_or_create()?;
-
-    let mut mcp_config = McpServerConfig::new(bearer_token);
+    let mut mcp_config = McpServerConfig::without_auth();
     mcp_config.port = settings.mcp_port.unwrap_or(0);
 
     Ok(McpServerHandle::bind_with_services(
@@ -406,16 +416,12 @@ async fn bind_mcp_server(
 fn publish_mcp_manifest(
     app_data_dir: &Path,
     server: &mut McpServerHandle,
-) -> Result<(McpStatus, PathBuf), AppError> {
-    let token_path = TokenStore::in_app_data_dir(app_data_dir)
-        .path()
-        .to_path_buf();
+) -> Result<McpStatus, AppError> {
     let endpoint = server.endpoint_url();
-    let token_file_str = token_path.to_string_lossy().into_owned();
-    let manifest = ConnectionManifest::new(endpoint.clone(), token_file_str);
+    let manifest = ConnectionManifest::without_token(endpoint.clone());
     let manifest_handle = ManifestHandle::publish(app_data_dir, &manifest)?;
     server.attach_manifest(manifest_handle);
-    Ok((McpStatus::Ready { endpoint }, token_path))
+    Ok(McpStatus::Ready { endpoint })
 }
 
 fn sync_mcp_metadata(
@@ -472,4 +478,147 @@ fn default_os_app_data_dir() -> PathBuf {
         }
     }
     PathBuf::from(".agent-browser")
+}
+
+const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Single-flight coordinator for downloading the pinned Whisper model off the UI thread.
+pub struct WhisperDownloadCoordinator {
+    model_path: PathBuf,
+    url: String,
+    expected_sha256: String,
+    in_flight: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl WhisperDownloadCoordinator {
+    /// Creates a coordinator targeting [`MODEL_URL`] and [`MODEL_SHA256`].
+    #[must_use]
+    pub fn new(model_path: impl Into<PathBuf>) -> Self {
+        Self::with_source(model_path, MODEL_URL, MODEL_SHA256)
+    }
+
+    /// Creates a coordinator with an explicit download URL and expected SHA-256 hex digest.
+    #[must_use]
+    pub fn with_source(
+        model_path: impl Into<PathBuf>,
+        url: impl Into<String>,
+        expected_sha256: impl Into<String>,
+    ) -> Self {
+        Self {
+            model_path: model_path.into(),
+            url: url.into(),
+            expected_sha256: expected_sha256.into(),
+            in_flight: None,
+        }
+    }
+
+    /// Returns `true` if a download task is currently running.
+    #[must_use]
+    pub fn is_downloading(&self) -> bool {
+        self.in_flight
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+    }
+
+    /// Starts a single-flight download if none is currently running.
+    ///
+    /// Returns `true` if a new background download task was spawned, or `false`
+    /// if a download is already in flight or the model is already ready on disk.
+    pub fn start(&mut self, status_tx: mpsc::Sender<WhisperModelStatus>) -> bool {
+        if self.is_downloading() {
+            return false;
+        }
+        if is_model_ready(&self.model_path) {
+            let _ = status_tx.try_send(WhisperModelStatus::Ready);
+            return false;
+        }
+
+        let model_path = self.model_path.clone();
+        let url = self.url.clone();
+        let expected_sha256 = self.expected_sha256.clone();
+
+        let handle = tokio::spawn(async move {
+            let _ = status_tx
+                .send(WhisperModelStatus::Downloading {
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                })
+                .await;
+
+            let mut throttle = ProgressThrottle::new(PROGRESS_THROTTLE_INTERVAL);
+            let result = download_model_from_url(&url, &expected_sha256, &model_path, |progress| {
+                if throttle.should_emit(progress) {
+                    let _ = status_tx.try_send(WhisperModelStatus::Downloading {
+                        downloaded_bytes: progress.downloaded_bytes,
+                        total_bytes: progress.total_bytes,
+                    });
+                }
+            })
+            .await;
+
+            let terminal = match result {
+                Ok(()) => WhisperModelStatus::Ready,
+                Err(err) => WhisperModelStatus::Error {
+                    message: err.to_string(),
+                },
+            };
+            let _ = status_tx.send(terminal).await;
+        });
+
+        self.in_flight = Some(handle);
+        true
+    }
+
+    /// Aborts any in-flight download task and waits for its temporary-file cleanup to finish.
+    pub async fn abort(&mut self) {
+        if let Some(handle) = self.in_flight.take() {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+}
+
+impl Drop for WhisperDownloadCoordinator {
+    fn drop(&mut self) {
+        if let Some(handle) = self.in_flight.take() {
+            handle.abort();
+        }
+    }
+}
+
+struct ProgressThrottle {
+    interval: Duration,
+    last_emit: Option<Instant>,
+    last_percent: Option<u64>,
+}
+
+impl ProgressThrottle {
+    fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            last_emit: None,
+            last_percent: None,
+        }
+    }
+
+    fn should_emit(&mut self, progress: DownloadProgress) -> bool {
+        let percent = progress
+            .total_bytes
+            .filter(|&total| total > 0)
+            .map(|total| progress.downloaded_bytes.saturating_mul(100) / total);
+
+        let time_elapsed = self
+            .last_emit
+            .is_none_or(|prev| prev.elapsed() >= self.interval);
+        let percent_advanced =
+            percent.is_some_and(|pct| self.last_percent.is_none_or(|prev| pct > prev));
+
+        if time_elapsed || percent_advanced {
+            self.last_emit = Some(Instant::now());
+            self.last_percent = percent;
+            true
+        } else {
+            false
+        }
+    }
 }
