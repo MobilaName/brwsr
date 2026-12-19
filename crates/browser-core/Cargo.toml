@@ -6,3 +6,16 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+browser-domain = { path = "../browser-domain" }
+browser-engine = { path = "../browser-engine" }
+page-bridge = { path = "../page-bridge" }
+persistence = { path = "../persistence" }
+snapshot = { path = "../snapshot" }
+thiserror = "2.0.21"
+tokio = { version = "1.53.3", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync", "time"] }

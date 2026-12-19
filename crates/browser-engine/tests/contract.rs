@@ -1,0 +1,206 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use browser_domain::{
+    BrowserError, Capability, DeterministicRandom, DocumentRevision, EngineCapabilities,
+    ScreenshotLimits, TabId,
+};
+use browser_engine::{
+    BrowserEngine, MockEngine, ScreenshotFormat, ScreenshotOptions, SelectRequest,
+};
+use page_bridge::{
+    BridgeOp, BridgeRequest, BridgeWaitCondition, RawBridgeElement, RawSnapshot, ScrollDirection,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+};
+
+fn missing_tab_id() -> TabId {
+    let mut rng = DeterministicRandom::new(999_999);
+    TabId::generate(&mut rng)
+}
+
+fn default_snapshot_request() -> SnapshotRequest {
+    SnapshotRequest {
+        include_non_interactive: false,
+        max_elements: 100,
+        max_text_len: 200,
+        max_depth: 16,
+    }
+}
+
+#[test]
+fn mock_engine_reports_info_and_default_capabilities() {
+    let engine = MockEngine::new();
+    let info = engine.engine_info();
+    assert!(!info.name.is_empty());
+    assert!(!info.version.is_empty());
+
+    let caps = engine.capabilities();
+    assert!(caps.has(Capability::Tabs));
+    assert!(caps.has(Capability::Navigation));
+    assert!(caps.has(Capability::State));
+    assert!(caps.has(Capability::BridgeScript));
+    assert!(caps.has(Capability::Snapshot));
+    assert!(caps.has(Capability::Input));
+    assert!(caps.has(Capability::Screenshot));
+}
+
+#[test]
+fn mock_engine_satisfies_full_trait_contract() {
+    let mut engine = MockEngine::new().with_seed(42);
+    browser_engine::contract::assert_browser_engine_contract(&mut engine);
+}
+
+#[test]
+fn mock_engine_returns_configured_snapshot_and_enforces_screenshot_limits() {
+    let mut engine = MockEngine::new();
+    let tab = engine.create_tab(Some("https://custom.test")).unwrap();
+    engine
+        .set_tab_snapshot(
+            tab.tab_id,
+            RawSnapshot {
+                url: "https://custom.test".to_owned(),
+                title: "Custom Title".to_owned(),
+                elements: vec![RawBridgeElement {
+                    bridge_id: "b1".to_owned(),
+                    role: "button".to_owned(),
+                    name: Some("Go".to_owned()),
+                    text: Some("Go".to_owned()),
+                    visible: true,
+                    enabled: true,
+                    checked: None,
+                    selected: None,
+                    sensitive: false,
+                    input_type: None,
+                    value: None,
+                }],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    let snap = engine
+        .capture_snapshot(tab.tab_id, &default_snapshot_request())
+        .unwrap();
+    assert_eq!(snap.title, "Custom Title");
+    assert_eq!(snap.elements.len(), 1);
+    assert_eq!(snap.elements[0].bridge_id, "b1");
+
+    let tiny = ScreenshotLimits::new(2, 100).unwrap();
+    let err = engine
+        .capture_screenshot(
+            tab.tab_id,
+            &ScreenshotOptions {
+                format: ScreenshotFormat::Png,
+                limits: tiny,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, BrowserError::ResourceLimit { .. }));
+    assert_eq!(err.error_code(), "RESOURCE_LIMIT");
+}
+
+#[test]
+fn every_capability_gated_op_returns_unsupported_capability() {
+    let tab = missing_tab_id();
+    let mut empty = MockEngine::with_capabilities(EngineCapabilities::default());
+
+    let cases: Vec<(BrowserError, Capability)> = vec![
+        (empty.create_tab(None).unwrap_err(), Capability::Tabs),
+        (empty.close_tab(tab).unwrap_err(), Capability::Tabs),
+        (empty.focus_tab(tab).unwrap_err(), Capability::Tabs),
+        (empty.list_tabs().unwrap_err(), Capability::Tabs),
+        (
+            empty.navigate(tab, "https://a.test").unwrap_err(),
+            Capability::Navigation,
+        ),
+        (empty.reload(tab).unwrap_err(), Capability::Navigation),
+        (empty.go_back(tab).unwrap_err(), Capability::Navigation),
+        (empty.go_forward(tab).unwrap_err(), Capability::Navigation),
+        (empty.tab_state(tab).unwrap_err(), Capability::State),
+        (
+            empty
+                .eval_bridge(
+                    tab,
+                    &BridgeRequest {
+                        request_id: "r1".to_owned(),
+                        revision: DocumentRevision::FIRST,
+                        op: BridgeOp::Snapshot(default_snapshot_request()),
+                    },
+                )
+                .unwrap_err(),
+            Capability::BridgeScript,
+        ),
+        (
+            empty
+                .capture_snapshot(tab, &default_snapshot_request())
+                .unwrap_err(),
+            Capability::Snapshot,
+        ),
+        (empty.click(tab, "b1").unwrap_err(), Capability::Input),
+        (
+            empty
+                .type_text(
+                    tab,
+                    &TypeRequest {
+                        element_id: "b1".to_owned(),
+                        text: "hi".to_owned(),
+                        clear_first: false,
+                    },
+                )
+                .unwrap_err(),
+            Capability::Input,
+        ),
+        (
+            empty
+                .scroll(
+                    tab,
+                    &ScrollRequest {
+                        direction: ScrollDirection::Down,
+                        amount: 100,
+                    },
+                )
+                .unwrap_err(),
+            Capability::Input,
+        ),
+        (
+            empty
+                .select(
+                    tab,
+                    &SelectRequest {
+                        element_id: "b1".to_owned(),
+                        value: "x".to_owned(),
+                    },
+                )
+                .unwrap_err(),
+            Capability::Input,
+        ),
+        (
+            empty
+                .wait(
+                    tab,
+                    &WaitRequest {
+                        condition: BridgeWaitCondition::DomReady,
+                        timeout_ms: 100,
+                    },
+                )
+                .unwrap_err(),
+            Capability::Input,
+        ),
+        (
+            empty
+                .capture_screenshot(tab, &ScreenshotOptions::default())
+                .unwrap_err(),
+            Capability::Screenshot,
+        ),
+    ];
+
+    for (err, expected_cap) in cases {
+        assert_eq!(
+            err,
+            BrowserError::UnsupportedCapability {
+                capability: expected_cap
+            }
+        );
+        assert_eq!(err.error_code(), "UNSUPPORTED_CAPABILITY");
+    }
+}

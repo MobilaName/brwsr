@@ -1,0 +1,611 @@
+//! Integration tests for `BrowserHandle` and `EngineActor` command dispatch.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use browser_core::{BrowserHandle, EngineActor, EngineCommand, EventBus};
+use browser_domain::{BrowserError, EngineCapabilities, ScreenshotLimits, TabId};
+use browser_engine::{
+    BrowserEngine, EngineInfo, MockEngine, NavigationOutcome, ScreenshotData, ScreenshotFormat,
+    ScreenshotOptions, SelectRequest, TabState,
+};
+use page_bridge::{
+    ActionOutcome, BridgeRequest, BridgeResponse, BridgeWaitCondition, RawBridgeElement,
+    RawSnapshot, ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+};
+
+type CommandLog = Arc<Mutex<Vec<(String, Option<TabId>)>>>;
+
+struct SpyMockEngine {
+    inner: MockEngine,
+    log: CommandLog,
+    navigate_gate: Option<Arc<(Mutex<bool>, Condvar)>>,
+    navigate_started: Option<Arc<(Mutex<bool>, Condvar)>>,
+    default_snapshot: Option<RawSnapshot>,
+}
+
+impl SpyMockEngine {
+    fn new(log: CommandLog) -> Self {
+        Self {
+            inner: MockEngine::new(),
+            log,
+            navigate_gate: None,
+            navigate_started: None,
+            default_snapshot: None,
+        }
+    }
+
+    fn record(&self, op: &str, tab_id: Option<TabId>) {
+        self.log.lock().unwrap().push((op.to_owned(), tab_id));
+    }
+}
+
+impl BrowserEngine for SpyMockEngine {
+    fn capabilities(&self) -> EngineCapabilities {
+        self.record("capabilities", None);
+        self.inner.capabilities()
+    }
+
+    fn engine_info(&self) -> EngineInfo {
+        self.record("engine_info", None);
+        self.inner.engine_info()
+    }
+
+    fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+        let state = self.inner.create_tab(initial_url)?;
+        if let Some(snap) = &self.default_snapshot {
+            let _ = self.inner.set_tab_snapshot(state.tab_id, snap.clone());
+        }
+        self.record("create_tab", Some(state.tab_id));
+        Ok(state)
+    }
+
+    fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.record("close_tab", Some(tab_id));
+        self.inner.close_tab(tab_id)
+    }
+
+    fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.record("focus_tab", Some(tab_id));
+        self.inner.focus_tab(tab_id)
+    }
+
+    fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+        self.record("list_tabs", None);
+        self.inner.list_tabs()
+    }
+
+    fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<NavigationOutcome, BrowserError> {
+        self.record("navigate", Some(tab_id));
+        if let Some(started) = &self.navigate_started {
+            let (lock, cv) = &**started;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        if let Some(gate) = &self.navigate_gate {
+            let (lock, cv) = &**gate;
+            let mut open = lock.lock().unwrap();
+            while !*open {
+                open = cv.wait(open).unwrap();
+            }
+        }
+        self.inner.navigate(tab_id, url)
+    }
+
+    fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.record("reload", Some(tab_id));
+        self.inner.reload(tab_id)
+    }
+
+    fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.record("go_back", Some(tab_id));
+        self.inner.go_back(tab_id)
+    }
+
+    fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.record("go_forward", Some(tab_id));
+        self.inner.go_forward(tab_id)
+    }
+
+    fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+        self.record("tab_state", Some(tab_id));
+        self.inner.tab_state(tab_id)
+    }
+
+    fn eval_bridge(
+        &mut self,
+        tab_id: TabId,
+        request: &BridgeRequest,
+    ) -> Result<BridgeResponse, BrowserError> {
+        self.record("eval_bridge", Some(tab_id));
+        self.inner.eval_bridge(tab_id, request)
+    }
+
+    fn capture_snapshot(
+        &mut self,
+        tab_id: TabId,
+        options: &SnapshotRequest,
+    ) -> Result<RawSnapshot, BrowserError> {
+        self.record("capture_snapshot", Some(tab_id));
+        self.inner.capture_snapshot(tab_id, options)
+    }
+
+    fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
+        self.record("click", Some(tab_id));
+        self.inner.click(tab_id, element_id)
+    }
+
+    fn type_text(
+        &mut self,
+        tab_id: TabId,
+        request: &TypeRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.record("type_text", Some(tab_id));
+        self.inner.type_text(tab_id, request)
+    }
+
+    fn scroll(
+        &mut self,
+        tab_id: TabId,
+        request: &ScrollRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.record("scroll", Some(tab_id));
+        self.inner.scroll(tab_id, request)
+    }
+
+    fn select(
+        &mut self,
+        tab_id: TabId,
+        request: &SelectRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.record("select", Some(tab_id));
+        self.inner.select(tab_id, request)
+    }
+
+    fn wait(
+        &mut self,
+        tab_id: TabId,
+        request: &WaitRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.record("wait", Some(tab_id));
+        self.inner.wait(tab_id, request)
+    }
+
+    fn capture_screenshot(
+        &mut self,
+        tab_id: TabId,
+        options: &ScreenshotOptions,
+    ) -> Result<ScreenshotData, BrowserError> {
+        self.record("capture_screenshot", Some(tab_id));
+        self.inner.capture_screenshot(tab_id, options)
+    }
+}
+
+#[tokio::test]
+async fn browser_handle_dispatches_tab_lifecycle_and_navigation_to_engine_actor() {
+    let (handle, actor_thread) =
+        EngineActor::spawn_thread(16, MockEngine::new).expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+    assert_eq!(tab.url, "https://example.com");
+
+    let nav = handle
+        .navigate(tab.tab_id, "https://example.com/next")
+        .await
+        .expect("navigate");
+    assert!(nav.navigated);
+    assert_eq!(nav.url, "https://example.com/next");
+
+    let listed = handle.list_tabs().await.expect("list tabs");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].url, "https://example.com/next");
+
+    handle.close_tab(tab.tab_id).await.expect("close tab");
+    let err = handle
+        .tab_state(tab.tab_id)
+        .await
+        .expect_err("closed tab should not exist");
+    assert_eq!(err.error_code(), "TAB_NOT_FOUND");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn engine_actor_never_receives_commands_after_tab_close() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_actor = Arc::clone(&log);
+    let (handle, actor_thread) =
+        EngineActor::spawn_thread(16, move || SpyMockEngine::new(log_for_actor))
+            .expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+    handle.close_tab(tab.tab_id).await.expect("close tab");
+
+    let count_at_close = log.lock().unwrap().len();
+
+    assert_eq!(
+        handle
+            .navigate(tab.tab_id, "https://example.com/after-close")
+            .await
+            .expect_err("navigate after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .reload(tab.tab_id)
+            .await
+            .expect_err("reload after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .go_back(tab.tab_id)
+            .await
+            .expect_err("go_back after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .go_forward(tab.tab_id)
+            .await
+            .expect_err("go_forward after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .switch_tab(tab.tab_id)
+            .await
+            .expect_err("switch_tab after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .capture_snapshot(
+                tab.tab_id,
+                &SnapshotRequest {
+                    include_non_interactive: false,
+                    max_elements: 100,
+                    max_text_len: 200,
+                    max_depth: 10,
+                }
+            )
+            .await
+            .expect_err("snapshot after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .scroll(
+                tab.tab_id,
+                ScrollRequest {
+                    direction: ScrollDirection::Down,
+                    amount: 100,
+                }
+            )
+            .await
+            .expect_err("scroll after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+    assert_eq!(
+        handle
+            .capture_screenshot(tab.tab_id, ScreenshotOptions::default())
+            .await
+            .expect_err("screenshot after close")
+            .error_code(),
+        "TAB_NOT_FOUND"
+    );
+
+    assert_eq!(
+        log.lock().unwrap().len(),
+        count_at_close,
+        "engine actor must not receive any command after close_tab"
+    );
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_command_on_closing_tab_never_reaches_engine_actor() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let navigate_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let navigate_started = Arc::new((Mutex::new(false), Condvar::new()));
+
+    let log_for_actor = Arc::clone(&log);
+    let gate_for_actor = Arc::clone(&navigate_gate);
+    let started_for_actor = Arc::clone(&navigate_started);
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log_for_actor);
+        spy.navigate_gate = Some(gate_for_actor);
+        spy.navigate_started = Some(started_for_actor);
+        spy
+    })
+    .expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+
+    let h_nav = handle.clone();
+    let nav_task =
+        tokio::spawn(async move { h_nav.navigate(tab.tab_id, "https://example.com/slow").await });
+
+    // Wait until the engine actor has actually started executing `navigate`.
+    {
+        let (lock, cv) = &*navigate_started;
+        let mut started = lock.lock().unwrap();
+        while !*started {
+            started = cv.wait(started).unwrap();
+        }
+    }
+
+    // Queue a reload behind the in-flight navigate, then close the tab.
+    let h_reload = handle.clone();
+    let reload_task = tokio::spawn(async move { h_reload.reload(tab.tab_id).await });
+    tokio::task::yield_now().await;
+
+    let h_close = handle.clone();
+    let close_task = tokio::spawn(async move { h_close.close_tab(tab.tab_id).await });
+    tokio::task::yield_now().await;
+
+    // Release the in-flight navigate.
+    {
+        let (lock, cv) = &*navigate_gate;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+
+    // In-flight navigation may complete or observe TabNotFound if close_tab removed
+    // the tab from the registry while navigation was in flight.
+    let _ = nav_task.await.expect("nav join");
+    close_task
+        .await
+        .expect("close join")
+        .expect("close succeeds");
+    let reload_err = reload_task
+        .await
+        .expect("reload join")
+        .expect_err("queued reload must fail after close");
+    assert_eq!(reload_err.error_code(), "TAB_NOT_FOUND");
+
+    let recorded = log.lock().unwrap().clone();
+    let close_pos = recorded
+        .iter()
+        .position(|(op, id)| op == "close_tab" && *id == Some(tab.tab_id))
+        .expect("close_tab was recorded");
+    assert!(
+        !recorded[close_pos + 1..]
+            .iter()
+            .any(|(_, id)| *id == Some(tab.tab_id)),
+        "no command for closed tab may follow close_tab: {recorded:?}"
+    );
+    assert!(
+        !recorded.iter().any(|(op, _)| op == "reload"),
+        "queued reload must not reach engine actor: {recorded:?}"
+    );
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_and_wait_timeout_returns_timeout_error() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let navigate_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let log_for_actor = Arc::clone(&log);
+    let gate_for_actor = Arc::clone(&navigate_gate);
+
+    let (handle, actor_thread) = EngineActor::spawn_thread_with_config(
+        16,
+        8,
+        Duration::from_millis(25),
+        EventBus::default(),
+        move || {
+            let mut spy = SpyMockEngine::new(log_for_actor);
+            spy.navigate_gate = Some(gate_for_actor);
+            spy
+        },
+    )
+    .expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+
+    let err = handle
+        .navigate(tab.tab_id, "https://example.com/slow")
+        .await
+        .expect_err("slow command must time out");
+    assert_eq!(err.error_code(), "TIMEOUT");
+    assert!(
+        matches!(
+            err,
+            BrowserError::Timeout {
+                ref operation,
+                timeout_ms: 25
+            } if operation == "navigate"
+        ),
+        "unexpected timeout error: {err:?}"
+    );
+
+    // Release the gate so the actor thread can exit cleanly.
+    {
+        let (lock, cv) = &*navigate_gate;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn bounded_channel_overflow_returns_resource_limit() {
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let handle = BrowserHandle::new(tx, 8, Duration::from_millis(50), EventBus::default())
+        .expect("valid handle");
+
+    // Fill the single-slot bounded channel without draining `_rx`.
+    let h1 = handle.clone();
+    let first = tokio::spawn(async move {
+        h1.send_and_wait("engine_info", EngineCommand::EngineInfo)
+            .await
+    });
+    tokio::task::yield_now().await;
+
+    let overflow_err = handle
+        .send_and_wait("list_tabs", EngineCommand::ListTabs)
+        .await
+        .expect_err("second send on full channel must return RESOURCE_LIMIT");
+    assert_eq!(overflow_err.error_code(), "RESOURCE_LIMIT");
+
+    let first_err = first.await.expect("first join").expect_err("times out");
+    assert_eq!(first_err.error_code(), "TIMEOUT");
+}
+
+#[test]
+fn invalid_actor_and_handle_bounds_return_invalid_argument() {
+    let zero_chan = EngineActor::new(MockEngine::new(), 0);
+    assert!(matches!(
+        zero_chan,
+        Err(BrowserError::InvalidArgument { .. })
+    ));
+
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let zero_queue = BrowserHandle::new(tx.clone(), 0, Duration::from_secs(1), EventBus::default());
+    assert!(matches!(
+        zero_queue,
+        Err(BrowserError::InvalidArgument { .. })
+    ));
+
+    let zero_timeout = BrowserHandle::new(tx, 4, Duration::ZERO, EventBus::default());
+    assert!(matches!(
+        zero_timeout,
+        Err(BrowserError::InvalidArgument { .. })
+    ));
+}
+
+#[tokio::test]
+async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_actor = Arc::clone(&log);
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log_for_actor);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.com".to_owned(),
+            title: "Example".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b1".to_owned(),
+                role: "button".to_owned(),
+                name: Some("Submit".to_owned()),
+                text: Some("Submit".to_owned()),
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        });
+        spy
+    })
+    .expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+
+    let snapshot = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 50,
+                max_text_len: 100,
+                max_depth: 8,
+            },
+        )
+        .await
+        .expect("snapshot");
+    let element_id = snapshot.elements[0].element_id;
+
+    let click_outcome = handle
+        .click(tab.tab_id, element_id, snapshot.document_revision)
+        .await
+        .expect("click");
+    assert!(click_outcome.performed);
+
+    let wait_outcome = handle
+        .wait(
+            tab.tab_id,
+            WaitRequest {
+                condition: BridgeWaitCondition::DomReady,
+                timeout_ms: 100,
+            },
+        )
+        .await
+        .expect("wait");
+    assert!(wait_outcome.performed);
+
+    let shot = handle
+        .capture_screenshot(
+            tab.tab_id,
+            ScreenshotOptions {
+                format: ScreenshotFormat::Png,
+                limits: ScreenshotLimits::default(),
+            },
+        )
+        .await
+        .expect("screenshot");
+    assert!(!shot.bytes.is_empty());
+
+    // Navigating invalidates the previous snapshot's element ID before reaching the engine.
+    handle
+        .navigate(tab.tab_id, "https://example.com/other")
+        .await
+        .expect("navigate");
+    let clicks_before = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(op, _)| op == "click")
+        .count();
+    let stale_err = handle
+        .click(tab.tab_id, element_id, snapshot.document_revision)
+        .await
+        .expect_err("stale element must be rejected");
+    assert_eq!(stale_err.error_code(), "STALE_ELEMENT");
+    let clicks_after = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(op, _)| op == "click")
+        .count();
+    assert_eq!(clicks_before, clicks_after);
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}

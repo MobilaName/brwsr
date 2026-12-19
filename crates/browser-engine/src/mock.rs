@@ -1,0 +1,420 @@
+//! In-memory [`BrowserEngine`] implementation for host testing.
+
+use std::collections::HashMap;
+
+use browser_domain::{
+    BrowserError, Capability, DeterministicRandom, DocumentRevision, EngineCapabilities, OsRandom,
+    RandomSource, TabId, UrlPolicy,
+};
+use page_bridge::{
+    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, RawSnapshot,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+};
+
+use crate::engine::BrowserEngine;
+use crate::types::{
+    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat, ScreenshotOptions,
+    SelectRequest, TabState,
+};
+
+const DEFAULT_URL: &str = "about:blank";
+
+/// Minimal 1x1 transparent PNG (67 bytes) for deterministic mock screenshots.
+const MOCK_PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+/// Minimal JPEG SOI+EOI marker sequence for mock JPEG screenshots.
+const MOCK_JPEG_1X1: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
+
+#[derive(Debug, Clone)]
+struct MockTab {
+    tab_id: TabId,
+    title: String,
+    loading: bool,
+    revision: DocumentRevision,
+    history: Vec<String>,
+    history_index: usize,
+    snapshot: RawSnapshot,
+}
+
+impl MockTab {
+    fn current_url(&self) -> &str {
+        self.history
+            .get(self.history_index)
+            .map(String::as_str)
+            .unwrap_or(DEFAULT_URL)
+    }
+
+    fn to_state(&self, active_tab: Option<TabId>) -> TabState {
+        TabState {
+            tab_id: self.tab_id,
+            url: self.current_url().to_owned(),
+            title: self.title.clone(),
+            loading: self.loading,
+            active: active_tab == Some(self.tab_id),
+            revision: self.revision,
+            can_go_back: self.history_index > 0,
+            can_go_forward: self.history_index + 1 < self.history.len(),
+        }
+    }
+}
+
+/// In-memory [`BrowserEngine`] used for host tests without a native WebView.
+pub struct MockEngine {
+    capabilities: EngineCapabilities,
+    url_policy: UrlPolicy,
+    rng: Box<dyn RandomSource>,
+    tabs: HashMap<TabId, MockTab>,
+    tab_order: Vec<TabId>,
+    active_tab: Option<TabId>,
+}
+
+impl Default for MockEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockEngine {
+    /// Returns the default capability set supported by [`MockEngine`].
+    pub fn default_capabilities() -> EngineCapabilities {
+        EngineCapabilities::declare([
+            Capability::Tabs,
+            Capability::Navigation,
+            Capability::State,
+            Capability::BridgeScript,
+            Capability::Snapshot,
+            Capability::Input,
+            Capability::Screenshot,
+        ])
+    }
+
+    /// Creates a [`MockEngine`] with [`Self::default_capabilities`] and OS randomness.
+    pub fn new() -> Self {
+        Self {
+            capabilities: Self::default_capabilities(),
+            url_policy: UrlPolicy::default(),
+            rng: Box::new(OsRandom),
+            tabs: HashMap::new(),
+            tab_order: Vec::new(),
+            active_tab: None,
+        }
+    }
+
+    /// Creates a [`MockEngine`] advertising only `capabilities`.
+    pub fn with_capabilities(capabilities: EngineCapabilities) -> Self {
+        Self {
+            capabilities,
+            ..Self::new()
+        }
+    }
+
+    /// Configures a deterministic [`RandomSource`] seed for reproducible `TabId`s.
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.rng = Box::new(DeterministicRandom::new(seed));
+        self
+    }
+
+    /// Overrides the [`UrlPolicy`] used when validating navigation URLs.
+    pub fn with_url_policy(mut self, url_policy: UrlPolicy) -> Self {
+        self.url_policy = url_policy;
+        self
+    }
+
+    /// Sets the mock [`RawSnapshot`] returned for `tab_id`.
+    pub fn set_tab_snapshot(
+        &mut self,
+        tab_id: TabId,
+        snapshot: RawSnapshot,
+    ) -> Result<(), BrowserError> {
+        let tab = self.tab_mut(tab_id)?;
+        tab.title = snapshot.title.clone();
+        tab.snapshot = snapshot;
+        Ok(())
+    }
+
+    fn require(&self, capability: Capability) -> Result<(), BrowserError> {
+        if self.capabilities.has(capability) {
+            Ok(())
+        } else {
+            Err(BrowserError::UnsupportedCapability { capability })
+        }
+    }
+
+    fn tab(&self, tab_id: TabId) -> Result<&MockTab, BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::TabNotFound { tab_id })
+    }
+
+    fn tab_mut(&mut self, tab_id: TabId) -> Result<&mut MockTab, BrowserError> {
+        self.tabs
+            .get_mut(&tab_id)
+            .ok_or(BrowserError::TabNotFound { tab_id })
+    }
+
+    fn step_history(
+        &mut self,
+        tab_id: TabId,
+        delta: isize,
+    ) -> Result<NavigationOutcome, BrowserError> {
+        self.require(Capability::Navigation)?;
+        let tab = self.tab_mut(tab_id)?;
+        let next_idx = tab.history_index.checked_add_signed(delta);
+        let Some(idx) = next_idx.filter(|&i| i < tab.history.len()) else {
+            return Ok(NavigationOutcome {
+                url: tab.current_url().to_owned(),
+                title: tab.title.clone(),
+                revision: tab.revision,
+                navigated: false,
+            });
+        };
+        tab.history_index = idx;
+        tab.revision = tab.revision.next();
+        let url = tab.current_url().to_owned();
+        tab.title = url.clone();
+        tab.snapshot.url = url.clone();
+        tab.snapshot.title = tab.title.clone();
+        Ok(NavigationOutcome {
+            url,
+            title: tab.title.clone(),
+            revision: tab.revision,
+            navigated: true,
+        })
+    }
+
+    fn mock_input_action(
+        &self,
+        tab_id: TabId,
+        dom_changed: bool,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.require(Capability::Input)?;
+        let _ = self.tab(tab_id)?;
+        Ok(ActionOutcome {
+            performed: true,
+            navigation_observed: false,
+            dom_changed,
+        })
+    }
+}
+
+impl BrowserEngine for MockEngine {
+    fn capabilities(&self) -> EngineCapabilities {
+        self.capabilities
+    }
+
+    fn engine_info(&self) -> EngineInfo {
+        EngineInfo {
+            name: "mock".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
+    }
+
+    fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+        self.require(Capability::Tabs)?;
+        let url = match initial_url {
+            Some(raw) => {
+                self.url_policy.validate(raw)?;
+                raw.to_owned()
+            }
+            None => DEFAULT_URL.to_owned(),
+        };
+        let tab_id = TabId::generate(self.rng.as_mut());
+        let tab = MockTab {
+            tab_id,
+            title: url.clone(),
+            loading: false,
+            revision: DocumentRevision::FIRST,
+            history: vec![url.clone()],
+            history_index: 0,
+            snapshot: RawSnapshot {
+                url,
+                title: String::new(),
+                elements: Vec::new(),
+                truncated: false,
+                warnings: Vec::new(),
+            },
+        };
+        self.tabs.insert(tab_id, tab);
+        self.tab_order.push(tab_id);
+        self.active_tab = Some(tab_id);
+        Ok(self.tabs[&tab_id].to_state(self.active_tab))
+    }
+
+    fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.require(Capability::Tabs)?;
+        if self.tabs.remove(&tab_id).is_none() {
+            return Err(BrowserError::TabNotFound { tab_id });
+        }
+        self.tab_order.retain(|id| *id != tab_id);
+        if self.active_tab == Some(tab_id) {
+            self.active_tab = self.tab_order.last().copied();
+        }
+        Ok(())
+    }
+
+    fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.require(Capability::Tabs)?;
+        let _ = self.tab(tab_id)?;
+        self.active_tab = Some(tab_id);
+        Ok(())
+    }
+
+    fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+        self.require(Capability::Tabs)?;
+        Ok(self
+            .tab_order
+            .iter()
+            .filter_map(|id| self.tabs.get(id))
+            .map(|tab| tab.to_state(self.active_tab))
+            .collect())
+    }
+
+    fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<NavigationOutcome, BrowserError> {
+        self.require(Capability::Navigation)?;
+        self.url_policy.validate(url)?;
+        let tab = self.tab_mut(tab_id)?;
+        tab.history.truncate(tab.history_index + 1);
+        tab.history.push(url.to_owned());
+        tab.history_index = tab.history.len() - 1;
+        tab.revision = tab.revision.next();
+        tab.title = url.to_owned();
+        tab.snapshot.url = url.to_owned();
+        tab.snapshot.title = tab.title.clone();
+        Ok(NavigationOutcome {
+            url: url.to_owned(),
+            title: tab.title.clone(),
+            revision: tab.revision,
+            navigated: true,
+        })
+    }
+
+    fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.require(Capability::Navigation)?;
+        let tab = self.tab_mut(tab_id)?;
+        tab.revision = tab.revision.next();
+        Ok(NavigationOutcome {
+            url: tab.current_url().to_owned(),
+            title: tab.title.clone(),
+            revision: tab.revision,
+            navigated: true,
+        })
+    }
+
+    fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.step_history(tab_id, -1)
+    }
+
+    fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.step_history(tab_id, 1)
+    }
+
+    fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+        self.require(Capability::State)?;
+        let tab = self.tab(tab_id)?;
+        Ok(tab.to_state(self.active_tab))
+    }
+
+    fn eval_bridge(
+        &mut self,
+        tab_id: TabId,
+        request: &BridgeRequest,
+    ) -> Result<BridgeResponse, BrowserError> {
+        self.require(Capability::BridgeScript)?;
+        let tab = self.tab(tab_id)?;
+        let result = match &request.op {
+            BridgeOp::Snapshot(_) => BridgeResult::Snapshot(tab.snapshot.clone()),
+            BridgeOp::Click(_) | BridgeOp::Type(_) | BridgeOp::Scroll(_) | BridgeOp::Wait(_) => {
+                BridgeResult::Action(ActionOutcome {
+                    performed: true,
+                    navigation_observed: false,
+                    dom_changed: false,
+                })
+            }
+        };
+        Ok(BridgeResponse {
+            request_id: request.request_id.clone(),
+            revision: tab.revision,
+            result,
+        })
+    }
+
+    fn capture_snapshot(
+        &mut self,
+        tab_id: TabId,
+        _options: &SnapshotRequest,
+    ) -> Result<RawSnapshot, BrowserError> {
+        self.require(Capability::Snapshot)?;
+        let tab = self.tab(tab_id)?;
+        Ok(tab.snapshot.clone())
+    }
+
+    fn click(&mut self, tab_id: TabId, _element_id: &str) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, false)
+    }
+
+    fn type_text(
+        &mut self,
+        tab_id: TabId,
+        _request: &TypeRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, true)
+    }
+
+    fn scroll(
+        &mut self,
+        tab_id: TabId,
+        _request: &ScrollRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, false)
+    }
+
+    fn select(
+        &mut self,
+        tab_id: TabId,
+        _request: &SelectRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, true)
+    }
+
+    fn wait(
+        &mut self,
+        tab_id: TabId,
+        _request: &WaitRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, false)
+    }
+
+    fn capture_screenshot(
+        &mut self,
+        tab_id: TabId,
+        options: &ScreenshotOptions,
+    ) -> Result<ScreenshotData, BrowserError> {
+        self.require(Capability::Screenshot)?;
+        let _ = self.tab(tab_id)?;
+        let bytes = match options.format {
+            ScreenshotFormat::Png => MOCK_PNG_1X1.to_vec(),
+            ScreenshotFormat::Jpeg => MOCK_JPEG_1X1.to_vec(),
+        };
+        if bytes.len() > options.limits.max_bytes {
+            return Err(BrowserError::ResourceLimit {
+                limit: format!(
+                    "screenshot size {} exceeds max_bytes {}",
+                    bytes.len(),
+                    options.limits.max_bytes
+                ),
+            });
+        }
+        Ok(ScreenshotData {
+            format: options.format,
+            bytes,
+            width: 1,
+            height: 1,
+        })
+    }
+}

@@ -1,0 +1,104 @@
+//! The [`BrowserEngine`] trait (ARCHITECTURE.md §6).
+
+use browser_domain::{BrowserError, EngineCapabilities, TabId};
+use page_bridge::{
+    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
+};
+
+use crate::types::{
+    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
+};
+
+/// Product-owned abstraction over native WebView backends and test mocks.
+///
+/// Every method maps to a [`Capability`](browser_domain::Capability); backends
+/// that do not support a given capability must return
+/// [`BrowserError::UnsupportedCapability`] rather than pretending success.
+///
+/// Implementations are intentionally synchronous (`&mut self`) so native
+/// adapters (such as `browser-engine-wry`) can live on their owning UI/event-loop
+/// thread without `Send`/`Sync` WebView hazards.
+pub trait BrowserEngine {
+    /// Returns the set of capabilities supported by this engine instance.
+    fn capabilities(&self) -> EngineCapabilities;
+
+    /// Returns engine name and version metadata.
+    fn engine_info(&self) -> EngineInfo;
+
+    /// Creates a new tab, optionally navigating to `initial_url`, and focuses it.
+    fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError>;
+
+    /// Closes an existing tab.
+    fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+
+    /// Focuses (activates) an existing tab.
+    fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+
+    /// Lists all open tabs and their current state.
+    fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError>;
+
+    /// Navigates `tab_id` to `url`.
+    fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<NavigationOutcome, BrowserError>;
+
+    /// Reloads the current document in `tab_id`.
+    fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError>;
+
+    /// Navigates backward in `tab_id`'s session history.
+    fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError>;
+
+    /// Navigates forward in `tab_id`'s session history.
+    fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError>;
+
+    /// Queries the current state of `tab_id`.
+    fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError>;
+
+    /// Evaluates a restricted, typed [`BridgeRequest`] inside `tab_id`.
+    fn eval_bridge(
+        &mut self,
+        tab_id: TabId,
+        request: &BridgeRequest,
+    ) -> Result<BridgeResponse, BrowserError>;
+
+    /// Captures a raw DOM/accessibility snapshot from `tab_id`.
+    fn capture_snapshot(
+        &mut self,
+        tab_id: TabId,
+        options: &SnapshotRequest,
+    ) -> Result<RawSnapshot, BrowserError>;
+
+    /// Clicks an element identified by its bridge-local ID.
+    fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError>;
+
+    /// Types text into an element identified by its bridge-local ID.
+    fn type_text(
+        &mut self,
+        tab_id: TabId,
+        request: &TypeRequest,
+    ) -> Result<ActionOutcome, BrowserError>;
+
+    /// Scrolls the viewport or scrollable container in `tab_id`.
+    fn scroll(
+        &mut self,
+        tab_id: TabId,
+        request: &ScrollRequest,
+    ) -> Result<ActionOutcome, BrowserError>;
+
+    /// Selects an option in a `<select>` or listbox element.
+    fn select(
+        &mut self,
+        tab_id: TabId,
+        request: &SelectRequest,
+    ) -> Result<ActionOutcome, BrowserError>;
+
+    /// Waits for a page condition up to a bounded timeout.
+    fn wait(&mut self, tab_id: TabId, request: &WaitRequest)
+        -> Result<ActionOutcome, BrowserError>;
+
+    /// Captures a bounded screenshot of `tab_id`.
+    fn capture_screenshot(
+        &mut self,
+        tab_id: TabId,
+        options: &ScreenshotOptions,
+    ) -> Result<ScreenshotData, BrowserError>;
+}

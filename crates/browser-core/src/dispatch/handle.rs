@@ -1,0 +1,707 @@
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use browser_domain::{
+    BrowserError, DocumentRevision, ElementId, EngineCapabilities, OsRandom, Snapshot,
+    SnapshotLimits, TabId,
+};
+use browser_engine::{
+    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
+};
+use page_bridge::{
+    ActionOutcome, BridgeWaitCondition, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+};
+use snapshot::SnapshotBuilder;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot, Mutex};
+
+use crate::event_bus::{BrowserEvent, EventBus};
+use crate::tab_manager::{TabEntry, TabQueue, TabRegistry};
+
+use super::{EngineCommand, EngineEnvelope, EngineReply};
+
+/// Async, cloneable handle for dispatching typed browser commands to an [`super::EngineActor`].
+#[derive(Clone, Debug)]
+pub struct BrowserHandle {
+    sender: mpsc::Sender<EngineEnvelope>,
+    registry: Arc<Mutex<TabRegistry>>,
+    event_bus: EventBus,
+    queue_capacity: usize,
+    command_timeout: Duration,
+}
+
+impl BrowserHandle {
+    /// Constructs a [`BrowserHandle`] from an existing bounded [`EngineEnvelope`] sender.
+    pub fn new(
+        sender: mpsc::Sender<EngineEnvelope>,
+        queue_capacity: usize,
+        command_timeout: Duration,
+        event_bus: EventBus,
+    ) -> Result<Self, BrowserError> {
+        if queue_capacity == 0 {
+            return Err(BrowserError::InvalidArgument {
+                message: "tab queue capacity must be greater than zero".to_owned(),
+            });
+        }
+        if command_timeout.is_zero() {
+            return Err(BrowserError::InvalidArgument {
+                message: "command timeout must be greater than zero".to_owned(),
+            });
+        }
+        Ok(Self {
+            sender,
+            registry: Arc::new(Mutex::new(TabRegistry::default())),
+            event_bus,
+            queue_capacity,
+            command_timeout,
+        })
+    }
+
+    /// Returns a cloned handle with a different default command timeout.
+    pub fn with_timeout(&self, command_timeout: Duration) -> Result<Self, BrowserError> {
+        if command_timeout.is_zero() {
+            return Err(BrowserError::InvalidArgument {
+                message: "command timeout must be greater than zero".to_owned(),
+            });
+        }
+        Ok(Self {
+            sender: self.sender.clone(),
+            registry: Arc::clone(&self.registry),
+            event_bus: self.event_bus.clone(),
+            queue_capacity: self.queue_capacity,
+            command_timeout,
+        })
+    }
+
+    /// Returns a reference to the bounded [`EventBus`].
+    pub fn event_bus(&self) -> &EventBus {
+        &self.event_bus
+    }
+
+    /// Sends `command` over the bounded channel and awaits the reply up to the default timeout.
+    pub async fn send_and_wait(
+        &self,
+        operation: &'static str,
+        command: EngineCommand,
+    ) -> Result<EngineReply, BrowserError> {
+        self.send_and_wait_with_timeout(operation, command, self.command_timeout)
+            .await
+    }
+
+    /// Sends `command` over the bounded channel and awaits the reply up to `timeout`.
+    pub async fn send_and_wait_with_timeout(
+        &self,
+        operation: &'static str,
+        command: EngineCommand,
+        timeout: Duration,
+    ) -> Result<EngineReply, BrowserError> {
+        if timeout.is_zero() {
+            return Err(BrowserError::InvalidArgument {
+                message: "command timeout must be greater than zero".to_owned(),
+            });
+        }
+
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let envelope = EngineEnvelope {
+            command,
+            reply: reply_tx,
+        };
+
+        match self.sender.try_send(envelope) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                return Err(BrowserError::ResourceLimit {
+                    limit: "engine_command_queue".to_owned(),
+                });
+            }
+            Err(TrySendError::Closed(_)) => {
+                return Err(BrowserError::EngineError {
+                    detail: "engine actor stopped".to_owned(),
+                });
+            }
+        }
+
+        let timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+        match tokio::time::timeout(timeout, reply_rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(BrowserError::EngineError {
+                detail: "engine actor dropped reply".to_owned(),
+            }),
+            Err(_) => Err(BrowserError::Timeout {
+                operation: operation.to_owned(),
+                timeout_ms,
+            }),
+        }
+    }
+
+    /// Queries the engine's supported capabilities.
+    pub async fn capabilities(&self) -> Result<EngineCapabilities, BrowserError> {
+        match self
+            .send_and_wait("capabilities", EngineCommand::Capabilities)
+            .await?
+        {
+            EngineReply::Capabilities(caps) => Ok(caps),
+            _ => Err(unexpected_reply("capabilities")),
+        }
+    }
+
+    /// Queries the engine's name and version metadata.
+    pub async fn engine_info(&self) -> Result<EngineInfo, BrowserError> {
+        match self
+            .send_and_wait("engine_info", EngineCommand::EngineInfo)
+            .await?
+        {
+            EngineReply::EngineInfo(info) => Ok(info),
+            _ => Err(unexpected_reply("engine_info")),
+        }
+    }
+
+    /// Creates a new tab, optionally navigating to `initial_url`, and activates it.
+    pub async fn create_tab(&self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+        let state = match self
+            .send_and_wait(
+                "create_tab",
+                EngineCommand::CreateTab {
+                    initial_url: initial_url.map(str::to_owned),
+                },
+            )
+            .await?
+        {
+            EngineReply::TabState(state) => state,
+            _ => return Err(unexpected_reply("create_tab")),
+        };
+
+        let tab_id = state.tab_id;
+        let url = state.url.clone();
+        let revision = state.revision;
+
+        let snapshot = {
+            let mut registry = self.registry.lock().await;
+            let prev_active = registry.active_tab;
+            registry.tabs.insert(
+                tab_id,
+                TabEntry {
+                    state,
+                    queue: TabQueue::new(self.queue_capacity),
+                },
+            );
+            registry.order.push(tab_id);
+            registry.active_tab = Some(tab_id);
+            registry.elements.invalidate_tab(tab_id, revision);
+
+            if let Err(err) = self.event_bus.emit(BrowserEvent::TabCreated {
+                tab_id,
+                url,
+                revision,
+            }) {
+                let _ = registry.remove_tab(tab_id);
+                registry.active_tab = prev_active;
+                drop(registry);
+                let _ = self
+                    .send_and_wait("close_tab", EngineCommand::CloseTab { tab_id })
+                    .await;
+                return Err(err);
+            }
+
+            registry.snapshot(tab_id)?
+        };
+
+        Ok(snapshot)
+    }
+
+    /// Closes `tab_id`, ensuring no queued or subsequent commands reach the engine actor.
+    pub async fn close_tab(&self, tab_id: TabId) -> Result<(), BrowserError> {
+        let gate = {
+            let mut registry = self.registry.lock().await;
+            registry.remove_tab(tab_id)?
+        };
+
+        // Wait for any single in-flight command on this tab to finish before closing on the engine.
+        let _in_flight_guard = gate.lock().await;
+
+        self.send_and_wait("close_tab", EngineCommand::CloseTab { tab_id })
+            .await?;
+        self.event_bus.emit(BrowserEvent::TabClosed { tab_id })?;
+        Ok(())
+    }
+
+    /// Switches focus to `tab_id` via its serialized per-tab command queue.
+    pub async fn switch_tab(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+        let snapshot = self
+            .run_on_tab(tab_id, || async {
+                self.send_and_wait("focus_tab", EngineCommand::FocusTab { tab_id })
+                    .await?;
+                let mut registry = self.registry.lock().await;
+                if !registry.tabs.contains_key(&tab_id) {
+                    return Err(BrowserError::TabNotFound { tab_id });
+                }
+                registry.active_tab = Some(tab_id);
+                registry.snapshot(tab_id)
+            })
+            .await?;
+
+        self.event_bus.emit(BrowserEvent::TabFocused { tab_id })?;
+        Ok(snapshot)
+    }
+
+    /// Navigates `tab_id` to `url` via its serialized per-tab command queue.
+    pub async fn navigate(
+        &self,
+        tab_id: TabId,
+        url: &str,
+    ) -> Result<NavigationOutcome, BrowserError> {
+        let owned_url = url.to_owned();
+        self.run_navigation(
+            tab_id,
+            "navigate",
+            |_| (owned_url.clone(), true),
+            EngineCommand::Navigate {
+                tab_id,
+                url: url.to_owned(),
+            },
+        )
+        .await
+    }
+
+    /// Reloads the current document in `tab_id` via its serialized per-tab command queue.
+    pub async fn reload(&self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.run_navigation(
+            tab_id,
+            "reload",
+            |state| (state.url.clone(), true),
+            EngineCommand::Reload { tab_id },
+        )
+        .await
+    }
+
+    /// Navigates backward in `tab_id`'s session history.
+    pub async fn go_back(&self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.run_navigation(
+            tab_id,
+            "go_back",
+            |state| (state.url.clone(), state.can_go_back),
+            EngineCommand::GoBack { tab_id },
+        )
+        .await
+    }
+
+    /// Navigates forward in `tab_id`'s session history.
+    pub async fn go_forward(&self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+        self.run_navigation(
+            tab_id,
+            "go_forward",
+            |state| (state.url.clone(), state.can_go_forward),
+            EngineCommand::GoForward { tab_id },
+        )
+        .await
+    }
+
+    async fn run_navigation<P>(
+        &self,
+        tab_id: TabId,
+        operation: &'static str,
+        prepare: P,
+        command: EngineCommand,
+    ) -> Result<NavigationOutcome, BrowserError>
+    where
+        P: FnOnce(&TabState) -> (String, bool),
+    {
+        self.run_on_tab(tab_id, || async {
+            let next_revision = {
+                let mut registry = self.registry.lock().await;
+                let entry = registry
+                    .tabs
+                    .get_mut(&tab_id)
+                    .ok_or(BrowserError::TabNotFound { tab_id })?;
+                if entry.state.loading {
+                    return Err(BrowserError::NavigationInProgress { tab_id });
+                }
+                let (target_url, will_navigate) = prepare(&entry.state);
+                if !will_navigate {
+                    return Ok(NavigationOutcome {
+                        url: entry.state.url.clone(),
+                        title: entry.state.title.clone(),
+                        revision: entry.state.revision,
+                        navigated: false,
+                    });
+                }
+
+                let next_revision: DocumentRevision = entry.state.revision.next();
+                entry.state.loading = true;
+                entry.state.revision = next_revision;
+                registry.elements.invalidate_tab(tab_id, next_revision);
+
+                if let Err(err) = self.event_bus.emit(BrowserEvent::NavigationStarted {
+                    tab_id,
+                    url: target_url,
+                    revision: next_revision,
+                }) {
+                    if let Some(entry) = registry.tabs.get_mut(&tab_id) {
+                        entry.state.loading = false;
+                    }
+                    return Err(err);
+                }
+                next_revision
+            };
+
+            let engine_result = self.send_and_wait(operation, command).await;
+            let engine_state = match &engine_result {
+                Ok(EngineReply::Navigation(outcome)) if outcome.navigated => self
+                    .send_and_wait("tab_state", EngineCommand::TabState { tab_id })
+                    .await
+                    .ok(),
+                _ => None,
+            };
+
+            let mut registry = self.registry.lock().await;
+            let Some(entry) = registry.tabs.get_mut(&tab_id) else {
+                return Err(BrowserError::TabNotFound { tab_id });
+            };
+
+            match engine_result {
+                Ok(EngineReply::Navigation(mut outcome)) => {
+                    entry.state.loading = false;
+                    if outcome.navigated {
+                        let final_revision = entry.state.revision.max(outcome.revision);
+                        entry.state.url = outcome.url.clone();
+                        entry.state.title = outcome.title.clone();
+                        entry.state.revision = final_revision;
+                        outcome.revision = final_revision;
+                        if let Some(EngineReply::TabState(state)) = engine_state {
+                            entry.state.can_go_back = state.can_go_back;
+                            entry.state.can_go_forward = state.can_go_forward;
+                        }
+                        if final_revision != next_revision {
+                            registry.elements.invalidate_tab(tab_id, final_revision);
+                        }
+                        self.event_bus.emit(BrowserEvent::NavigationCompleted {
+                            tab_id,
+                            url: outcome.url.clone(),
+                            title: outcome.title.clone(),
+                            revision: final_revision,
+                        })?;
+                    }
+                    Ok(outcome)
+                }
+                Ok(_) => {
+                    entry.state.loading = false;
+                    Err(unexpected_reply(operation))
+                }
+                Err(err) => {
+                    entry.state.loading = false;
+                    let _ = self.event_bus.emit(BrowserEvent::NavigationFailed {
+                        tab_id,
+                        revision: next_revision,
+                        error_code: err.error_code().to_owned(),
+                    });
+                    Err(err)
+                }
+            }
+        })
+        .await
+    }
+
+    /// Captures a bounded [`Snapshot`] for `tab_id` at its current revision.
+    pub async fn capture_snapshot(
+        &self,
+        tab_id: TabId,
+        options: &SnapshotRequest,
+    ) -> Result<Snapshot, BrowserError> {
+        let options = options.clone();
+        self.run_on_tab(tab_id, || async move {
+            let revision = {
+                let registry = self.registry.lock().await;
+                let entry = registry
+                    .tabs
+                    .get(&tab_id)
+                    .ok_or(BrowserError::TabNotFound { tab_id })?;
+                if entry.state.loading {
+                    return Err(BrowserError::NavigationInProgress { tab_id });
+                }
+                entry.state.revision
+            };
+
+            let limits = SnapshotLimits::new(
+                options.max_elements,
+                SnapshotLimits::DEFAULT_MAX_TEXT_CHARS,
+                SnapshotLimits::DEFAULT_MAX_TOTAL_CHARS,
+            )?;
+            let raw = match self
+                .send_and_wait(
+                    "capture_snapshot",
+                    EngineCommand::CaptureSnapshot { tab_id, options },
+                )
+                .await?
+            {
+                EngineReply::Snapshot(raw) => raw,
+                _ => return Err(unexpected_reply("capture_snapshot")),
+            };
+
+            let mut registry = self.registry.lock().await;
+            let entry = registry
+                .tabs
+                .get(&tab_id)
+                .ok_or(BrowserError::TabNotFound { tab_id })?;
+            if entry.state.revision != revision {
+                return Err(BrowserError::NavigationInProgress { tab_id });
+            }
+            let mut rng = OsRandom;
+            SnapshotBuilder::new(limits).build(
+                tab_id,
+                revision,
+                raw,
+                &mut registry.elements,
+                &mut rng,
+            )
+        })
+        .await
+    }
+
+    /// Resolves `element_id` for `(tab_id, expected_revision)`, rejecting stale IDs.
+    pub async fn resolve_element(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+    ) -> Result<String, BrowserError> {
+        let registry = self.registry.lock().await;
+        Self::resolve_element_locked(&registry, tab_id, element_id, expected_revision)
+    }
+
+    fn resolve_element_locked(
+        registry: &TabRegistry,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+    ) -> Result<String, BrowserError> {
+        let entry = registry
+            .tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::TabNotFound { tab_id })?;
+        if entry.state.loading {
+            return Err(BrowserError::NavigationInProgress { tab_id });
+        }
+        if entry.state.revision != expected_revision {
+            return Err(BrowserError::StaleElement { tab_id, element_id });
+        }
+        registry
+            .elements
+            .resolve(tab_id, element_id, expected_revision)
+            .map(str::to_owned)
+    }
+
+    async fn send_action(
+        &self,
+        operation: &'static str,
+        command: EngineCommand,
+    ) -> Result<ActionOutcome, BrowserError> {
+        match self.send_and_wait(operation, command).await? {
+            EngineReply::Action(outcome) => Ok(outcome),
+            _ => Err(unexpected_reply(operation)),
+        }
+    }
+
+    async fn resolve_and_send_action<F>(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+        operation: &'static str,
+        build_command: F,
+    ) -> Result<ActionOutcome, BrowserError>
+    where
+        F: FnOnce(String) -> EngineCommand,
+    {
+        self.run_on_tab(tab_id, || async move {
+            let bridge_id = {
+                let registry = self.registry.lock().await;
+                Self::resolve_element_locked(&registry, tab_id, element_id, expected_revision)?
+            };
+            self.send_action(operation, build_command(bridge_id)).await
+        })
+        .await
+    }
+
+    /// Clicks an element in `tab_id` after verifying `expected_revision`.
+    pub async fn click(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.resolve_and_send_action(
+            tab_id,
+            element_id,
+            expected_revision,
+            "click",
+            |bridge_id| EngineCommand::Click {
+                tab_id,
+                element_id: bridge_id,
+            },
+        )
+        .await
+    }
+
+    /// Types text into an element in `tab_id` after verifying `expected_revision`.
+    pub async fn type_text(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+        mut request: TypeRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.resolve_and_send_action(
+            tab_id,
+            element_id,
+            expected_revision,
+            "type_text",
+            |bridge_id| {
+                request.element_id = bridge_id;
+                EngineCommand::TypeText { tab_id, request }
+            },
+        )
+        .await
+    }
+
+    /// Scrolls `tab_id` via its serialized per-tab command queue.
+    pub async fn scroll(
+        &self,
+        tab_id: TabId,
+        request: ScrollRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.run_on_tab(tab_id, || async move {
+            self.send_action("scroll", EngineCommand::Scroll { tab_id, request })
+                .await
+        })
+        .await
+    }
+
+    /// Selects an option in a `<select>` or listbox element in `tab_id`.
+    pub async fn select(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+        value: String,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.resolve_and_send_action(
+            tab_id,
+            element_id,
+            expected_revision,
+            "select",
+            |bridge_id| EngineCommand::Select {
+                tab_id,
+                request: SelectRequest {
+                    element_id: bridge_id,
+                    value,
+                },
+            },
+        )
+        .await
+    }
+
+    /// Waits for a page condition in `tab_id` up to a bounded timeout.
+    pub async fn wait(
+        &self,
+        tab_id: TabId,
+        request: WaitRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.run_on_tab(tab_id, || async move {
+            self.send_action("wait", EngineCommand::Wait { tab_id, request })
+                .await
+        })
+        .await
+    }
+
+    /// Waits for `element_id` to become visible in `tab_id`, resolving the opaque ID on the tab queue.
+    pub async fn wait_element_visible(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        timeout_ms: u32,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.run_on_tab(tab_id, || async move {
+            let bridge_id = {
+                let registry = self.registry.lock().await;
+                let revision = registry
+                    .tabs
+                    .get(&tab_id)
+                    .ok_or(BrowserError::TabNotFound { tab_id })?
+                    .state
+                    .revision;
+                Self::resolve_element_locked(&registry, tab_id, element_id, revision)?
+            };
+            self.send_action(
+                "wait",
+                EngineCommand::Wait {
+                    tab_id,
+                    request: WaitRequest {
+                        condition: BridgeWaitCondition::ElementVisible {
+                            element_id: bridge_id,
+                        },
+                        timeout_ms,
+                    },
+                },
+            )
+            .await
+        })
+        .await
+    }
+
+    /// Captures a bounded screenshot of `tab_id`.
+    pub async fn capture_screenshot(
+        &self,
+        tab_id: TabId,
+        options: ScreenshotOptions,
+    ) -> Result<ScreenshotData, BrowserError> {
+        self.run_on_tab(tab_id, || async move {
+            match self
+                .send_and_wait(
+                    "capture_screenshot",
+                    EngineCommand::CaptureScreenshot { tab_id, options },
+                )
+                .await?
+            {
+                EngineReply::Screenshot(data) => Ok(data),
+                _ => Err(unexpected_reply("capture_screenshot")),
+            }
+        })
+        .await
+    }
+
+    /// Returns the currently active tab identifier, if any.
+    pub async fn active_tab(&self) -> Option<TabId> {
+        self.registry.lock().await.active_tab
+    }
+
+    /// Returns the current state of `tab_id`.
+    pub async fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+        self.registry.lock().await.snapshot(tab_id)
+    }
+
+    /// Lists all open tabs in creation order.
+    pub async fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+        Ok(self.registry.lock().await.list())
+    }
+
+    /// Executes an async operation serialized on `tab_id`'s per-tab command queue.
+    pub async fn run_on_tab<T, F, Fut>(&self, tab_id: TabId, op: F) -> Result<T, BrowserError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, BrowserError>>,
+    {
+        let (_permit, gate) = self.registry.lock().await.reserve_tab(tab_id)?;
+        let _tab_guard = gate.lock().await;
+        if !self.registry.lock().await.tabs.contains_key(&tab_id) {
+            return Err(BrowserError::TabNotFound { tab_id });
+        }
+        op().await
+    }
+}
+
+fn unexpected_reply(operation: &'static str) -> BrowserError {
+    BrowserError::EngineError {
+        detail: format!("unexpected reply for {operation}"),
+    }
+}
