@@ -77,6 +77,7 @@ mod macos_tests {
         let plist = lint_and_parse_plist(&plist_path);
         assert_eq!(plist["CFBundlePackageType"], "APPL");
         assert_eq!(plist["CFBundleExecutable"], "brwsr");
+        assert_eq!(plist["CFBundleIconFile"], "Brwsr");
         assert_eq!(plist["CFBundleIdentifier"], "io.brwsr.desktop");
         assert_eq!(
             plist["CFBundleShortVersionString"],
@@ -370,10 +371,16 @@ mod macos_tests {
             .join("macos")
             .join("Brwsr.app");
         let binary = bundle.join("Contents").join("MacOS").join("brwsr");
+        let icon = bundle.join("Contents").join("Resources").join("Brwsr.icns");
         assert!(
             binary.exists(),
             "bundle binary not found at {}; run ./scripts/package-macos.sh first",
             binary.display()
+        );
+        assert!(
+            icon.exists(),
+            "bundle icon not found at {}; run ./scripts/package-macos.sh first",
+            icon.display()
         );
 
         let clean_home = tempdir().expect("create clean HOME");

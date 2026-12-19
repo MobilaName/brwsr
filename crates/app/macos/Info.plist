@@ -8,6 +8,8 @@
     <string>Brwsr</string>
     <key>CFBundleExecutable</key>
     <string>brwsr</string>
+    <key>CFBundleIconFile</key>
+    <string>Brwsr</string>
     <key>CFBundleIdentifier</key>
     <string>io.brwsr.desktop</string>
     <key>CFBundleInfoDictionaryVersion</key>

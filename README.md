@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Brwsr logo" width="128" height="128" />
+</p>
+
 # Brwsr
 
 A lightweight, cross-platform desktop browser designed to be controlled by AI agents through a local HTTP MCP server.

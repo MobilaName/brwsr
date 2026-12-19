@@ -33,6 +33,7 @@ target/release/bundle/macos/Brwsr.app/
     MacOS/
       brwsr             # release binary
     Resources/
+      Brwsr.icns        # app bundle icon from crates/app/macos/Brwsr.icns
 ```
 
 `Info.plist` and `crates/app/macos/entitlements.plist` are both validated with `plutil -lint` during packaging.

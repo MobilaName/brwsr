@@ -11,6 +11,7 @@ OUT_DIR="${1:-$ROOT_DIR/target/release/bundle/macos}"
 APP_NAME="Brwsr.app"
 APP_BUNDLE="$OUT_DIR/$APP_NAME"
 PLIST_SRC="$ROOT_DIR/crates/app/macos/Info.plist"
+ICON_SRC="$ROOT_DIR/crates/app/macos/Brwsr.icns"
 ENTITLEMENTS_SRC="$ROOT_DIR/crates/app/macos/entitlements.plist"
 BIN_SRC="$ROOT_DIR/target/release/app"
 
@@ -27,6 +28,7 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$PLIST_SRC" "$APP_BUNDLE/Contents/Info.plist"
+cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/Brwsr.icns"
 cp "$BIN_SRC" "$APP_BUNDLE/Contents/MacOS/brwsr"
 chmod 755 "$APP_BUNDLE/Contents/MacOS/brwsr"
 

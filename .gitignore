@@ -1,2 +1,38 @@
-/target
+# Rust / Cargo (keep Cargo.lock tracked for binary crates)
+/target/
+**/*.rs.bk
+*.pdb
+
+# macOS
 .DS_Store
+**/.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows / Linux
+Thumbs.db
+desktop.ini
+*~
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local runtime state, databases, tokens, and models
+.brwsr/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-*
+mcp-token
+mcp-manifest.json
+models/*.bin
+.env
+.env.*
+
+# Logs
+*.log
