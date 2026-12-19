@@ -1,0 +1,177 @@
+use std::error::Error;
+
+use browser_domain::DocumentRevision;
+use page_bridge::{
+    BridgeErrorCode, BridgeEventKind, BridgeMessage, BridgePayload, BridgeResult, BRIDGE_JS_V1,
+    BRIDGE_PROTOCOL_VERSION,
+};
+
+#[test]
+fn bridge_js_v1_asset_is_embedded_and_non_empty() {
+    assert!(!BRIDGE_JS_V1.trim().is_empty());
+    assert!(BRIDGE_JS_V1.contains("__agentBridge"));
+    assert!(BRIDGE_JS_V1.contains(&format!("PROTOCOL_VERSION = {BRIDGE_PROTOCOL_VERSION}")));
+}
+
+#[test]
+fn bridge_snapshot_fixture_with_sensitive_masking_conforms_to_t8_schema(
+) -> Result<(), Box<dyn Error>> {
+    let fixture = r#"{
+        "version": 1,
+        "payload": {
+            "kind": "response",
+            "request_id": "req_snap_1",
+            "revision": 1,
+            "result": {
+                "status": "snapshot",
+                "url": "https://checkout.example.test/pay",
+                "title": "Checkout",
+                "elements": [
+                    {
+                        "bridge_id": "b_1",
+                        "role": "textbox",
+                        "name": "Password",
+                        "text": null,
+                        "visible": true,
+                        "enabled": true,
+                        "checked": null,
+                        "selected": null,
+                        "sensitive": true,
+                        "input_type": "password",
+                        "value": null
+                    },
+                    {
+                        "bridge_id": "b_2",
+                        "role": "textbox",
+                        "name": "Card Number",
+                        "text": null,
+                        "visible": true,
+                        "enabled": true,
+                        "checked": null,
+                        "selected": null,
+                        "sensitive": true,
+                        "input_type": "text",
+                        "value": null
+                    },
+                    {
+                        "bridge_id": "b_3",
+                        "role": "button",
+                        "name": "Pay Now",
+                        "text": "Pay Now",
+                        "visible": true,
+                        "enabled": true,
+                        "checked": null,
+                        "selected": null,
+                        "sensitive": false,
+                        "input_type": null,
+                        "value": null
+                    }
+                ],
+                "truncated": false,
+                "warnings": []
+            }
+        }
+    }"#;
+
+    let msg = BridgeMessage::from_json(fixture)?;
+    assert_eq!(msg.version, BRIDGE_PROTOCOL_VERSION);
+    let BridgePayload::Response(resp) = msg.payload else {
+        return Err("expected response payload".into());
+    };
+    assert_eq!(resp.revision, DocumentRevision::first());
+    let BridgeResult::Snapshot(snap) = resp.result else {
+        return Err("expected snapshot result".into());
+    };
+    assert_eq!(snap.elements.len(), 3);
+    assert!(snap.elements[0].sensitive);
+    assert_eq!(snap.elements[0].value, None);
+    assert!(snap.elements[1].sensitive);
+    assert_eq!(snap.elements[1].value, None);
+    assert!(!snap.elements[2].sensitive);
+    Ok(())
+}
+
+#[test]
+fn bridge_events_and_errors_fixture_conform_to_t8_schema() -> Result<(), Box<dyn Error>> {
+    let fixtures = [
+        r#"{"version":1,"payload":{"kind":"event","revision":1,"event":{"event":"bridge_ready","url":"https://example.test/"}}}"#,
+        r#"{"version":1,"payload":{"kind":"event","revision":1,"event":{"event":"dom_ready","url":"https://example.test/","title":"Example"}}}"#,
+        r#"{"version":1,"payload":{"kind":"event","revision":1,"event":{"event":"navigation_started","url":"https://example.test/next"}}}"#,
+        r#"{"version":1,"payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":true}}}"#,
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"result":{"status":"error","code":"element_not_found","message":"element not in registry"}}}"#,
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r2","revision":2,"result":{"status":"error","code":"stale_revision","message":"document revision mismatch"}}}"#,
+    ];
+
+    for raw in fixtures {
+        let msg = BridgeMessage::from_json(raw)?;
+        match msg.payload {
+            BridgePayload::Event(ev) => match ev.event {
+                BridgeEventKind::BridgeReady { .. }
+                | BridgeEventKind::DomReady { .. }
+                | BridgeEventKind::NavigationStarted { .. }
+                | BridgeEventKind::DomMutated { .. } => {}
+            },
+            BridgePayload::Response(resp) => {
+                let BridgeResult::Error(err) = resp.result else {
+                    return Err("expected error result".into());
+                };
+                assert!(matches!(
+                    err.code,
+                    BridgeErrorCode::ElementNotFound | BridgeErrorCode::StaleRevision
+                ));
+            }
+            BridgePayload::Request(_) => return Err("unexpected request".into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn bridge_js_v1_runtime_outputs_conform_to_t8_schema_and_enforce_bounds_and_masking(
+) -> Result<(), Box<dyn Error>> {
+    let harness = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bridge_js_harness.mjs");
+    let output = std::process::Command::new("node").arg(harness).output()?;
+
+    assert!(
+        output.status.success(),
+        "bridge_js_harness.mjs failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout)?;
+    let mut parsed_count = 0usize;
+    for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+        assert!(
+            !line.contains("hunter2-secret"),
+            "password value leaked in bridge output: {line}"
+        );
+        assert!(
+            !line.contains("4111222233334444"),
+            "card number leaked in bridge output: {line}"
+        );
+        assert!(
+            !line.contains("999-cvv"),
+            "cvv leaked in bridge output: {line}"
+        );
+        assert!(
+            !line.contains("underscore-secret-pw"),
+            "underscore password leaked in bridge output: {line}"
+        );
+        assert!(
+            !line.contains("underscore-secret-cvv"),
+            "underscore cvv leaked in bridge output: {line}"
+        );
+        assert!(
+            !line.contains("top-secret-pin-4321"),
+            "data-sensitive textContent leaked in bridge output: {line}"
+        );
+        BridgeMessage::from_json(line)?;
+        parsed_count += 1;
+    }
+    assert!(
+        parsed_count >= 12,
+        "expected at least 12 validated bridge messages from harness, got {parsed_count}"
+    );
+    Ok(())
+}

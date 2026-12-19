@@ -1,0 +1,225 @@
+use browser_domain::DocumentRevision;
+use page_bridge::{
+    ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
+    BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
+    BridgeWaitCondition, ClickRequest, RawBridgeElement, RawSnapshot, ScrollDirection,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
+};
+
+#[test]
+fn snapshot_request_round_trips_with_protocol_version() -> Result<(), BridgeError> {
+    let req = BridgeRequest {
+        request_id: "req_1".to_string(),
+        revision: DocumentRevision::first(),
+        op: BridgeOp::Snapshot(SnapshotRequest {
+            include_non_interactive: false,
+            max_elements: 500,
+            max_text_len: 512,
+            max_depth: 16,
+        }),
+    };
+    let msg = BridgeMessage::request(req);
+    assert_eq!(msg.version, BRIDGE_PROTOCOL_VERSION);
+
+    let json = msg.to_json()?;
+    let decoded = BridgeMessage::from_json(&json)?;
+    assert_eq!(decoded, msg);
+    Ok(())
+}
+
+#[test]
+fn interaction_ops_round_trip_and_type_debug_redacts_text() -> Result<(), BridgeError> {
+    let ops = vec![
+        BridgeOp::Click(ClickRequest {
+            element_id: "b_1".to_string(),
+        }),
+        BridgeOp::Type(TypeRequest {
+            element_id: "b_2".to_string(),
+            text: "super-secret-password".to_string(),
+            clear_first: true,
+        }),
+        BridgeOp::Scroll(ScrollRequest {
+            direction: ScrollDirection::Down,
+            amount: 600,
+        }),
+        BridgeOp::Wait(WaitRequest {
+            condition: BridgeWaitCondition::ElementVisible {
+                element_id: "b_3".to_string(),
+            },
+            timeout_ms: 5000,
+        }),
+        BridgeOp::Wait(WaitRequest {
+            condition: BridgeWaitCondition::DomReady,
+            timeout_ms: 3000,
+        }),
+        BridgeOp::Wait(WaitRequest {
+            condition: BridgeWaitCondition::NavigationComplete,
+            timeout_ms: 10000,
+        }),
+    ];
+
+    for (idx, op) in ops.into_iter().enumerate() {
+        let msg = BridgeMessage::request(BridgeRequest {
+            request_id: format!("req_{idx}"),
+            revision: DocumentRevision::first().next(),
+            op,
+        });
+        let debug_str = format!("{msg:?}");
+        assert!(
+            !debug_str.contains("super-secret-password"),
+            "Debug output must never contain typed text"
+        );
+        let json = msg.to_json()?;
+        let decoded = BridgeMessage::from_json(&json)?;
+        assert_eq!(decoded, msg);
+    }
+    Ok(())
+}
+
+#[test]
+fn responses_and_events_round_trip() -> Result<(), BridgeError> {
+    let snapshot_resp = BridgeMessage::response(BridgeResponse {
+        request_id: "req_snap".to_string(),
+        revision: DocumentRevision::first(),
+        result: BridgeResult::Snapshot(RawSnapshot {
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_1".to_string(),
+                role: "button".to_string(),
+                name: Some("Continue".to_string()),
+                text: Some("Continue".to_string()),
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+            }],
+            truncated: false,
+            warnings: vec![],
+        }),
+    });
+
+    let action_resp = BridgeMessage::response(BridgeResponse {
+        request_id: "req_click".to_string(),
+        revision: DocumentRevision::first(),
+        result: BridgeResult::Action(ActionOutcome {
+            performed: true,
+            navigation_observed: false,
+            dom_changed: true,
+        }),
+    });
+
+    let error_resp = BridgeMessage::response(BridgeResponse {
+        request_id: "req_err".to_string(),
+        revision: DocumentRevision::first(),
+        result: BridgeResult::Error(BridgeProtocolError {
+            code: BridgeErrorCode::StaleRevision,
+            message: "document revision changed".to_string(),
+        }),
+    });
+
+    let events = vec![
+        BridgeMessage::event(BridgeEvent {
+            revision: DocumentRevision::first(),
+            event: BridgeEventKind::BridgeReady {
+                url: "https://example.com".to_string(),
+            },
+        }),
+        BridgeMessage::event(BridgeEvent {
+            revision: DocumentRevision::first(),
+            event: BridgeEventKind::DomReady {
+                url: "https://example.com".to_string(),
+                title: "Example".to_string(),
+            },
+        }),
+        BridgeMessage::event(BridgeEvent {
+            revision: DocumentRevision::first().next(),
+            event: BridgeEventKind::NavigationStarted {
+                url: "https://example.com/next".to_string(),
+            },
+        }),
+        BridgeMessage::event(BridgeEvent {
+            revision: DocumentRevision::first().next(),
+            event: BridgeEventKind::DomMutated { significant: true },
+        }),
+    ];
+
+    for msg in [snapshot_resp, action_resp, error_resp]
+        .into_iter()
+        .chain(events)
+    {
+        let json = msg.to_json()?;
+        let decoded = BridgeMessage::from_json(&json)?;
+        assert_eq!(decoded, msg);
+    }
+    Ok(())
+}
+
+#[test]
+fn raw_bridge_element_debug_redacts_value() {
+    let elem = RawBridgeElement {
+        bridge_id: "b_1".to_string(),
+        role: "textbox".to_string(),
+        name: Some("Secret".to_string()),
+        text: None,
+        visible: true,
+        enabled: true,
+        checked: None,
+        selected: None,
+        sensitive: true,
+        input_type: Some("password".to_string()),
+        value: Some("hunter2".to_string()),
+    };
+    let debug_str = format!("{elem:?}");
+    assert!(!debug_str.contains("hunter2"));
+}
+
+#[test]
+fn rejects_malformed_versions_unknown_fields_and_invalid_payloads() {
+    let malformed_cases = [
+        // Empty / non-JSON
+        "",
+        "not json",
+        "{",
+        // Missing version
+        r#"{"payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":false}}}"#,
+        // Unsupported versions
+        r#"{"version":0,"payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":false}}}"#,
+        r#"{"version":2,"payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":false}}}"#,
+        r#"{"version":"1","payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":false}}}"#,
+        // Unknown field on BridgeMessage
+        r#"{"version":1,"extra":true,"payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":false}}}"#,
+        // Unknown field on BridgePayload / BridgeEvent
+        r#"{"version":1,"payload":{"kind":"event","revision":1,"extra":1,"event":{"event":"dom_mutated","significant":false}}}"#,
+        // Unknown field on BridgeEventKind
+        r#"{"version":1,"payload":{"kind":"event","revision":1,"event":{"event":"dom_mutated","significant":false,"extra":"x"}}}"#,
+        // Unknown field on BridgeRequest & ClickRequest
+        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"extra":1,"op":{"op":"click","element_id":"b_1"}}}"#,
+        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"click","element_id":"b_1","extra":1}}}"#,
+        // Unknown field on BridgeResponse & ActionOutcome
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"extra":1,"result":{"status":"action","performed":true,"navigation_observed":false,"dom_changed":false}}}"#,
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"result":{"status":"action","performed":true,"navigation_observed":false,"dom_changed":false,"extra":1}}}"#,
+        // Unknown field on RawSnapshot & RawBridgeElement
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"result":{"status":"snapshot","url":"https://a.test","title":"A","elements":[],"truncated":false,"warnings":[],"extra":1}}}"#,
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"result":{"status":"snapshot","url":"https://a.test","title":"A","elements":[{"bridge_id":"b_1","role":"button","name":null,"text":null,"visible":true,"enabled":true,"checked":null,"selected":null,"sensitive":false,"input_type":null,"value":null,"extra":1}],"truncated":false,"warnings":[]}}}"#,
+        // Zero revision
+        r#"{"version":1,"payload":{"kind":"event","revision":0,"event":{"event":"dom_mutated","significant":false}}}"#,
+        // Unknown enum variants
+        r#"{"version":1,"payload":{"kind":"privileged_eval","code":"alert(1)"}}"#,
+        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"eval","script":"1+1"}}}"#,
+        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"scroll","direction":"diagonal","amount":10}}}"#,
+        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"wait","condition":{"condition":"network_idle"},"timeout_ms":100}}}"#,
+        r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"result":{"status":"error","code":"unknown_code","message":"oops"}}}"#,
+    ];
+
+    for raw in malformed_cases {
+        let res = BridgeMessage::from_json(raw);
+        assert!(
+            res.is_err(),
+            "expected rejection for malformed input: {raw}"
+        );
+    }
+}

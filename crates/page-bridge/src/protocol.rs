@@ -1,0 +1,380 @@
+//! Versioned JSON protocol between the Rust host and the injected page bridge.
+
+use std::fmt;
+
+use browser_domain::DocumentRevision;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+use thiserror::Error;
+
+/// Current wire protocol version for bridge messages.
+pub const BRIDGE_PROTOCOL_VERSION: u32 = 1;
+
+/// Errors produced when encoding or decoding bridge protocol messages.
+#[derive(Debug, Error)]
+pub enum BridgeError {
+    /// Failed to serialize a bridge message to JSON.
+    #[error("failed to serialize bridge message: {0}")]
+    Serialize(#[source] serde_json::Error),
+    /// Failed to deserialize or validate a bridge message from JSON.
+    #[error("invalid bridge message: {0}")]
+    InvalidMessage(#[source] serde_json::Error),
+}
+
+fn deserialize_protocol_version<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    let version = u32::deserialize(deserializer)?;
+    if version != BRIDGE_PROTOCOL_VERSION {
+        return Err(D::Error::custom(format!(
+            "unsupported bridge protocol version {version}; expected {BRIDGE_PROTOCOL_VERSION}"
+        )));
+    }
+    Ok(version)
+}
+
+/// Top-level versioned envelope for all host <-> page bridge messages.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeMessage {
+    /// Protocol version; must equal [`BRIDGE_PROTOCOL_VERSION`].
+    #[serde(deserialize_with = "deserialize_protocol_version")]
+    pub version: u32,
+    /// Message payload (request, response, or event).
+    pub payload: BridgePayload,
+}
+
+impl BridgeMessage {
+    /// Wraps a [`BridgeRequest`] in a versioned [`BridgeMessage`].
+    pub fn request(request: BridgeRequest) -> Self {
+        Self {
+            version: BRIDGE_PROTOCOL_VERSION,
+            payload: BridgePayload::Request(request),
+        }
+    }
+
+    /// Wraps a [`BridgeResponse`] in a versioned [`BridgeMessage`].
+    pub fn response(response: BridgeResponse) -> Self {
+        Self {
+            version: BRIDGE_PROTOCOL_VERSION,
+            payload: BridgePayload::Response(response),
+        }
+    }
+
+    /// Wraps a [`BridgeEvent`] in a versioned [`BridgeMessage`].
+    pub fn event(event: BridgeEvent) -> Self {
+        Self {
+            version: BRIDGE_PROTOCOL_VERSION,
+            payload: BridgePayload::Event(event),
+        }
+    }
+
+    /// Serializes this message to compact JSON.
+    pub fn to_json(&self) -> Result<String, BridgeError> {
+        serde_json::to_string(self).map_err(BridgeError::Serialize)
+    }
+
+    /// Deserializes and validates a bridge message from JSON.
+    pub fn from_json(json: &str) -> Result<Self, BridgeError> {
+        serde_json::from_str(json).map_err(BridgeError::InvalidMessage)
+    }
+}
+
+/// Discriminated payload inside a [`BridgeMessage`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BridgePayload {
+    /// Host-to-page command request.
+    Request(BridgeRequest),
+    /// Page-to-host command response.
+    Response(BridgeResponse),
+    /// Unsolicited page-to-host lifecycle or mutation event.
+    Event(BridgeEvent),
+}
+
+/// A host-to-page command bound to a correlation ID and document revision.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeRequest {
+    /// Caller-assigned correlation ID echoed in [`BridgeResponse`].
+    pub request_id: String,
+    /// Expected document revision in the target tab.
+    pub revision: DocumentRevision,
+    /// Operation to perform in the page.
+    pub op: BridgeOp,
+}
+
+/// Operations the host may request from the injected bridge.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BridgeOp {
+    /// Collect a bounded accessibility-oriented snapshot of the current document.
+    Snapshot(SnapshotRequest),
+    /// Click an element identified by its bridge-local ID.
+    Click(ClickRequest),
+    /// Type text into an element identified by its bridge-local ID.
+    Type(TypeRequest),
+    /// Scroll the viewport or active scrollable container.
+    Scroll(ScrollRequest),
+    /// Wait until a page condition holds or times out.
+    Wait(WaitRequest),
+}
+
+/// Parameters controlling how the bridge collects a snapshot.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotRequest {
+    /// Whether to include non-interactive elements (headings, text blocks, etc.).
+    pub include_non_interactive: bool,
+    /// Maximum number of elements to collect.
+    pub max_elements: usize,
+    /// Maximum character length for per-element text/name fields.
+    pub max_text_len: usize,
+    /// Maximum DOM depth to traverse.
+    pub max_depth: usize,
+}
+
+/// Click interaction parameters.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClickRequest {
+    /// Bridge-local element identifier from the current revision's snapshot.
+    pub element_id: String,
+}
+
+/// Text input interaction parameters.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeRequest {
+    /// Bridge-local element identifier from the current revision's snapshot.
+    pub element_id: String,
+    /// Text to enter; redacted in `Debug` output to avoid logging secrets.
+    pub text: String,
+    /// Whether to clear existing value before typing.
+    pub clear_first: bool,
+}
+
+impl fmt::Debug for TypeRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TypeRequest")
+            .field("element_id", &self.element_id)
+            .field("text", &"<redacted>")
+            .field("clear_first", &self.clear_first)
+            .finish()
+    }
+}
+
+/// Scroll direction on the page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollDirection {
+    /// Scroll upward.
+    Up,
+    /// Scroll downward.
+    Down,
+    /// Scroll left.
+    Left,
+    /// Scroll right.
+    Right,
+}
+
+/// Scroll interaction parameters.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScrollRequest {
+    /// Scroll direction.
+    pub direction: ScrollDirection,
+    /// Bounded pixel distance to scroll.
+    pub amount: u32,
+}
+
+/// Conditions supported by [`BridgeOp::Wait`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "condition", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BridgeWaitCondition {
+    /// Wait for the document to reach ready state.
+    DomReady,
+    /// Wait for an in-flight navigation to complete.
+    NavigationComplete,
+    /// Wait until a specific bridge-local element is visible.
+    ElementVisible {
+        /// Bridge-local element identifier.
+        element_id: String,
+    },
+}
+
+/// Wait operation parameters.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitRequest {
+    /// Condition to wait for.
+    pub condition: BridgeWaitCondition,
+    /// Maximum wait duration in milliseconds.
+    pub timeout_ms: u32,
+}
+
+/// A page-to-host response correlated to a [`BridgeRequest`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeResponse {
+    /// Correlation ID copied from the matching [`BridgeRequest`].
+    pub request_id: String,
+    /// Document revision observed in the page when producing this response.
+    pub revision: DocumentRevision,
+    /// Structured outcome of the requested operation.
+    pub result: BridgeResult,
+}
+
+/// Outcome payload of a [`BridgeResponse`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BridgeResult {
+    /// Snapshot data collected from the DOM.
+    Snapshot(RawSnapshot),
+    /// Result of an interaction or wait operation.
+    Action(ActionOutcome),
+    /// Structured bridge-level failure.
+    Error(BridgeProtocolError),
+}
+
+/// Unfiltered snapshot output emitted by the injected JS bridge.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawSnapshot {
+    /// Current document URL reported by the page.
+    pub url: String,
+    /// Current document title reported by the page.
+    pub title: String,
+    /// Discovered elements in traversal order.
+    pub elements: Vec<RawBridgeElement>,
+    /// Whether the bridge stopped early due to configured bounds.
+    pub truncated: bool,
+    /// Non-fatal bridge warnings (e.g. shadow DOM skipped).
+    pub warnings: Vec<String>,
+}
+
+/// Single element entry emitted by the injected JS bridge before Rust masking/limits.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawBridgeElement {
+    /// Bridge-local element identifier (mapped to an opaque `ElementId` by Rust).
+    pub bridge_id: String,
+    /// Accessibility or inferred role.
+    pub role: String,
+    /// Accessible name, if present.
+    pub name: Option<String>,
+    /// Visible text content, if present.
+    pub text: Option<String>,
+    /// Whether the element appears visible.
+    pub visible: bool,
+    /// Whether the element is enabled.
+    pub enabled: bool,
+    /// Checkbox/radio checked state, when applicable.
+    pub checked: Option<bool>,
+    /// Option selected state, when applicable.
+    pub selected: Option<bool>,
+    /// Whether the bridge flagged the element as sensitive (password/payment/etc.).
+    pub sensitive: bool,
+    /// HTML `type` attribute or input kind for Rust-side sensitivity re-validation.
+    pub input_type: Option<String>,
+    /// Current input value, if non-sensitive; redacted in `Debug` output.
+    pub value: Option<String>,
+}
+
+impl fmt::Debug for RawBridgeElement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawBridgeElement")
+            .field("bridge_id", &self.bridge_id)
+            .field("role", &self.role)
+            .field("name", &self.name)
+            .field("text", &self.text)
+            .field("visible", &self.visible)
+            .field("enabled", &self.enabled)
+            .field("checked", &self.checked)
+            .field("selected", &self.selected)
+            .field("sensitive", &self.sensitive)
+            .field("input_type", &self.input_type)
+            .field("value", &self.value.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// Outcome flags for interaction and wait operations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionOutcome {
+    /// Whether the requested interaction was executed.
+    pub performed: bool,
+    /// Whether a navigation was triggered or observed.
+    pub navigation_observed: bool,
+    /// Whether a material DOM mutation was observed.
+    pub dom_changed: bool,
+}
+
+/// Structured error returned by the injected bridge.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeProtocolError {
+    /// Machine-readable bridge error code.
+    pub code: BridgeErrorCode,
+    /// Human-readable error summary (must not contain secrets or stack traces).
+    pub message: String,
+}
+
+/// Machine-readable error codes emitted by the page bridge.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeErrorCode {
+    /// Malformed or invalid request payload.
+    InvalidRequest,
+    /// Target bridge-local element ID was not found in the registry.
+    ElementNotFound,
+    /// Document revision in the request does not match the page's revision.
+    StaleRevision,
+    /// Element exists but is hidden, disabled, or detached.
+    ElementNotInteractable,
+    /// Wait condition did not become true within `timeout_ms`.
+    Timeout,
+    /// Requested operation is not supported in this context.
+    Unsupported,
+    /// Unexpected internal bridge failure.
+    Internal,
+}
+
+/// Unsolicited lifecycle or DOM event emitted by the page bridge.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeEvent {
+    /// Document revision associated with this event.
+    pub revision: DocumentRevision,
+    /// Event payload.
+    pub event: BridgeEventKind,
+}
+
+/// Kinds of unsolicited events emitted by the page bridge.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BridgeEventKind {
+    /// Bridge script initialized in the document.
+    BridgeReady {
+        /// Current document URL.
+        url: String,
+    },
+    /// Document finished initial DOM parsing.
+    DomReady {
+        /// Current document URL.
+        url: String,
+        /// Current document title.
+        title: String,
+    },
+    /// A navigation away from the current document started.
+    NavigationStarted {
+        /// Target URL if known.
+        url: String,
+    },
+    /// The DOM mutated after the last snapshot.
+    DomMutated {
+        /// Whether the mutation is likely to invalidate element handles.
+        significant: bool,
+    },
+}

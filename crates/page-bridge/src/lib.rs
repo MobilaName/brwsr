@@ -4,3 +4,18 @@
 //! Rust host and ships the injected JS asset. Bridge messages are untrusted
 //! input: the bridge is not a security boundary, so Rust re-validates and
 //! bounds everything it receives.
+
+pub mod protocol;
+
+/// Embedded v1 JavaScript bridge asset injected into WebViews.
+pub const BRIDGE_JS_V1: &str = include_str!("../../../assets/bridge/bridge-v1.js");
+
+/// Default maximum number of elements tracked in the JS bridge registry.
+pub const DEFAULT_MAX_REGISTRY_SIZE: usize = 2_000;
+
+pub use protocol::{
+    ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
+    BridgeOp, BridgePayload, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
+    BridgeWaitCondition, ClickRequest, RawBridgeElement, RawSnapshot, ScrollDirection,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
+};

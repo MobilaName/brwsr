@@ -1,0 +1,494 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const bridgePath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1.js');
+const bridgeSource = fs.readFileSync(bridgePath, 'utf8');
+
+function createElement(tagName, attrs = {}, props = {}) {
+    const el = {
+        tagName: tagName.toUpperCase(),
+        attributes: { ...attrs },
+        children: [],
+        style: {},
+        dataset: props.dataset || {},
+        hidden: Boolean(props.hidden),
+        disabled: Boolean(props.disabled),
+        checked: Boolean(props.checked),
+        selected: Boolean(props.selected),
+        isConnected: props.isConnected !== undefined ? props.isConnected : true,
+        isContentEditable: Boolean(props.isContentEditable),
+        type: props.type || attrs.type || '',
+        value: props.value !== undefined ? props.value : '',
+        textContent: props.textContent || '',
+        multiple: Boolean(props.multiple),
+        clickedCount: 0,
+        focused: false,
+        scrolledIntoView: false,
+        dispatchedEvents: [],
+        getAttribute(name) {
+            return Object.prototype.hasOwnProperty.call(this.attributes, name)
+                ? String(this.attributes[name])
+                : null;
+        },
+        hasAttribute(name) {
+            return Object.prototype.hasOwnProperty.call(this.attributes, name);
+        },
+        closest() {
+            return null;
+        },
+        scrollIntoView() {
+            this.scrolledIntoView = true;
+        },
+        focus() {
+            this.focused = true;
+        },
+        click() {
+            this.clickedCount += 1;
+        },
+        dispatchEvent(ev) {
+            this.dispatchedEvents.push(ev.type);
+        },
+        appendChild(child) {
+            this.children.push(child);
+            return child;
+        },
+    };
+    return el;
+}
+
+const listeners = new Map();
+let mutationCallback = null;
+const emitted = [];
+
+const heading = createElement('h1', { id: 'title-lbl' }, { textContent: 'Checkout Form' });
+const emailLabel = createElement('label', { for: 'email-input' }, { textContent: 'Email Address' });
+const emailInput = createElement(
+    'input',
+    { id: 'email-input', type: 'email', name: 'email' },
+    { value: 'alice@example.test' }
+);
+const passwordInput = createElement(
+    'input',
+    { id: 'pw', type: 'password', name: 'password' },
+    { value: 'hunter2-secret' }
+);
+const cardInput = createElement(
+    'input',
+    { id: 'cc', type: 'text', autocomplete: 'cc-number' },
+    { value: '4111222233334444' }
+);
+const cvvInput = createElement(
+    'input',
+    { id: 'cvv', type: 'text', name: 'cvv' },
+    { value: '999-cvv' }
+);
+const underscorePwInput = createElement(
+    'input',
+    { id: 'u_pw', type: 'text', name: 'user_password' },
+    { value: 'underscore-secret-pw' }
+);
+const underscoreCvvInput = createElement(
+    'input',
+    { id: 'card_cvv', type: 'text', name: 'card_cvv' },
+    { value: 'underscore-secret-cvv' }
+);
+const sensitiveParagraph = createElement(
+    'p',
+    { id: 'secret-p' },
+    { textContent: 'top-secret-pin-4321', dataset: { sensitive: 'true' } }
+);
+const throwingBtn = createElement(
+    'button',
+    { id: 'throwing-btn' },
+    { textContent: 'Explode' }
+);
+throwingBtn.click = () => {
+    throw new Error('page script threw boom at secret_stack_frame');
+};
+const hiddenParent = createElement('div', { 'aria-hidden': 'true' });
+const nestedHiddenBtn = createElement(
+    'button',
+    { id: 'nested-hidden-btn' },
+    { textContent: 'Nested Hidden' }
+);
+hiddenParent.appendChild(nestedHiddenBtn);
+const rememberCheckbox = createElement(
+    'input',
+    { id: 'remember', type: 'checkbox', 'aria-label': 'Remember me' },
+    { checked: true }
+);
+const disabledBtn = createElement(
+    'button',
+    { id: 'disabled-btn' },
+    { textContent: 'Disabled', disabled: true }
+);
+const hiddenBtn = createElement(
+    'button',
+    { id: 'hidden-btn', 'aria-hidden': 'true' },
+    { textContent: 'Hidden' }
+);
+const submitBtn = createElement(
+    'button',
+    { id: 'submit-btn' },
+    { textContent: 'Pay Now' }
+);
+const hiddenInput = createElement('input', { type: 'hidden', name: 'csrf' }, { value: 'tok' });
+const scriptTag = createElement('script', {}, { textContent: 'console.log(1);' });
+
+const body = createElement('body');
+for (const child of [
+    heading,
+    emailLabel,
+    emailInput,
+    passwordInput,
+    cardInput,
+    cvvInput,
+    underscorePwInput,
+    underscoreCvvInput,
+    sensitiveParagraph,
+    throwingBtn,
+    hiddenParent,
+    rememberCheckbox,
+    disabledBtn,
+    hiddenBtn,
+    submitBtn,
+    hiddenInput,
+    scriptTag,
+]) {
+    body.appendChild(child);
+}
+
+const allElements = [
+    body,
+    heading,
+    emailLabel,
+    emailInput,
+    passwordInput,
+    cardInput,
+    cvvInput,
+    underscorePwInput,
+    underscoreCvvInput,
+    sensitiveParagraph,
+    throwingBtn,
+    hiddenParent,
+    nestedHiddenBtn,
+    rememberCheckbox,
+    disabledBtn,
+    hiddenBtn,
+    submitBtn,
+    hiddenInput,
+    scriptTag,
+];
+
+const sandbox = {
+    Map,
+    Set,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Math,
+    location: { href: 'https://checkout.example.test/pay' },
+    scrollCalls: [],
+    scrollBy(dx, dy) {
+        this.scrollCalls.push([dx, dy]);
+    },
+    Event: class MockEvent {
+        constructor(type, opts) {
+            this.type = type;
+            this.opts = opts;
+        }
+    },
+    MutationObserver: class MockMutationObserver {
+        constructor(cb) {
+            mutationCallback = cb;
+        }
+        observe() {}
+    },
+    addEventListener(name, fn) {
+        listeners.set(name, fn);
+    },
+    queueMicrotask(fn) {
+        fn();
+    },
+    document: {
+        URL: 'https://checkout.example.test/pay',
+        title: 'Checkout',
+        readyState: 'complete',
+        body,
+        documentElement: body,
+        getElementById(id) {
+            return allElements.find((e) => e.getAttribute('id') === id) || null;
+        },
+        querySelectorAll(sel) {
+            return allElements.filter((e) => e.tagName.toLowerCase() === sel.toLowerCase());
+        },
+        addEventListener(name, fn) {
+            listeners.set(`doc:${name}`, fn);
+        },
+    },
+};
+sandbox.globalThis = sandbox;
+
+vm.runInNewContext(bridgeSource, sandbox);
+const bridge = sandbox.__agentBridge;
+assert.ok(bridge, '__agentBridge must be attached to global');
+
+bridge.init({
+    revision: 1,
+    postMessage(raw) {
+        emitted.push(raw);
+    },
+});
+
+// Trigger mutation and beforeunload events.
+assert.ok(mutationCallback, 'MutationObserver should be registered');
+mutationCallback([{ type: 'childList' }]);
+listeners.get('beforeunload')();
+
+// 1. Snapshot with include_non_interactive: false
+const snapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_snap_1',
+        revision: 1,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 50,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+emitted.push(snapRaw);
+const snapMsg = JSON.parse(snapRaw);
+const elements = snapMsg.payload.result.elements;
+assert.equal(elements.length, 12, 'hidden input and script must be excluded');
+
+const byName = Object.fromEntries(elements.map((e) => [e.name, e]));
+assert.equal(byName['Email Address'].sensitive, false);
+assert.equal(byName['Email Address'].value, 'alice@example.test');
+assert.equal(byName['Email Address'].role, 'textbox');
+
+// Sensitive masking assertions (including underscore-separated names/ids)
+const pwElem = elements.find((e) => e.input_type === 'password');
+assert.ok(pwElem, 'password element must be discovered');
+assert.equal(pwElem.sensitive, true);
+assert.equal(pwElem.value, null);
+assert.equal(pwElem.text, null);
+
+const ccElem = elements.find((e) => e.bridge_id === elements[2].bridge_id);
+assert.equal(ccElem.sensitive, true);
+assert.equal(ccElem.value, null);
+
+const cvvElem = elements.find((e) => e.bridge_id === elements[3].bridge_id);
+assert.equal(cvvElem.sensitive, true);
+assert.equal(cvvElem.value, null);
+
+const uPwElem = elements.find((e) => e.bridge_id === elements[4].bridge_id);
+assert.equal(uPwElem.sensitive, true);
+assert.equal(uPwElem.value, null);
+
+const uCvvElem = elements.find((e) => e.bridge_id === elements[5].bridge_id);
+assert.equal(uCvvElem.sensitive, true);
+assert.equal(uCvvElem.value, null);
+
+assert.equal(byName['Nested Hidden'].visible, false);
+
+assert.equal(byName['Remember me'].checked, true);
+assert.equal(byName['Disabled'].enabled, false);
+assert.equal(byName['Hidden'].visible, false);
+
+// 2. Click interaction
+const clickRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_click_1',
+        revision: 1,
+        op: { op: 'click', element_id: byName['Pay Now'].bridge_id },
+    },
+});
+emitted.push(clickRaw);
+assert.equal(submitBtn.clickedCount, 1);
+
+// 3. Type interaction
+const typeRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_type_1',
+        revision: 1,
+        op: {
+            op: 'type',
+            element_id: byName['Email Address'].bridge_id,
+            text: 'bob@example.test',
+            clear_first: true,
+        },
+    },
+});
+emitted.push(typeRaw);
+assert.equal(emailInput.value, 'bob@example.test');
+assert.deepEqual(emailInput.dispatchedEvents, ['input', 'change']);
+
+// 4. Scroll interaction
+const scrollRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_scroll_1',
+        revision: 1,
+        op: { op: 'scroll', direction: 'down', amount: 250 },
+    },
+});
+emitted.push(scrollRaw);
+assert.deepEqual(sandbox.scrollCalls, [[0, 250]]);
+
+// 5. Wait interactions (satisfied + timeout)
+const waitOkRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_wait_1',
+        revision: 1,
+        op: { op: 'wait', condition: { condition: 'dom_ready' }, timeout_ms: 1000 },
+    },
+});
+emitted.push(waitOkRaw);
+assert.equal(JSON.parse(waitOkRaw).payload.result.status, 'action');
+
+const waitTimeoutRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_wait_2',
+        revision: 1,
+        op: {
+            op: 'wait',
+            condition: { condition: 'element_visible', element_id: byName['Hidden'].bridge_id },
+            timeout_ms: 10,
+        },
+    },
+});
+emitted.push(waitTimeoutRaw);
+assert.equal(JSON.parse(waitTimeoutRaw).payload.result.code, 'timeout');
+
+// 6. Non-interactable & stale revision & invalid request errors
+const disabledClickRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_err_disabled',
+        revision: 1,
+        op: { op: 'click', element_id: byName['Disabled'].bridge_id },
+    },
+});
+emitted.push(disabledClickRaw);
+assert.equal(JSON.parse(disabledClickRaw).payload.result.code, 'element_not_interactable');
+
+const staleRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_err_stale',
+        revision: 99,
+        op: { op: 'scroll', direction: 'up', amount: 10 },
+    },
+});
+emitted.push(staleRaw);
+assert.equal(JSON.parse(staleRaw).payload.result.code, 'stale_revision');
+
+// Throwing page element must be caught and returned as structured internal error without stack traces
+const throwRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_err_throw',
+        revision: 1,
+        op: { op: 'click', element_id: byName['Explode'].bridge_id },
+    },
+});
+emitted.push(throwRaw);
+const throwResp = JSON.parse(throwRaw);
+assert.equal(throwResp.payload.result.status, 'error');
+assert.equal(throwResp.payload.result.code, 'internal');
+assert.ok(!throwResp.payload.result.message.includes('secret_stack_frame'));
+
+// Snapshot including non-interactive elements: data-sensitive <p> must not leak textContent in name or text
+const nonInteractiveSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_snap_non_interactive',
+        revision: 1,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: true,
+            max_elements: 50,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+emitted.push(nonInteractiveSnapRaw);
+const nonInteractiveElems = JSON.parse(nonInteractiveSnapRaw).payload.result.elements;
+const sensitivePElem = nonInteractiveElems.find((e) => e.role === 'paragraph' && e.sensitive);
+assert.ok(sensitivePElem, 'sensitive paragraph must be present');
+assert.equal(sensitivePElem.name, null);
+assert.equal(sensitivePElem.text, null);
+assert.equal(sensitivePElem.value, null);
+assert.equal(
+    nonInteractiveElems.some((e) => e.input_type === 'hidden' || e.value === 'tok'),
+    false,
+    'input[type=hidden] must never be collected even when include_non_interactive is true'
+);
+
+// 7. Bounded registry size enforcement
+bridge.init({ maxRegistrySize: 3 });
+const boundedSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_bounded',
+        revision: 1,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 10,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+emitted.push(boundedSnapRaw);
+const boundedSnap = JSON.parse(boundedSnapRaw);
+assert.equal(boundedSnap.payload.result.elements.length, 3);
+assert.equal(boundedSnap.payload.result.truncated, true);
+assert.equal(bridge.registrySize(), 3);
+
+// 8. Revision bump invalidates registry
+bridge.setRevision(2);
+assert.equal(bridge.registrySize(), 0);
+const afterBumpRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_not_found',
+        revision: 2,
+        op: { op: 'click', element_id: boundedSnap.payload.result.elements[0].bridge_id },
+    },
+});
+emitted.push(afterBumpRaw);
+assert.equal(JSON.parse(afterBumpRaw).payload.result.code, 'element_not_found');
+
+for (const msg of emitted) {
+    process.stdout.write(`${msg}\n`);
+}
