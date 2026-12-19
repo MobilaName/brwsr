@@ -21,8 +21,9 @@ use rmcp::model::{
 };
 use rmcp::ErrorData as McpError;
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use transcription::{AudioSource, TranscriptionHandle, MAX_READ_LIMIT};
 
 use crate::registry::{DEFAULT_WAIT_TIMEOUT_MS, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS};
 
@@ -95,6 +96,28 @@ struct PageScreenshotArgs {
     format: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TranscriptionStartArgs {
+    source: Option<String>,
+    language: Option<String>,
+    tab_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TranscriptionReadArgs {
+    session_id: String,
+    since_seq: Option<u64>,
+    limit: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TranscriptionStopArgs {
+    session_id: Option<String>,
+}
+
 /// Converts a [`BrowserError`] into a structured MCP tool error result.
 pub(crate) fn error_result(err: BrowserError) -> CallToolResult {
     CallToolResult::structured_error(json!({
@@ -122,6 +145,33 @@ fn require_handle(handle: Option<&BrowserHandle>) -> Result<&BrowserHandle, Brow
     })
 }
 
+fn require_transcription(
+    handle: Option<&TranscriptionHandle>,
+) -> Result<&TranscriptionHandle, BrowserError> {
+    handle.ok_or_else(|| BrowserError::EngineError {
+        detail: "transcription service is not attached".to_owned(),
+    })
+}
+
+fn serialize_structured<T: Serialize>(
+    value: &T,
+    label: &str,
+) -> Result<CallToolResult, BrowserError> {
+    let json = serde_json::to_value(value).map_err(|err| BrowserError::EngineError {
+        detail: format!("failed to serialize {label}: {err}"),
+    })?;
+    Ok(CallToolResult::structured(json))
+}
+
+fn require_non_empty<'a>(name: &str, value: &'a str) -> Result<&'a str, BrowserError> {
+    if value.trim().is_empty() {
+        return Err(BrowserError::InvalidArgument {
+            message: format!("{name} must not be empty"),
+        });
+    }
+    Ok(value)
+}
+
 fn navigation_result(tab_id: TabId, outcome: NavigationOutcome) -> CallToolResult {
     CallToolResult::structured(json!({
         "tab_id": tab_id,
@@ -135,6 +185,7 @@ fn navigation_result(tab_id: TabId, outcome: NavigationOutcome) -> CallToolResul
 /// Dispatches an MCP `tools/call` request to the corresponding core handler.
 pub(crate) async fn dispatch_call_tool(
     handle: Option<&BrowserHandle>,
+    transcription: Option<&TranscriptionHandle>,
     url_policy: UrlPolicy,
     request: CallToolRequestParams,
 ) -> Result<CallToolResponse, McpError> {
@@ -154,6 +205,12 @@ pub(crate) async fn dispatch_call_tool(
         "page_back" => handle_tab_navigation(handle, request.arguments, NavOp::Back).await,
         "page_forward" => handle_tab_navigation(handle, request.arguments, NavOp::Forward).await,
         "page_reload" => handle_tab_navigation(handle, request.arguments, NavOp::Reload).await,
+        "transcription_status" => {
+            handle_transcription_status(transcription, request.arguments).await
+        }
+        "transcription_start" => handle_transcription_start(transcription, request.arguments).await,
+        "transcription_read" => handle_transcription_read(transcription, request.arguments).await,
+        "transcription_stop" => handle_transcription_stop(transcription, request.arguments).await,
         _ => {
             return Err(McpError::invalid_params(
                 format!("unknown tool: {name}"),
@@ -485,4 +542,72 @@ async fn handle_page_screenshot(
     Ok(CallToolResult::success(vec![ContentBlock::image(
         encoded, mime_type,
     )]))
+}
+
+async fn handle_transcription_status(
+    transcription: Option<&TranscriptionHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let _: EmptyArgs = parse_args(arguments)?;
+    let handle = require_transcription(transcription)?;
+    let status = handle.status().await?;
+    serialize_structured(&status, "transcription status")
+}
+
+async fn handle_transcription_start(
+    transcription: Option<&TranscriptionHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: TranscriptionStartArgs = parse_args(arguments)?;
+    let source = match args.source.as_deref().unwrap_or("both") {
+        "system" => AudioSource::System,
+        "microphone" => AudioSource::Microphone,
+        "both" => AudioSource::Both,
+        other => {
+            return Err(BrowserError::InvalidArgument {
+                message: format!("invalid audio source: {other}"),
+            });
+        }
+    };
+    let language = args
+        .language
+        .map(|lang| require_non_empty("language", &lang).map(str::to_owned))
+        .transpose()?;
+    let tab_id = args.tab_id.as_deref().map(TabId::parse).transpose()?;
+
+    let handle = require_transcription(transcription)?;
+    let status = handle.start(source, language, tab_id).await?;
+    serialize_structured(&status, "transcription status")
+}
+
+async fn handle_transcription_read(
+    transcription: Option<&TranscriptionHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: TranscriptionReadArgs = parse_args(arguments)?;
+    let session_id = require_non_empty("session_id", &args.session_id)?;
+    let limit = args
+        .limit
+        .map(|v| parse_bounded_u32("limit", v, MAX_READ_LIMIT as u64).map(|n| n as usize))
+        .transpose()?;
+
+    let handle = require_transcription(transcription)?;
+    let page = handle.read(session_id, args.since_seq, limit).await?;
+    serialize_structured(&page, "transcription read result")
+}
+
+async fn handle_transcription_stop(
+    transcription: Option<&TranscriptionHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: TranscriptionStopArgs = parse_args(arguments)?;
+    let session_id = args
+        .session_id
+        .as_deref()
+        .map(|sid| require_non_empty("session_id", sid))
+        .transpose()?;
+
+    let handle = require_transcription(transcription)?;
+    let status = handle.stop(session_id).await?;
+    serialize_structured(&status, "transcription status")
 }

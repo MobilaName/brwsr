@@ -1,4 +1,4 @@
-//! Canonical registry of the 14 MVP MCP tools and their JSON input schemas.
+//! Canonical registry of the 18 MVP MCP tools and their JSON input schemas.
 //!
 //! Tool names, parameters, and bounds are kept in lockstep with `MCP_SPEC.md` §4
 //! and the committed golden schema fixture. Future tools listed in `MCP_SPEC.md`
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use browser_domain::SnapshotLimits;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
+use transcription::{DEFAULT_READ_LIMIT, MAX_READ_LIMIT};
 
 /// Maximum pixel distance accepted by `page_scroll`.
 pub const MAX_SCROLL_AMOUNT: u64 = 10_000;
@@ -209,6 +210,84 @@ pub fn mvp_tools() -> Vec<Tool> {
             "page_reload",
             "Reload the current page in the tab.",
             tab_id_only_schema("Opaque identifier of the target tab."),
+        ),
+        tool(
+            "transcription_status",
+            "Return transcription readiness, pinned whisper model status, and active session details.",
+            object_schema(Vec::new(), &[]),
+        ),
+        tool(
+            "transcription_start",
+            "Start OS-level call audio capture and local whisper.cpp transcription.",
+            object_schema(
+                vec![
+                    (
+                        "source",
+                        enum_prop(
+                            "Audio source to capture.",
+                            &["system", "microphone", "both"],
+                            Some("both"),
+                        ),
+                    ),
+                    (
+                        "language",
+                        non_empty_string_prop(
+                            "Optional BCP-47 / ISO-639-1 language hint (for example, 'en').",
+                        ),
+                    ),
+                    (
+                        "tab_id",
+                        non_empty_string_prop("Optional browser tab ID associated with the call."),
+                    ),
+                ],
+                &[],
+            ),
+        ),
+        tool(
+            "transcription_read",
+            "Read buffered transcript segments for a session with incremental sequence pagination.",
+            object_schema(
+                vec![
+                    (
+                        "session_id",
+                        non_empty_string_prop(
+                            "Transcription session identifier returned by transcription_start.",
+                        ),
+                    ),
+                    (
+                        "since_seq",
+                        int_prop(
+                            "Only return segments with seq strictly greater than since_seq.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "limit",
+                        int_prop(
+                            "Maximum number of segments to return.",
+                            1,
+                            Some(MAX_READ_LIMIT as u64),
+                            Some(DEFAULT_READ_LIMIT as u64),
+                        ),
+                    ),
+                ],
+                &["session_id"],
+            ),
+        ),
+        tool(
+            "transcription_stop",
+            "Stop the active transcription session and flush remaining buffered audio.",
+            object_schema(
+                vec![(
+                    "session_id",
+                    non_empty_string_prop(
+                        "Optional session identifier to verify before stopping.",
+                    ),
+                )],
+                &[],
+            ),
         ),
     ]
 }

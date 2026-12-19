@@ -328,5 +328,89 @@
       ],
       "type": "object"
     }
+  },
+  {
+    "name": "transcription_status",
+    "description": "Return transcription readiness, pinned whisper model status, and active session details.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "transcription_start",
+    "description": "Start OS-level call audio capture and local whisper.cpp transcription.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "description": "Optional BCP-47 / ISO-639-1 language hint (for example, 'en').",
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "default": "both",
+          "description": "Audio source to capture.",
+          "enum": [
+            "system",
+            "microphone",
+            "both"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Optional browser tab ID associated with the call.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "transcription_read",
+    "description": "Read buffered transcript segments for a session with incremental sequence pagination.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 100,
+          "description": "Maximum number of segments to return.",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session_id": {
+          "description": "Transcription session identifier returned by transcription_start.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "since_seq": {
+          "description": "Only return segments with seq strictly greater than since_seq.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "transcription_stop",
+    "description": "Stop the active transcription session and flush remaining buffered audio.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "description": "Optional session identifier to verify before stopping.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   }
 ]

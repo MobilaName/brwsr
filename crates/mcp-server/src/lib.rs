@@ -33,6 +33,7 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use transcription::TranscriptionHandle;
 
 use crate::middleware::{enforce_transport_security, SecurityState};
 pub use manifest::{
@@ -145,7 +146,7 @@ fn validate_bearer_token(token: &str) -> Result<(), McpServerError> {
 impl McpServerHandle {
     /// Binds an Axum + `rmcp` Streamable HTTP server on `127.0.0.1:<port>` without an attached browser handle.
     pub async fn bind_loopback(config: McpServerConfig) -> Result<Self, McpServerError> {
-        Self::bind_internal(config, None).await
+        Self::bind_with_services(config, None, None).await
     }
 
     /// Binds an Axum + `rmcp` Streamable HTTP server on `127.0.0.1:<port>` backed by `browser`.
@@ -153,12 +154,23 @@ impl McpServerHandle {
         config: McpServerConfig,
         browser: BrowserHandle,
     ) -> Result<Self, McpServerError> {
-        Self::bind_internal(config, Some(browser)).await
+        Self::bind_with_services(config, Some(browser), None).await
+    }
+
+    /// Binds an Axum + `rmcp` Streamable HTTP server on `127.0.0.1:<port>` backed by optional
+    /// browser and transcription handles.
+    pub async fn bind_with_services(
+        config: McpServerConfig,
+        browser: Option<BrowserHandle>,
+        transcription: Option<TranscriptionHandle>,
+    ) -> Result<Self, McpServerError> {
+        Self::bind_internal(config, browser, transcription).await
     }
 
     async fn bind_internal(
         config: McpServerConfig,
         browser: Option<BrowserHandle>,
+        transcription: Option<TranscriptionHandle>,
     ) -> Result<Self, McpServerError> {
         validate_bearer_token(&config.bearer_token)?;
         if config.max_response_bytes == 0 {
@@ -190,6 +202,7 @@ impl McpServerHandle {
             Arc::clone(&bearer_token),
             addr.port(),
             browser,
+            transcription,
         );
         let shutdown_token = cancellation_token.clone();
 
@@ -278,12 +291,14 @@ fn build_mcp_router(
     bearer_token: Arc<RwLock<String>>,
     bound_port: u16,
     browser: Option<BrowserHandle>,
+    transcription: Option<TranscriptionHandle>,
 ) -> Router {
     let mut http_config = StreamableHttpServerConfig::default();
     http_config.cancellation_token = cancellation_token;
 
     let handler = BrowserMcpHandler {
         browser,
+        transcription,
         url_policy: config.url_policy,
     };
     let session_manager = Arc::new(LocalSessionManager::default());
@@ -311,6 +326,7 @@ fn build_mcp_router(
 #[derive(Debug, Clone, Default)]
 struct BrowserMcpHandler {
     browser: Option<BrowserHandle>,
+    transcription: Option<TranscriptionHandle>,
     url_policy: UrlPolicy,
 }
 
@@ -336,6 +352,12 @@ impl ServerHandler for BrowserMcpHandler {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        handlers::dispatch_call_tool(self.browser.as_ref(), self.url_policy, request).await
+        handlers::dispatch_call_tool(
+            self.browser.as_ref(),
+            self.transcription.as_ref(),
+            self.url_policy,
+            request,
+        )
+        .await
     }
 }
