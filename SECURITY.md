@@ -16,12 +16,12 @@ Primary risks:
 
 Required defaults:
 - bind MCP to `127.0.0.1`, never `0.0.0.0`;
-- require a random bearer token;
+- bearer-token authentication is disabled by default for local convenience (optional when configured via `reset_auth`);
 - validate `Origin` and reject invalid origins;
 - no wildcard CORS;
 - no LAN access in MVP;
 - rotate token on user request;
-- use a random port or a carefully managed configurable port.
+- default fixed loopback port `51214` (configurable in SQLite `settings.mcp_port`).
 
 Localhost is not a complete security boundary. Authentication is still required.
 

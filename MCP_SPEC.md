@@ -2,10 +2,10 @@
 
 ## 1. Transport
 
-Use **MCP Streamable HTTP** on a single local endpoint:
+Use **MCP Streamable HTTP** on a single local endpoint (default port `51214`):
 
 ```text
-http://127.0.0.1:<port>/mcp
+http://127.0.0.1:51214/mcp
 ```
 
 The server starts automatically with the desktop app.
@@ -22,20 +22,19 @@ Example:
 {
   "schema_version": 1,
   "app": "Agent Browser",
-  "endpoint": "http://127.0.0.1:43127/mcp",
-  "transport": "streamable-http",
-  "token_file": "/path/to/app-data/mcp-token"
+  "endpoint": "http://127.0.0.1:51214/mcp",
+  "transport": "streamable-http"
 }
 ```
 
-The manifest must not contain the authentication token. In MVP, the token is stored in `mcp-token` with `0600` permissions on Unix (ADR-010); OS keychain integration is deferred post-MVP.
+By default, bearer-token authentication is disabled, so `token_file` is omitted from `mcp-manifest.json`. If bearer-token authentication is enabled (e.g. via `reset_auth`), the token is stored in `mcp-token` with `0600` permissions on Unix and referenced by `token_file` in `mcp-manifest.json`.
 
 Do not silently expose the endpoint on the LAN. (Note: a UI button to copy the endpoint/client snippet is planned for the shell and not yet implemented in the minimal macOS chrome.)
 
 ## 3. Authentication and request validation
 
-- Bind only to `127.0.0.1` by default.
-- Require a bearer token for every MCP request.
+- Bind only to `127.0.0.1` by default (port `51214`, configurable in `settings.mcp_port`).
+- Bearer-token authentication is disabled by default (optional if enabled via `reset_auth`).
 - Validate the `Origin` header; reject invalid origins.
 - Reject unexpected Host values where relevant.
 - Apply request body and response size limits.

@@ -23,7 +23,7 @@ The agent-facing MCP contract must remain consistent across platforms even when 
 6. **One-process MVP:** do not add a separate browser daemon unless a documented architectural decision changes this.
 7. **Platform-aware:** never assume WKWebView, WebView2, and WebKitGTK expose identical capabilities.
 8. **Small and explicit:** avoid unnecessary frameworks, services, abstractions, and background polling.
-9. **Security by default:** authenticate MCP, validate Origin, constrain the bridge, and never log secrets.
+9. **Security by default:** validate Origin, constrain the bridge, and never log secrets.
 10. **Measure before optimizing:** establish platform baselines before making performance claims.
 
 ## Before coding
@@ -65,8 +65,8 @@ Do not access WebView objects from arbitrary Tokio worker threads. Respect the o
 
 - Use MCP Streamable HTTP, not obsolete HTTP+SSE transport.
 - One MCP endpoint: `/mcp`.
-- Bind to `127.0.0.1`; never bind to `0.0.0.0` by default.
-- Require bearer-token authentication.
+- Bind to `127.0.0.1` (default port `51214`); never bind to `0.0.0.0` by default.
+- Bearer-token authentication is disabled by default (`mcp-server` still supports optional bearer-token auth if configured).
 - Validate Origin and reject invalid origins.
 - Do not enable wildcard CORS.
 - Enforce request, response, screenshot, and snapshot limits.
