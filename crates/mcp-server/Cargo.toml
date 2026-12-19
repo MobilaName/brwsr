@@ -20,6 +20,7 @@ http-body-util = "0.1.5"
 page-bridge = { path = "../page-bridge" }
 rmcp = { version = "3.16.0", default-features = false, features = [
     "server",
+    "skill-digest",
     "transport-streamable-http-server",
     "transport-streamable-http-server-session",
 ] }

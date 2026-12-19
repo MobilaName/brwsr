@@ -1,0 +1,46 @@
+---
+name: agent-browser
+description: Control the local Agent Browser desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, and audio transcription.
+---
+
+# Agent Browser Skill
+
+Use `agent-browser` through its typed MCP tools—never assume CSS selectors or arbitrary JavaScript evaluation.
+
+## Core Interaction Loop
+
+1. **Check readiness & tabs**
+   - Call `browser_status` to verify `ready: true` and inspect capabilities/platform.
+   - Call `tabs_list` to find an existing `tab_id`, or `tabs_open` (`{ "url": "https://..." }`) to open one (`http`/`https` only by default).
+   - When comparing pages or keeping form state intact, open a second tab with `tabs_open` and switch via `tab_id` instead of navigating away. Close temporary tabs with `tabs_close` when done.
+
+2. **Navigate and wait for stability**
+   - Prefer `page_back` and `page_forward` over `page_navigate` when moving between previously visited pages—it reuses history state and is faster than cold-navigating by URL.
+   - Use `page_navigate` or `page_reload` when you need a new URL or fresh load.
+   - Always wait before snapshotting instead of polling with `page_snapshot`: use `page_wait` with `condition` in `"dom_ready" | "navigation_complete" | "element_visible"` (`timeout_ms`: `1..=30000`, default `10000`; `element_id` required for `element_visible`).
+
+3. **Snapshot -> Act using `element_id` + `document_revision`**
+   - Call `page_snapshot` (`tab_id`, `include_non_interactive: false` by default, `max_elements: 1..=2000`, default `500`).
+   - Keep `include_non_interactive: false` when clicking/typing to keep snapshots fast and compact; set `include_non_interactive: true` only when you need to read page text, headings, or labels.
+   - If `truncated: true` is returned, raise `max_elements` (up to `2000`) or scroll and re-snapshot.
+   - Save `document_revision` and pick target `element_id` values by `role`, `name`, `visible`, and `enabled`.
+   - Pass `expected_revision: document_revision` to `page_click` and `page_type`.
+   - Check `warnings` and navigation/DOM-change flags returned by `page_click` and `page_type`; if the page navigated or the DOM changed, take a fresh `page_snapshot` before the next action.
+   - **Stale elements:** Any navigation or DOM replacement invalidates `element_id`s and bumps `document_revision`. If you receive `STALE_ELEMENT` or `ELEMENT_NOT_FOUND`, re-run `page_snapshot` and retry with the new `document_revision` and `element_id`.
+
+4. **Scroll, Viewport Recovery & Visual Inspection**
+   - Use `page_scroll` (`direction`: `"up" | "down" | "left" | "right"`, `amount`: `1..=10000` px) and re-snapshot to reveal off-screen elements.
+   - If key controls remain missing/invisible or `page_scroll` does not reveal clipped/responsive content, call `browser_resize` (e.g., `1280x800` or `1440x900`, bounded `320..=7680` × `480..=4320`) and re-snapshot.
+   - Prefer `page_snapshot` over `page_screenshot` unless you specifically need visual verification (layout, images, charts). `page_snapshot` and `page_screenshot` share a `20 req/s` rate limit and may return `RESOURCE_LIMIT` if polled tightly.
+
+5. **Audio Transcription (when needed)**
+   - `transcription_status` -> check `state` (`"idle" | "running" | "stopping"`) and `model_ready`.
+   - `transcription_start` (`source`: `"system" | "microphone" | "both"`, optional `language`, optional `tab_id`) -> returns `session_id`.
+   - Poll incrementally with `transcription_read` (`session_id`, `since_seq`, `limit: 1..=500`), advancing `since_seq = next_seq` while `has_more` is true.
+   - Finish with `transcription_stop` (`session_id`).
+
+## Rules & Pitfalls
+
+- **Never** fabricate `element_id`s or reuse them across navigations.
+- **Never** expect password values or hidden fields in `page_snapshot`—they are intentionally omitted/masked.
+- **Handle structured errors** (`TAB_NOT_FOUND`, `STALE_ELEMENT`, `NAVIGATION_IN_PROGRESS`, `TIMEOUT`, `RESOURCE_LIMIT`, `PERMISSION_DENIED`) by waiting or re-snapshotting rather than blind retries.

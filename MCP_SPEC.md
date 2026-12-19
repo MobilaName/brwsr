@@ -260,7 +260,13 @@ Input:
 
 Stops OS-level audio capture, flushes remaining buffered audio, and returns the updated `transcription_status` payload.
 
-## 5. Error contract
+## 5. Skills (SEP-2640)
+
+The MCP server advertises `resources` and the `io.modelcontextprotocol/skills` extension (`skills/list`, `skills/get`, `resources/list`, `resources/read`) and serves one built-in skill:
+
+- `skill://agent-browser/SKILL.md` — guidance for using `agent-browser` tools (`page_snapshot`, `element_id` + `expected_revision`, `page_wait`, `page_screenshot`, and `transcription_*`).
+
+## 6. Error contract
 
 Return structured, actionable errors:
 - `INVALID_ARGUMENT`
@@ -278,7 +284,7 @@ Return structured, actionable errors:
 
 Never return native stack traces or filesystem paths to MCP clients in production mode.
 
-## 6. Concurrency
+## 7. Concurrency
 
 - Multiple MCP clients may connect.
 - Each tab has a serialized command queue.
@@ -287,7 +293,7 @@ Never return native stack traces or filesystem paths to MCP clients in productio
 - Snapshot and interaction commands must validate document revision at execution time, not only when the request is received.
 - Define deterministic behavior for two agents controlling the same tab. MVP default: serialize commands and return the current revision; do not promise independent control.
 
-## 7. Future compatibility
+## 8. Future compatibility
 
 Potential future tools:
 - `page_select_option`;
