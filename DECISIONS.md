@@ -200,3 +200,20 @@
 - adds native C++/CMake build requirements for `whisper.cpp` (`whisper-rs`) and Apple `ScreenCaptureKit` / `CoreMedia` / `CoreAudio` framework bindings on macOS;
 - live `ScreenCaptureKit` capture on macOS requires user-approved Screen & System Audio Recording TCC permission;
 - Windows (`cpal` WASAPI loopback) and Linux (`cpal` input) audio backends are `#[cfg(target_os)]`-gated and unverified on this host (`docs/PLATFORMS.md`).
+
+## ADR-013: Credential vault backed by the OS keychain (`crates/credentials`)
+
+**Status:** Accepted (Part A primitives implemented on macOS; Windows/Linux keychain backends unverified)
+
+**Decision:** Add a credential vault so agents can log in and register without ever seeing secrets. Passwords and TOTP seeds are stored in the OS keychain through `keyring` (service `brwsr`, account `<entry_id>:password` / `<entry_id>:totp`); SQLite (`credentials` table, schema v4) stores only non-secret metadata (domain, `allowed_domains`, label, username, `has_password`, `has_totp`). A new `crates/credentials` crate owns the `SecretStore` trait (`KeyringStore`, `MemoryStore`), RFC 6238 TOTP (`hmac` + `sha1`, SHA-1/30 s/6 digits), CSPRNG password generation, and domain/https matching. Agents fill fields via `credential_fill` with an explicit kind (`username | password | otp`); secrets are resolved in Rust and typed through the existing engine path. Entries match a tab when the tab is `https` and its host equals the entry domain or an `allowed_domains` alias, or is a subdomain (no public-suffix list). Agents may list/save/update/fill; delete is UI-only. This supersedes the former "Password manager" MVP non-goal.
+
+**Why**
+- the OS keychain provides encryption at rest and user-session unlock without a custom vault or master password;
+- keeping secrets out of SQLite, logs, snapshots and tool results preserves the "agent never sees secrets" invariant;
+- isolating `keyring` in its own crate keeps `browser-core` testable via `MemoryStore`.
+
+**Trade-offs**
+- any process running as the same OS user may read keychain items once approved; the keychain is the trust boundary;
+- subdomain matching without a public-suffix list treats any subdomain of the entry domain as the same site;
+- Linux requires a running Secret Service (GNOME Keyring/KWallet) and `libdbus`; headless Linux reports `Unavailable`;
+- `hmac`/`sha1`/`zeroize`/`keyring` are new dependencies (see `DEPENDENCIES.md`).

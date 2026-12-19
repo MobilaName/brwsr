@@ -72,6 +72,15 @@ Snapshots must:
 - avoid hidden input values;
 - apply response-size limits.
 
+### Credential vault (ADR-013)
+
+- Passwords and TOTP seeds live only in the OS keychain (service `brwsr`, account `<entry_id>:password|totp`); SQLite stores non-secret metadata only (domain, label, username, presence flags).
+- Agents never receive secret values: `credential_fill` resolves the secret in Rust and types it through the existing engine path; generated passwords are never returned.
+- Fill requires an `https` tab whose host equals the entry domain (or a registered `allowed_domains` alias) or is a subdomain of it; look-alike hosts are rejected. No public-suffix list is used.
+- Secret values are wrapped in a redacted-`Debug`, zeroize-on-drop type and must never appear in logs, errors, snapshots, or tool results.
+- Deleting entries is UI-only; agents cannot delete.
+- Any process running as the same OS user may still be able to read keychain items the user has approved; the keychain is the trust boundary.
+
 Screenshots can contain sensitive data. Treat them as sensitive output and do not persist them by default.
 
 ## 6. Profiles and isolation

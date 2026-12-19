@@ -66,8 +66,7 @@ The MVP is complete only when this works on macOS, Windows, and Linux, with plat
 - Proxy management.
 - CAPTCHA or anti-bot features.
 - Full network interception UI.
-- Password manager.
-- Autofill.
+- Generic autofill (form, address, payment). Credential fill is handled by the credential vault (ADR-013).
 - Arbitrary JavaScript execution exposed to agents.
 - Download upload workflows.
 - Mobile builds.

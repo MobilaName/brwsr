@@ -260,11 +260,94 @@ Input:
 
 Stops OS-level audio capture, flushes remaining buffered audio, and returns the updated `transcription_status` payload.
 
+### `credential_list`
+Input:
+```json
+{
+  "domain": "example.com"
+}
+```
+`domain` is optional.
+
+Returns non-secret metadata only:
+```json
+{
+  "credentials": [
+    {
+      "entry_id": "cred_0123456789abcdef",
+      "domain": "example.com",
+      "allowed_domains": ["sso.example.net"],
+      "label": "work",
+      "username": "alice@example.com",
+      "has_password": true,
+      "has_totp": true
+    }
+  ]
+}
+```
+Never returns passwords or TOTP secrets.
+
+### `credential_save`
+Input:
+```json
+{
+  "domain": "example.com",
+  "allowed_domains": ["sso.example.net"],
+  "username": "alice@example.com",
+  "label": "work",
+  "password": "...",
+  "generate_password": false,
+  "totp_secret": "..."
+}
+```
+- `domain` is required (`1..=253` host characters); `allowed_domains` is optional (max `16` entries).
+- `password` (`1..=1024`) and `generate_password` are mutually exclusive (`INVALID_ARGUMENT` if both set).
+- `totp_secret` (`1..=256`) must be valid base32.
+- Returns `{ "entry_id": "cred_..." }` only; secrets are stored in the OS keychain and never returned.
+
+### `credential_update`
+Input:
+```json
+{
+  "entry_id": "cred_0123456789abcdef",
+  "username": "alice@example.com",
+  "label": "personal",
+  "password": "...",
+  "generate_password": false,
+  "totp_secret": "..."
+}
+```
+Updates mutable fields only (`domain` and `allowed_domains` are immutable). Empty `username` or `label` clears that field. Returns `{ "ok": true, "entry_id": "cred_..." }`.
+
+Note: Credential deletion (`delete`) is UI-only and is intentionally not exposed over MCP.
+
+### `credential_fill`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "element_id": "el_...",
+  "expected_revision": 3,
+  "kind": "password",
+  "domain": "example.com",
+  "username": "alice@example.com",
+  "entry_id": "cred_..."
+}
+```
+- `kind` is required: `"username" | "password" | "otp"`.
+- Resolves the matching entry for the tab's current `https` URL (or `domain` override, which requires the tab host to match `allowed_domains` or `domain`), then types the value into `element_id` at `expected_revision` with `clear_first: true`.
+- Returns `{ "ok": true, "kind": "password", "entry_id": "cred_..." }` only; never returns the typed secret or OTP code.
+- Errors:
+  - `PERMISSION_DENIED`: tab URL is not `https`, or `domain` override / `entry_id` is not allowed for the tab host.
+  - `INVALID_ARGUMENT`: no matching entry, missing requested `kind` on entry, or multiple matches without `username`/`entry_id` selector (message lists usernames only).
+  - `STALE_ELEMENT` / `ELEMENT_NOT_FOUND` / `TAB_NOT_FOUND`: normal element/tab validation.
+  - `ENGINE_ERROR`: OS keychain or metadata store failure.
+
 ## 5. Skills (SEP-2640)
 
 The MCP server advertises `resources` and the `io.modelcontextprotocol/skills` extension (`skills/list`, `skills/get`, `resources/list`, `resources/read`) and serves one built-in skill:
 
-- `skill://brwsr/SKILL.md` — guidance for using `brwsr` tools (`page_snapshot`, `element_id` + `expected_revision`, `page_wait`, `page_screenshot`, and `transcription_*`).
+- `skill://brwsr/SKILL.md` — guidance for using `brwsr` tools (`page_snapshot`, `element_id` + `expected_revision`, `page_wait`, `page_screenshot`, `transcription_*`, and `credential_*`).
 
 ## 6. Error contract
 

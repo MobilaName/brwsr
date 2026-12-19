@@ -37,6 +37,12 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 - `sha2 = "0.11.3"` — incremental SHA-256 verification of the downloaded Whisper model before atomic installation.
 - macOS-only (`#[cfg(target_os = "macos")]`): `objc2-screen-capture-kit = "0.3.2"`, `objc2-core-media = "0.3.2"`, `objc2-core-audio-types = "0.3.2"`, `objc2-core-foundation = "0.3.2"`, `dispatch2 = "0.3.1"` (for `ScreenCaptureKit` system/call audio capture).
 
+### Credential vault (`crates/credentials`, ADR-013)
+- `keyring = "3.6.3"` (`default-features = false`; MIT OR Apache-2.0) — OS keychain access. Features per target: macOS `apple-native` (Keychain), Windows `windows-native` (Credential Manager), Linux `sync-secret-service` + `crypto-rust` (Secret Service over D-Bus, pure-Rust crypto, needs `libdbus-1` at build/run time).
+- `hmac = "0.13.0"` and `sha1 = "0.11.0"` (MIT OR Apache-2.0) — RFC 6238 TOTP (HMAC-SHA1); base32 decoding is hand-written (~15 lines).
+- `zeroize = "1.9.1"` (Apache-2.0 OR MIT) — wipe secret values on drop.
+- `getrandom = "0.4.4"` — CSPRNG for generated passwords (already used elsewhere).
+
 ### Testing (dev-dependencies)
 - `tempfile = "3.27.0"` — isolated temporary profiles, databases, and manifests.
 - `reqwest = "0.13.5"` (`json`, `default-features = false`) — HTTP/MCP integration and security tests.
@@ -67,7 +73,7 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 Example Debian/Ubuntu build prerequisites (package names can vary by release):
 
 ```bash
-sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev
 ```
 
 Example Fedora prerequisites (verify package names for the target release):
