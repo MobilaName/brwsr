@@ -1,0 +1,761 @@
+//! Contract and Tokio-dispatch tests for `browser-engine-wry` on macOS.
+//!
+//! Uses `harness = false` because `tao`'s macOS `EventLoop` must run on the
+//! OS main thread while `WryEngine` commands are driven from worker / Tokio
+//! threads.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[cfg(target_os = "macos")]
+mod macos_tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::process::ExitCode;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use browser_core::{BrowserHandle, EngineActor, EngineCommand, EngineReply};
+    use browser_domain::{BrowserError, Capability, TabId};
+    use browser_engine::contract::{
+        assert_navigation_contract, assert_screenshot_contract, assert_tab_lifecycle_contract,
+    };
+    use browser_engine::{BrowserEngine, SelectRequest};
+    use browser_engine_wry::{
+        run_event_loop, WryConfig, WryEngine, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS,
+    };
+    use page_bridge::{
+        BridgeErrorCode, BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition,
+        ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    };
+
+    const PAGE1_HTML: &str = r#"<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Fixture Page 1</title></head>
+  <body>
+    <h1>Welcome Page 1</h1>
+    <label for="user">Username</label>
+    <input id="user" type="text" value="alice" />
+    <label for="pass">Password</label>
+    <input id="pass" type="password" value="top-secret-pw" />
+    <button id="go">Submit</button>
+  </body>
+</html>
+"#;
+
+    const PAGE2_HTML: &str = r#"<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Fixture Page 2</title></head>
+  <body>
+    <h1>Welcome Page 2</h1>
+    <a href="/page1">Back Link</a>
+    <button id="next">Continue</button>
+  </body>
+</html>
+"#;
+
+    const FORM_HTML: &str = r#"<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Fixture Form</title></head>
+  <body>
+    <h1>Form Page</h1>
+    <label for="name">Name</label>
+    <input id="name" type="text" value="" />
+    <button id="submit" onclick="document.getElementById('status').textContent = 'submitted:' + document.getElementById('name').value">Send</button>
+    <p id="status">idle</p>
+    <div id="delayed" style="display:none">Delayed Ready</div>
+    <div style="height:2000px">Scroll Spacer</div>
+    <script>
+      setTimeout(function () {
+        document.getElementById('delayed').style.display = 'block';
+      }, 120);
+    </script>
+  </body>
+</html>
+"#;
+
+    struct FixtureServer {
+        base_url: String,
+        stop: Arc<AtomicBool>,
+        handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl FixtureServer {
+        fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture server");
+            listener
+                .set_nonblocking(true)
+                .expect("set nonblocking listener");
+            let addr = listener.local_addr().expect("local_addr");
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_flag = Arc::clone(&stop);
+
+            let handle = thread::spawn(move || {
+                while !stop_flag.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let mut buf = [0u8; 2048];
+                            let n = stream.read(&mut buf).unwrap_or(0);
+                            let req = String::from_utf8_lossy(&buf[..n]);
+                            let path = req
+                                .lines()
+                                .next()
+                                .and_then(|line| line.split_whitespace().nth(1))
+                                .unwrap_or("/");
+                            let (status, body) = match path {
+                                "/page1" => ("200 OK", PAGE1_HTML),
+                                "/page2" => ("200 OK", PAGE2_HTML),
+                                "/form" => ("200 OK", FORM_HTML),
+                                _ => ("404 Not Found", "<h1>404</h1>"),
+                            };
+                            let resp = format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(resp.as_bytes());
+                            let _ = stream.flush();
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+
+            Self {
+                base_url: format!("http://{addr}"),
+                stop,
+                handle: Some(handle),
+            }
+        }
+
+        fn url(&self, path: &str) -> String {
+            format!("{}{}", self.base_url, path)
+        }
+    }
+
+    impl Drop for FixtureServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn default_snapshot_request() -> SnapshotRequest {
+        SnapshotRequest {
+            include_non_interactive: true,
+            max_elements: 100,
+            max_text_len: 200,
+            max_depth: 16,
+        }
+    }
+
+    fn wait_for_engine_snapshot(
+        engine: &mut WryEngine,
+        tab_id: TabId,
+        expected_url: &str,
+    ) -> page_bridge::RawSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = engine.tab_state(tab_id).expect("tab_state");
+            if !state.loading {
+                if let Ok(raw) = engine.capture_snapshot(tab_id, &default_snapshot_request()) {
+                    if raw.url == expected_url {
+                        return raw;
+                    }
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for tab {tab_id} to load {expected_url}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    async fn wait_for_handle_snapshot(
+        handle: &BrowserHandle,
+        tab_id: TabId,
+        expected_url: &str,
+    ) -> browser_domain::Snapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let reply = handle
+                .send_and_wait("tab_state", EngineCommand::TabState { tab_id })
+                .await
+                .expect("tab_state command");
+            if let EngineReply::TabState(state) = reply {
+                if !state.loading {
+                    if let Ok(snap) = handle
+                        .capture_snapshot(tab_id, &default_snapshot_request())
+                        .await
+                    {
+                        if snap.url == expected_url {
+                            return snap;
+                        }
+                    }
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for tab {tab_id} to load {expected_url}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    pub fn run() -> ExitCode {
+        let config = WryConfig {
+            visible: false,
+            ..WryConfig::default()
+        };
+
+        let result = run_event_loop(config, |engine| {
+            thread::spawn(move || {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    test_capabilities_and_info(&engine);
+                    test_t11_contract_suite(engine.clone());
+                    test_interactions_missing_tab_and_bounds(engine.clone());
+                    test_bridge_and_snapshot_over_http(engine.clone());
+                    test_tokio_engine_actor_dispatch(engine.clone());
+                    test_end_to_end_snapshot_and_navigation_invalidation(engine.clone());
+                    test_fixture_form_type_click_scroll_wait_and_tracing_redaction(engine.clone());
+                }));
+                let _ = engine.shutdown();
+                if outcome.is_ok() {
+                    test_post_shutdown_returns_engine_error(&engine);
+                }
+                outcome
+            })
+        });
+
+        match result {
+            Ok(Ok(())) => {
+                println!("wry_contract: all macOS wry adapter tests passed");
+                ExitCode::SUCCESS
+            }
+            Ok(Err(_panic)) => {
+                eprintln!("wry_contract: test thread panicked");
+                ExitCode::FAILURE
+            }
+            Err(err) => {
+                eprintln!("wry_contract: event loop failed: {err}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    fn test_capabilities_and_info(engine: &WryEngine) {
+        let info = engine.engine_info();
+        assert_eq!(info.name, "wry-webkit");
+        assert!(!info.version.is_empty());
+
+        let caps = engine.capabilities();
+        assert!(caps.has(Capability::Tabs));
+        assert!(caps.has(Capability::Navigation));
+        assert!(caps.has(Capability::State));
+        assert!(caps.has(Capability::BridgeScript));
+        assert!(caps.has(Capability::Snapshot));
+        assert!(caps.has(Capability::Screenshot));
+        assert!(caps.has(Capability::Input));
+    }
+
+    fn test_t11_contract_suite(mut engine: WryEngine) {
+        assert_tab_lifecycle_contract(&mut engine);
+        assert_navigation_contract(&mut engine);
+        assert_screenshot_contract(&mut engine);
+    }
+
+    fn test_interactions_missing_tab_and_bounds(mut engine: WryEngine) {
+        let mut rng = browser_domain::DeterministicRandom::new(999_999);
+        let missing = TabId::generate(&mut rng);
+        assert_eq!(
+            engine.click(missing, "b1"),
+            Err(BrowserError::TabNotFound { tab_id: missing })
+        );
+        assert_eq!(
+            engine.type_text(
+                missing,
+                &TypeRequest {
+                    element_id: "b1".to_owned(),
+                    text: "x".to_owned(),
+                    clear_first: true,
+                }
+            ),
+            Err(BrowserError::TabNotFound { tab_id: missing })
+        );
+        assert_eq!(
+            engine.scroll(
+                missing,
+                &ScrollRequest {
+                    direction: ScrollDirection::Down,
+                    amount: 100,
+                }
+            ),
+            Err(BrowserError::TabNotFound { tab_id: missing })
+        );
+        assert_eq!(
+            engine.wait(
+                missing,
+                &WaitRequest {
+                    condition: BridgeWaitCondition::DomReady,
+                    timeout_ms: 100,
+                }
+            ),
+            Err(BrowserError::TabNotFound { tab_id: missing })
+        );
+
+        let tab = engine.create_tab(None).expect("create_tab");
+        assert!(matches!(
+            engine.scroll(
+                tab.tab_id,
+                &ScrollRequest {
+                    direction: ScrollDirection::Down,
+                    amount: 0,
+                }
+            ),
+            Err(BrowserError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            engine.scroll(
+                tab.tab_id,
+                &ScrollRequest {
+                    direction: ScrollDirection::Down,
+                    amount: MAX_SCROLL_AMOUNT + 1,
+                }
+            ),
+            Err(BrowserError::ResourceLimit { .. })
+        ));
+        assert!(matches!(
+            engine.wait(
+                tab.tab_id,
+                &WaitRequest {
+                    condition: BridgeWaitCondition::DomReady,
+                    timeout_ms: 0,
+                }
+            ),
+            Err(BrowserError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            engine.wait(
+                tab.tab_id,
+                &WaitRequest {
+                    condition: BridgeWaitCondition::DomReady,
+                    timeout_ms: MAX_WAIT_TIMEOUT_MS + 1,
+                }
+            ),
+            Err(BrowserError::ResourceLimit { .. })
+        ));
+        assert_eq!(
+            engine.select(
+                tab.tab_id,
+                &SelectRequest {
+                    element_id: "b1".to_owned(),
+                    value: "a".to_owned(),
+                }
+            ),
+            Err(BrowserError::UnsupportedCapability {
+                capability: Capability::Input
+            })
+        );
+        engine.close_tab(tab.tab_id).expect("close_tab");
+    }
+
+    fn test_bridge_and_snapshot_over_http(mut engine: WryEngine) {
+        let server = FixtureServer::start();
+        let page1_url = server.url("/page1");
+        let page2_url = server.url("/page2");
+        let tab = engine.create_tab(Some(&page1_url)).expect("create_tab");
+        let raw = wait_for_engine_snapshot(&mut engine, tab.tab_id, &page1_url);
+        assert_eq!(raw.url, page1_url);
+        assert_eq!(raw.title, "Fixture Page 1");
+        assert!(raw
+            .elements
+            .iter()
+            .any(|el| el.role == "button" && el.name.as_deref() == Some("Submit")));
+
+        let req = BridgeRequest {
+            request_id: "bridge-1".to_owned(),
+            revision: tab.revision,
+            op: BridgeOp::Snapshot(default_snapshot_request()),
+        };
+        let resp = engine.eval_bridge(tab.tab_id, &req).expect("eval_bridge");
+        assert_eq!(resp.request_id, "bridge-1");
+        assert_eq!(resp.revision, tab.revision);
+        assert!(matches!(resp.result, BridgeResult::Snapshot(_)));
+
+        let nav = engine.navigate(tab.tab_id, &page2_url).expect("navigate");
+        let _ = wait_for_engine_snapshot(&mut engine, tab.tab_id, &page2_url);
+
+        let stale_req = BridgeRequest {
+            request_id: "bridge-stale".to_owned(),
+            revision: tab.revision,
+            op: BridgeOp::Snapshot(default_snapshot_request()),
+        };
+        let stale_resp = engine
+            .eval_bridge(tab.tab_id, &stale_req)
+            .expect("eval_bridge stale");
+        assert_eq!(stale_resp.revision, nav.revision);
+        assert!(matches!(
+            stale_resp.result,
+            BridgeResult::Error(ref err) if err.code == BridgeErrorCode::StaleRevision
+        ));
+
+        engine.close_tab(tab.tab_id).expect("close_tab");
+    }
+
+    fn test_end_to_end_snapshot_and_navigation_invalidation(engine: WryEngine) {
+        let server = FixtureServer::start();
+        let page1_url = server.url("/page1");
+        let page2_url = server.url("/page2");
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime");
+
+        rt.block_on(async move {
+            let (handle, actor_thread) =
+                EngineActor::spawn_thread(16, move || engine).expect("spawn EngineActor");
+
+            let tab = handle
+                .create_tab(Some(&page1_url))
+                .await
+                .expect("create_tab");
+            let snap1 = wait_for_handle_snapshot(&handle, tab.tab_id, &page1_url).await;
+            assert_eq!(snap1.url, page1_url);
+            assert_eq!(snap1.title.as_deref(), Some("Fixture Page 1"));
+            assert_eq!(snap1.document_revision, tab.revision);
+
+            let submit_btn = snap1
+                .elements
+                .iter()
+                .find(|el| el.role == "button" && el.name.as_deref() == Some("Submit"))
+                .expect("Submit button in page1 snapshot");
+
+            let pw_field = snap1
+                .elements
+                .iter()
+                .find(|el| el.role == "textbox" && el.name.as_deref() == Some("Password"))
+                .expect("Password field in page1 snapshot");
+            assert!(
+                pw_field.sensitive,
+                "password field must be marked sensitive"
+            );
+            assert_eq!(pw_field.value, None, "password value must be masked");
+
+            let resolved = handle
+                .resolve_element(tab.tab_id, submit_btn.element_id, snap1.document_revision)
+                .await
+                .expect("resolve_element at current revision");
+            assert!(!resolved.is_empty());
+
+            let nav = handle
+                .navigate(tab.tab_id, &page2_url)
+                .await
+                .expect("navigate to page2");
+
+            assert_eq!(
+                handle
+                    .resolve_element(tab.tab_id, submit_btn.element_id, snap1.document_revision)
+                    .await,
+                Err(BrowserError::StaleElement {
+                    tab_id: tab.tab_id,
+                    element_id: submit_btn.element_id,
+                })
+            );
+            assert_eq!(
+                handle
+                    .resolve_element(tab.tab_id, submit_btn.element_id, nav.revision)
+                    .await,
+                Err(BrowserError::StaleElement {
+                    tab_id: tab.tab_id,
+                    element_id: submit_btn.element_id,
+                })
+            );
+
+            let snap2 = wait_for_handle_snapshot(&handle, tab.tab_id, &page2_url).await;
+            assert_eq!(snap2.url, page2_url);
+            assert_eq!(snap2.title.as_deref(), Some("Fixture Page 2"));
+            assert_eq!(snap2.document_revision, nav.revision);
+            assert!(snap2
+                .elements
+                .iter()
+                .any(|el| el.role == "button" && el.name.as_deref() == Some("Continue")));
+
+            handle.close_tab(tab.tab_id).await.expect("close_tab");
+            drop(handle);
+            actor_thread.join().expect("actor thread joins cleanly");
+        });
+    }
+
+    fn test_tokio_engine_actor_dispatch(engine: WryEngine) {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime");
+
+        rt.block_on(async move {
+            let (handle, actor_thread) =
+                EngineActor::spawn_thread(16, move || engine).expect("spawn EngineActor");
+
+            let t1 = handle
+                .create_tab(Some("https://example.com"))
+                .await
+                .expect("create_tab");
+            assert_eq!(t1.url, "https://example.com");
+
+            let nav = handle
+                .navigate(t1.tab_id, "https://a.test")
+                .await
+                .expect("navigate");
+            assert!(nav.navigated);
+            assert_eq!(nav.url, "https://a.test");
+
+            let shot = handle
+                .capture_screenshot(t1.tab_id, Default::default())
+                .await
+                .expect("capture_screenshot");
+            assert!(shot.bytes.starts_with(b"\x89PNG"));
+
+            handle.close_tab(t1.tab_id).await.expect("close_tab");
+            drop(handle);
+            actor_thread.join().expect("actor thread joins cleanly");
+        });
+    }
+
+    #[derive(Clone, Default)]
+    struct SharedLogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for SharedLogBuffer {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedLogBuffer {
+        type Writer = SharedLogBuffer;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    fn test_fixture_form_type_click_scroll_wait_and_tracing_redaction(mut engine: WryEngine) {
+        let log_buf = SharedLogBuffer::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(log_buf.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber)
+            .expect("install global tracing subscriber");
+
+        let server = FixtureServer::start();
+        let form_url = server.url("/form");
+        let page2_url = server.url("/page2");
+
+        // Test ElementVisible polling on a delayed element directly via WryEngine.
+        {
+            let tab = engine
+                .create_tab(Some(&form_url))
+                .expect("create_tab for wait");
+            let raw = wait_for_engine_snapshot(&mut engine, tab.tab_id, &form_url);
+            if let Some(delayed) = raw
+                .elements
+                .iter()
+                .find(|el| el.text.as_deref() == Some("Delayed Ready"))
+            {
+                let res = engine
+                    .wait(
+                        tab.tab_id,
+                        &WaitRequest {
+                            condition: BridgeWaitCondition::ElementVisible {
+                                element_id: delayed.bridge_id.clone(),
+                            },
+                            timeout_ms: 2000,
+                        },
+                    )
+                    .expect("wait ElementVisible for delayed element");
+                assert!(res.performed);
+            }
+            engine.close_tab(tab.tab_id).expect("close wait tab");
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+
+        rt.block_on(async {
+            let (handle, actor_thread) =
+                EngineActor::spawn_thread(32, move || engine).expect("spawn EngineActor thread");
+
+            let tab = handle
+                .create_tab(Some(&form_url))
+                .await
+                .expect("create_tab");
+            let snap1 = wait_for_handle_snapshot(&handle, tab.tab_id, &form_url).await;
+
+            let name_el = snap1
+                .elements
+                .iter()
+                .find(|el| el.role == "textbox" && el.name.as_deref() == Some("Name"))
+                .expect("find Name input")
+                .element_id;
+            let submit_el = snap1
+                .elements
+                .iter()
+                .find(|el| el.role == "button" && el.name.as_deref() == Some("Send"))
+                .expect("find Send button")
+                .element_id;
+
+            let secret_text = "secret-typed-input-7719";
+            let typed = handle
+                .type_text(
+                    tab.tab_id,
+                    name_el,
+                    snap1.document_revision,
+                    TypeRequest {
+                        element_id: String::new(),
+                        text: secret_text.to_owned(),
+                        clear_first: true,
+                    },
+                )
+                .await
+                .expect("type_text");
+            assert!(typed.performed);
+
+            let clicked = handle
+                .click(tab.tab_id, submit_el, snap1.document_revision)
+                .await
+                .expect("click submit");
+            assert!(clicked.performed);
+
+            let snap2 = handle
+                .capture_snapshot(tab.tab_id, &default_snapshot_request())
+                .await
+                .expect("capture_snapshot after click");
+            assert!(
+                snap2
+                    .elements
+                    .iter()
+                    .any(|el| el.name.as_deref() == Some("submitted:secret-typed-input-7719")),
+                "expected status paragraph to reflect typed+clicked form submission"
+            );
+
+            let scrolled = handle
+                .scroll(
+                    tab.tab_id,
+                    ScrollRequest {
+                        direction: ScrollDirection::Down,
+                        amount: 400,
+                    },
+                )
+                .await
+                .expect("scroll down");
+            assert!(scrolled.performed);
+
+            let dom_ready = handle
+                .wait(
+                    tab.tab_id,
+                    WaitRequest {
+                        condition: BridgeWaitCondition::DomReady,
+                        timeout_ms: 1000,
+                    },
+                )
+                .await
+                .expect("wait DomReady");
+            assert!(dom_ready.performed);
+
+            let nav_complete = handle
+                .wait(
+                    tab.tab_id,
+                    WaitRequest {
+                        condition: BridgeWaitCondition::NavigationComplete,
+                        timeout_ms: 1000,
+                    },
+                )
+                .await
+                .expect("wait NavigationComplete");
+            assert!(nav_complete.performed);
+
+            // Wait for missing element times out with Timeout.
+            let wait_missing = handle
+                .wait(
+                    tab.tab_id,
+                    WaitRequest {
+                        condition: BridgeWaitCondition::ElementVisible {
+                            element_id: "nonexistent-el".to_owned(),
+                        },
+                        timeout_ms: 80,
+                    },
+                )
+                .await;
+            assert!(
+                matches!(wait_missing, Err(BrowserError::Timeout { .. })),
+                "expected Timeout for missing element, got {wait_missing:?}"
+            );
+
+            // Revision validation at execution time: navigate away and try old element.
+            let _nav = handle
+                .navigate(tab.tab_id, &page2_url)
+                .await
+                .expect("navigate page2");
+            let stale_click = handle
+                .click(tab.tab_id, submit_el, snap1.document_revision)
+                .await;
+            assert!(
+                matches!(stale_click, Err(BrowserError::StaleElement { .. })),
+                "expected StaleElement after navigation, got {stale_click:?}"
+            );
+
+            handle.close_tab(tab.tab_id).await.expect("close_tab");
+            drop(handle);
+            actor_thread.join().expect("actor thread joins cleanly");
+        });
+
+        let logs = String::from_utf8_lossy(&log_buf.0.lock().unwrap()).into_owned();
+        assert!(
+            logs.contains("type_text"),
+            "expected tracing metadata for type_text, got: {logs}"
+        );
+        assert!(
+            !logs.contains("secret-typed-input-7719"),
+            "typed text must NEVER appear in tracing output! logs: {logs}"
+        );
+    }
+
+    fn test_post_shutdown_returns_engine_error(engine: &WryEngine) {
+        // Give the event loop a brief moment to drop after Shutdown.
+        thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            matches!(
+                engine.list_tabs(),
+                Err(browser_domain::BrowserError::EngineError { .. })
+            ),
+            "expected EngineError after event loop shutdown"
+        );
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "macos")]
+    {
+        macos_tests::run()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        eprintln!("wry_contract: skipped on non-macOS host");
+        std::process::ExitCode::SUCCESS
+    }
+}

@@ -1,0 +1,41 @@
+//! Windows (`WebView2`) `tao` + `wry` platform integration.
+//!
+//! **UNVERIFIED:** This module contains Windows code paths compiled only under
+//! `#[cfg(target_os = "windows")]`. It has **not** been compiled or verified on
+//! a Windows host.
+//!
+//! All functions in this module must be called on the main/event-loop thread.
+
+use browser_domain::{BrowserError, Capability};
+use browser_engine::{ScreenshotData, ScreenshotOptions};
+use tao::event_loop::{EventLoop, EventLoopBuilder};
+use wry::WebView;
+
+use crate::protocol::{ReplyTx, WryUserEvent};
+
+/// Configures Windows event-loop options.
+///
+/// Unverified on Windows (`WebView2`); currently a no-op because window
+/// visibility is passed to `WindowBuilder::with_visible`.
+pub(crate) fn configure_event_loop(_event_loop: &mut EventLoop<WryUserEvent>, _visible: bool) {}
+
+/// Returns a new [`EventLoop`] for Windows.
+///
+/// Unverified on Windows (`WebView2`).
+pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
+    EventLoopBuilder::<WryUserEvent>::with_user_event().build()
+}
+
+/// Captures a screenshot from a Windows `WebView2` `WebView`.
+///
+/// Unverified and not yet implemented for `WebView2`; returns
+/// [`BrowserError::UnsupportedCapability`] for [`Capability::Screenshot`].
+pub(crate) fn capture_screenshot_async(
+    _webview: &WebView,
+    _options: ScreenshotOptions,
+    reply: ReplyTx<ScreenshotData>,
+) {
+    let _ = reply.send(Err(BrowserError::UnsupportedCapability {
+        capability: Capability::Screenshot,
+    }));
+}

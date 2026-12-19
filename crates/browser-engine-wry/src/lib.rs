@@ -1,10 +1,290 @@
 //! Wry and native platform integration.
 //!
-//! Implements the `BrowserEngine` trait over wry/tao: WebView objects are
-//! owned by the UI/event-loop thread and driven exclusively through
-//! command/reply channels — never touched from Tokio worker threads.
-//! macOS is the verified platform; other platforms are cfg-gated and
-//! unverified.
+//! Implements [`BrowserEngine`](browser_engine::BrowserEngine) over `tao` and
+//! `wry`: all `Window` and `WebView` objects live exclusively on the
+//! event-loop thread and are driven from caller/Tokio threads via a bounded
+//! command/reply channel (`WryEngine`).
 //!
-//! Placeholder skeleton: wry/tao dependencies are introduced by later tasks
-//! (T16/T17), so this crate carries only its boundary documentation for now.
+//! macOS (`WKWebView`) is the verified platform; Linux (`WebKitGTK`) and
+//! Windows (`WebView2`) modules are `#[cfg(target_os)]`-gated with unverified
+//! code paths; other targets compile with unverified stubs.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+mod backend;
+mod bridge;
+mod engine;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+mod protocol;
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+mod unsupported;
+#[cfg(target_os = "windows")]
+mod windows;
+
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use browser_domain::{BrowserError, Capability, EngineCapabilities};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::ControlFlow;
+use tao::platform::run_return::EventLoopExtRunReturn;
+use tao::window::{Window, WindowBuilder};
+
+#[cfg(target_os = "linux")]
+use crate::linux as platform;
+#[cfg(target_os = "macos")]
+use crate::macos as platform;
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+use crate::unsupported as platform;
+#[cfg(target_os = "windows")]
+use crate::windows as platform;
+
+use crate::backend::WryBackend;
+pub use crate::engine::{
+    WryEngine, DEFAULT_WRY_COMMAND_TIMEOUT, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS,
+};
+use crate::protocol::WryUserEvent;
+
+/// Target operating system recognized by the `wry` engine adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetPlatform {
+    /// macOS (`WKWebView`, verified on host).
+    MacOs,
+    /// Linux (`WebKitGTK`, code present, unverified on host).
+    Linux,
+    /// Windows (`WebView2`, code present, unverified on host).
+    Windows,
+    /// Any other target operating system (unsupported stub).
+    Other,
+}
+
+/// Static engine metadata and declared capabilities for a [`TargetPlatform`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlatformDescriptor {
+    /// Target platform this descriptor applies to.
+    pub platform: TargetPlatform,
+    /// Engine name reported via [`BrowserEngine::engine_info`](browser_engine::BrowserEngine::engine_info).
+    pub engine_name: &'static str,
+    /// Whether this platform's adapter has been verified on a real host.
+    pub verified: bool,
+    /// Capabilities declared for this platform.
+    pub capabilities: EngineCapabilities,
+}
+
+/// Returns the [`TargetPlatform`] for the current compilation target.
+pub const fn current_platform() -> TargetPlatform {
+    if cfg!(target_os = "macos") {
+        TargetPlatform::MacOs
+    } else if cfg!(target_os = "linux") {
+        TargetPlatform::Linux
+    } else if cfg!(target_os = "windows") {
+        TargetPlatform::Windows
+    } else {
+        TargetPlatform::Other
+    }
+}
+
+/// Returns the [`PlatformDescriptor`] for `platform`.
+pub fn platform_descriptor(platform: TargetPlatform) -> PlatformDescriptor {
+    const BASE_CAPABILITIES: [Capability; 6] = [
+        Capability::Tabs,
+        Capability::Navigation,
+        Capability::State,
+        Capability::BridgeScript,
+        Capability::Snapshot,
+        Capability::Input,
+    ];
+
+    match platform {
+        TargetPlatform::MacOs => PlatformDescriptor {
+            platform,
+            engine_name: "wry-webkit",
+            verified: true,
+            capabilities: EngineCapabilities::declare([
+                Capability::Tabs,
+                Capability::Navigation,
+                Capability::State,
+                Capability::BridgeScript,
+                Capability::Snapshot,
+                Capability::Input,
+                Capability::Screenshot,
+            ]),
+        },
+        TargetPlatform::Linux => PlatformDescriptor {
+            platform,
+            engine_name: "wry-webkitgtk",
+            verified: false,
+            capabilities: EngineCapabilities::declare(BASE_CAPABILITIES),
+        },
+        TargetPlatform::Windows => PlatformDescriptor {
+            platform,
+            engine_name: "wry-webview2",
+            verified: false,
+            capabilities: EngineCapabilities::declare(BASE_CAPABILITIES),
+        },
+        TargetPlatform::Other => PlatformDescriptor {
+            platform,
+            engine_name: "wry-unsupported",
+            verified: false,
+            capabilities: EngineCapabilities::default(),
+        },
+    }
+}
+
+/// Configuration for the `tao` + `wry` host window and event loop.
+#[derive(Debug, Clone)]
+pub struct WryConfig {
+    /// Initial window title.
+    pub title: String,
+    /// Initial window width in logical pixels.
+    pub width: f64,
+    /// Initial window height in logical pixels.
+    pub height: f64,
+    /// Whether the host window should be visible.
+    pub visible: bool,
+    /// Timeout applied to each [`BrowserEngine`](browser_engine::BrowserEngine)
+    /// command sent to the event loop.
+    pub command_timeout: Duration,
+    /// Top inset in logical pixels reserved for desktop shell chrome.
+    pub content_top_inset: f64,
+}
+
+impl Default for WryConfig {
+    fn default() -> Self {
+        Self {
+            title: "Agent Browser".to_owned(),
+            width: 1024.0,
+            height: 768.0,
+            visible: true,
+            command_timeout: DEFAULT_WRY_COMMAND_TIMEOUT,
+            content_top_inset: 0.0,
+        }
+    }
+}
+
+/// Event-loop-owned desktop shell host (e.g. chrome toolbar + tab bar).
+pub trait ShellHost {
+    /// Called when the host window is resized (logical pixels).
+    fn on_resize(&mut self, _width: f64, _height: f64) {}
+    /// Called when [`WryEngine::send_shell_message`] delivers a payload.
+    fn on_shell_message(&mut self, _payload: String) {}
+    /// Called when a tab's native `PageLoadEvent` updates loading/title state.
+    fn on_page_load(&mut self) {}
+}
+
+impl ShellHost for () {}
+
+/// Starts the `tao` event loop on the current (main) thread, passes a
+/// [`WryEngine`] handle to `spawn_worker` to run off-thread logic, and joins
+/// the worker handle once the event loop exits.
+pub fn run_event_loop<T, F>(config: WryConfig, spawn_worker: F) -> Result<T, BrowserError>
+where
+    F: FnOnce(WryEngine) -> JoinHandle<T>,
+{
+    run_event_loop_with_shell(config, |_| Ok(()), spawn_worker)
+}
+
+/// Starts the `tao` event loop with an event-loop-owned [`ShellHost`]
+/// initialized from the host [`Window`].
+pub fn run_event_loop_with_shell<T, S, H, F>(
+    config: WryConfig,
+    init_shell: H,
+    spawn_worker: F,
+) -> Result<T, BrowserError>
+where
+    S: ShellHost,
+    H: FnOnce(&Window) -> Result<S, BrowserError>,
+    F: FnOnce(WryEngine) -> JoinHandle<T>,
+{
+    let mut event_loop = platform::build_event_loop();
+    platform::configure_event_loop(&mut event_loop, config.visible);
+
+    let window = WindowBuilder::new()
+        .with_title(&config.title)
+        .with_inner_size(LogicalSize::new(config.width, config.height))
+        .with_visible(config.visible)
+        .build(&event_loop)
+        .map_err(|err| BrowserError::EngineError {
+            detail: format!("failed to build host window: {err}"),
+        })?;
+
+    let mut shell = Some(init_shell(&window)?);
+    let proxy = event_loop.create_proxy();
+    let engine = WryEngine::new(proxy.clone(), config.command_timeout);
+    let mut backend = Some(WryBackend::new(window, proxy, config.content_top_inset));
+    let worker = spawn_worker(engine);
+
+    event_loop.run_return(|event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                let _ = shell.take();
+                let _ = backend.take();
+                *control_flow = ControlFlow::ExitWithCode(0);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(physical_size),
+                ..
+            } => {
+                if let Some(ref state) = backend {
+                    let scale = state.window().scale_factor();
+                    let logical = physical_size.to_logical::<f64>(scale);
+                    state.handle_resize(logical.width, logical.height);
+                    if let Some(ref mut shell_host) = shell {
+                        shell_host.on_resize(logical.width, logical.height);
+                    }
+                }
+            }
+            Event::UserEvent(user_event) => match user_event {
+                WryUserEvent::ShellMessage(payload) => {
+                    if let Some(ref mut shell_host) = shell {
+                        shell_host.on_shell_message(payload);
+                    }
+                }
+                other => {
+                    if let Some(ref mut state) = backend {
+                        match other {
+                            WryUserEvent::Command(cmd) => {
+                                if state.handle_command(cmd) {
+                                    let _ = shell.take();
+                                    *control_flow = ControlFlow::ExitWithCode(0);
+                                }
+                            }
+                            WryUserEvent::PageLoad { tab_id, stage, url } => {
+                                state.handle_page_load(tab_id, stage, url);
+                                if let Some(ref mut shell_host) = shell {
+                                    shell_host.on_page_load();
+                                }
+                            }
+                            WryUserEvent::PollWait { wait_id } => {
+                                state.poll_wait(wait_id);
+                            }
+                            WryUserEvent::WaitCheckResult { wait_id, result } => {
+                                state.handle_wait_check_result(wait_id, result);
+                            }
+                            WryUserEvent::ShellMessage(_) => {}
+                        }
+                    }
+                }
+            },
+            Event::LoopDestroyed => {
+                let _ = shell.take();
+                let _ = backend.take();
+            }
+            _ => {}
+        }
+    });
+
+    drop(event_loop);
+
+    worker.join().map_err(|_| BrowserError::EngineError {
+        detail: "worker thread panicked".to_owned(),
+    })
+}

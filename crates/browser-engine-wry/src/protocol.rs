@@ -1,0 +1,152 @@
+//! Internal command/reply protocol between [`WryEngine`](crate::WryEngine)
+//! and the event-loop-owned [`WryBackend`](crate::backend::WryBackend).
+
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::time::Duration;
+
+use browser_domain::{BrowserError, TabId};
+use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState};
+use page_bridge::{
+    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
+};
+use tao::event_loop::EventLoopProxy;
+
+/// Bounded one-shot reply channel from the event-loop thread to a caller thread.
+pub(crate) type ReplyTx<T> = SyncSender<Result<T, BrowserError>>;
+
+/// Simplified page-load stage from `wry::PageLoadEvent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadStage {
+    Started,
+    Finished,
+}
+
+/// Events posted to the `tao` event loop via [`EventLoopProxy`].
+#[derive(Debug)]
+pub(crate) enum WryUserEvent {
+    /// A synchronous [`BrowserEngine`](browser_engine::BrowserEngine) command
+    /// dispatched from a caller thread.
+    Command(WryCommand),
+    /// A native `PageLoadEvent` observed for a tab's `WebView`.
+    PageLoad {
+        tab_id: TabId,
+        stage: LoadStage,
+        url: String,
+    },
+    /// Periodic poll tick for an active non-blocking `wait` operation.
+    PollWait { wait_id: u64 },
+    /// Result of a single JS wait-condition check dispatched from `poll_wait`.
+    WaitCheckResult {
+        wait_id: u64,
+        result: Result<bool, BrowserError>,
+    },
+    /// Opaque shell message routed to the event-loop-owned `ShellHost`.
+    ShellMessage(String),
+}
+
+/// Commands executed on the event-loop thread by [`WryBackend`](crate::backend::WryBackend).
+#[derive(Debug)]
+pub(crate) enum WryCommand {
+    CreateTab {
+        initial_url: Option<String>,
+        reply: ReplyTx<TabState>,
+    },
+    CloseTab {
+        tab_id: TabId,
+        reply: ReplyTx<()>,
+    },
+    FocusTab {
+        tab_id: TabId,
+        reply: ReplyTx<()>,
+    },
+    ListTabs {
+        reply: ReplyTx<Vec<TabState>>,
+    },
+    Navigate {
+        tab_id: TabId,
+        url: String,
+        reply: ReplyTx<NavigationOutcome>,
+    },
+    Reload {
+        tab_id: TabId,
+        reply: ReplyTx<NavigationOutcome>,
+    },
+    GoBack {
+        tab_id: TabId,
+        reply: ReplyTx<NavigationOutcome>,
+    },
+    GoForward {
+        tab_id: TabId,
+        reply: ReplyTx<NavigationOutcome>,
+    },
+    TabState {
+        tab_id: TabId,
+        reply: ReplyTx<TabState>,
+    },
+    EvalBridge {
+        tab_id: TabId,
+        request: BridgeRequest,
+        reply: ReplyTx<BridgeResponse>,
+    },
+    CaptureSnapshot {
+        tab_id: TabId,
+        options: SnapshotRequest,
+        reply: ReplyTx<RawSnapshot>,
+    },
+    Click {
+        tab_id: TabId,
+        element_id: String,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    TypeText {
+        tab_id: TabId,
+        request: TypeRequest,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    Scroll {
+        tab_id: TabId,
+        request: ScrollRequest,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    Wait {
+        tab_id: TabId,
+        request: WaitRequest,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    CaptureScreenshot {
+        tab_id: TabId,
+        options: ScreenshotOptions,
+        reply: ReplyTx<ScreenshotData>,
+    },
+    Shutdown {
+        reply: ReplyTx<()>,
+    },
+}
+
+/// Sends a command to the event loop and waits up to `timeout` for its reply.
+pub(crate) fn send_command<T>(
+    proxy: &EventLoopProxy<WryUserEvent>,
+    operation: &str,
+    timeout: Duration,
+    build: impl FnOnce(ReplyTx<T>) -> WryCommand,
+) -> Result<T, BrowserError> {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    let cmd = build(reply_tx);
+    proxy
+        .send_event(WryUserEvent::Command(cmd))
+        .map_err(|_| BrowserError::EngineError {
+            detail: "wry event loop is closed".to_owned(),
+        })?;
+
+    match reply_rx.recv_timeout(timeout) {
+        Ok(res) => res,
+        Err(RecvTimeoutError::Timeout) => Err(BrowserError::Timeout {
+            operation: operation.to_owned(),
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        }),
+        Err(RecvTimeoutError::Disconnected) => Err(BrowserError::EngineError {
+            detail: "wry event loop disconnected before replying".to_owned(),
+        }),
+    }
+}
