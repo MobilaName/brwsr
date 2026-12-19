@@ -183,3 +183,20 @@
 **Trade-offs**
 - higher per-tab memory footprint than reusing a single `WebView` across tabs;
 - macOS `WKWebView` screenshot capture (`takeSnapshotWithConfiguration:completionHandler:`) and `set_visible` behavior are verified; Windows (`WebView2`) and Linux (`WebKitGTK`) remain unverified until tested on target hosts.
+
+## ADR-012: In-process call audio transcription via `whisper-rs` (`ggml-large-v3-turbo-q5_0`) and OS-level audio capture
+
+**Status:** Accepted on macOS (build + mock pipeline verified); Windows/Linux audio backends unverified
+
+**Decision:** Isolate local call-audio capture and speech-to-text in a dedicated workspace crate (`crates/transcription`) using `whisper-rs` (`0.16.0`, with the `metal` feature enabled on macOS) pinned to the `ggml-large-v3-turbo-q5_0` model (`ggml-large-v3-turbo-q5_0.bin`), paired with OS-level audio capture (`ScreenCaptureKit` `SCStream` audio capture for system/call output + `cpal` `0.18.2` for microphone input on macOS; `#[cfg]`-gated `cpal` backends on Windows/Linux) behind `AudioCaptureBackend` and `TranscriberBackend` traits.
+
+**Why**
+- **In-process, zero Node/Python runtime:** `whisper-rs` embeds `whisper.cpp` directly in Rust (with Metal GPU acceleration on macOS), keeping the one-process MVP architecture intact.
+- **Deterministic testing without hardware or a 574 MB model in CI:** `AudioCaptureBackend` and `TranscriberBackend` traits allow `transcription`, `mcp-server`, `app`, and `tests/security` to test the full start/capture/chunk/read/stop lifecycle and log-redaction invariants using `MockAudioCapture` and `MockTranscriber`.
+- **Bounded memory and privacy by default:** OS audio callbacks push into a bounded non-blocking 16 kHz mono `f32` PCM ring buffer, a dedicated `TranscriptionWorker` thread runs RMS silence gating and `whisper-rs` inference off the UI and Tokio threads, and transcript segments are kept in a bounded in-memory ring buffer (`2000` segments max)—never persisted to SQLite and never logged.
+- **Explicit model provisioning:** `ggml-large-v3-turbo-q5_0.bin` is resolved via `AGENT_BROWSER_WHISPER_MODEL_PATH` or `<app_data_dir>/models/ggml-large-v3-turbo-q5_0.bin`, never committed to git and never silently downloaded on startup (`scripts/fetch-whisper-model.sh` downloads and verifies SHA-256 explicitly).
+
+**Trade-offs**
+- adds native C++/CMake build requirements for `whisper.cpp` (`whisper-rs`) and Apple `ScreenCaptureKit` / `CoreMedia` / `CoreAudio` framework bindings on macOS;
+- live `ScreenCaptureKit` capture on macOS requires user-approved Screen & System Audio Recording TCC permission;
+- Windows (`cpal` WASAPI loopback) and Linux (`cpal` input) audio backends are `#[cfg(target_os)]`-gated and unverified on this host (`docs/PLATFORMS.md`).

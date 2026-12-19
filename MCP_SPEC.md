@@ -194,6 +194,64 @@ Return image content using the MCP SDK's supported image content representation.
 ### Navigation tools
 `page_back`, `page_forward`, and `page_reload` each accept `tab_id`.
 
+### `transcription_status`
+Input: none.
+
+Returns:
+- `state`: `"idle" | "running" | "stopping"`;
+- `session_id`: active session identifier or `null`;
+- `source`: active audio source (`"system" | "microphone" | "both"`) or `null`;
+- `language`: active language hint or `null`;
+- `tab_id`: associated browser tab ID or `null`;
+- `model_name`: pinned Whisper model (`"ggml-large-v3-turbo-q5_0"`);
+- `model_ready`: whether the model file is present and non-empty;
+- `segments_buffered`: number of buffered transcript segments;
+- `dropped_samples`: total PCM samples dropped due to ring-buffer overflow.
+
+### `transcription_start`
+Input:
+```json
+{
+  "source": "both",
+  "language": "en",
+  "tab_id": "tab_..."
+}
+```
+All fields are optional: `source` defaults to `"both"` (`"system" | "microphone" | "both"`), `language` is a non-empty BCP-47 / ISO-639-1 hint, and `tab_id` associates the session with a browser tab.
+
+Returns the updated `transcription_status` payload with `state: "running"` and the new `session_id`.
+
+### `transcription_read`
+Input:
+```json
+{
+  "session_id": "tx-1",
+  "since_seq": 0,
+  "limit": 100
+}
+```
+`session_id` is required; `since_seq` is optional (`minimum: 0`); `limit` is bounded to `1..=500` (default `100`).
+
+Returns:
+- `session_id`;
+- `state`;
+- `segments`: array of `{ seq, start_ms, end_ms, text, source }`;
+- `next_seq`: cursor for the next incremental read;
+- `has_more`: boolean indicating whether additional buffered segments exist beyond `next_seq`.
+
+Never log transcript text or audio samples.
+
+### `transcription_stop`
+Input:
+```json
+{
+  "session_id": "tx-1"
+}
+```
+`session_id` is optional; when provided, it must match the active session.
+
+Stops OS-level audio capture, flushes remaining buffered audio, and returns the updated `transcription_status` payload.
+
 ## 5. Error contract
 
 Return structured, actionable errors:

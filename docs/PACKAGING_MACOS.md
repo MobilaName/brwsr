@@ -39,7 +39,7 @@ target/release/bundle/macos/AgentBrowser.app/
 
 ### Privacy Usage Descriptions & Hardened Runtime Entitlements
 
-- **`crates/app/macos/Info.plist`:** Declares `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` so macOS TCC can present native camera/microphone permission prompts when a website requests WebRTC media input.
+- **`crates/app/macos/Info.plist`:** Declares `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSScreenCaptureUsageDescription`, and `NSAudioCaptureUsageDescription` so macOS TCC can present native camera, microphone, and screen/system-audio capture permission prompts when a website requests WebRTC media input or an agent starts call transcription.
 - **`crates/app/macos/entitlements.plist`:** Declares `com.apple.security.device.camera` (`true`) and `com.apple.security.device.audio-input` (`true`) for Hardened Runtime (`--options runtime`) code signing.
 
 ## 4. App Data & Profile Directory
@@ -51,8 +51,11 @@ On macOS, `Agent Browser` stores all runtime state under:
   agent-browser.db      # SQLite metadata (settings, profiles, MCP endpoint config)
   mcp-token             # 0600 bearer token file (not stored in SQLite or manifest)
   mcp-manifest.json     # active MCP connection manifest (removed on clean shutdown)
+  models/               # optional local Whisper model (ggml-large-v3-turbo-q5_0.bin)
   profiles/             # per-profile native WebView data directories & profile locks
 ```
+
+To provision the optional local transcription model (`ggml-large-v3-turbo-q5_0.bin`, 574 MB, SHA-256 verified), run `./scripts/fetch-whisper-model.sh` (or set `AGENT_BROWSER_WHISPER_MODEL_PATH`).
 
 ## 5. Code Signing & Notarization
 

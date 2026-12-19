@@ -30,6 +30,11 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 ### Persistence
 - `rusqlite = "0.44.0"` (`bundled`) — direct, synchronous SQLite access isolated off the UI thread (ADR-009). `sqlx` is not used.
 
+### Audio Capture & Transcription (`crates/transcription`, ADR-012)
+- `whisper-rs = "0.16.0"` — Rust bindings to `whisper.cpp` for local `ggml-large-v3-turbo-q5_0` inference (with `metal` feature enabled on `#[cfg(target_os = "macos")]`).
+- `cpal = "0.18.2"` — cross-platform audio I/O (microphone input on macOS/Linux; WASAPI input and loopback on Windows).
+- macOS-only (`#[cfg(target_os = "macos")]`): `objc2-screen-capture-kit = "0.3.2"`, `objc2-core-media = "0.3.2"`, `objc2-core-audio-types = "0.3.2"`, `objc2-core-foundation = "0.3.2"`, `dispatch2 = "0.3.1"` (for `ScreenCaptureKit` system/call audio capture).
+
 ### Testing (dev-dependencies)
 - `tempfile = "3.27.0"` — isolated temporary profiles, databases, and manifests.
 - `reqwest = "0.13.5"` (`json`, `default-features = false`) — HTTP/MCP integration and security tests.
@@ -39,8 +44,9 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 
 ### macOS
 - Xcode Command Line Tools.
-- macOS SDK.
-- Native WebKit framework (provided by macOS).
+- macOS SDK (13.0+ for `ScreenCaptureKit`).
+- `cmake` (for building `whisper.cpp` via `whisper-rs`).
+- Native `WebKit`, `Metal`, and `ScreenCaptureKit` frameworks (provided by macOS).
 - Code signing and notarization credentials for distribution.
 
 ### Windows
