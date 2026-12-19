@@ -6,6 +6,9 @@ use rusqlite::Connection;
 
 use crate::error::PersistenceError;
 
+/// Default fixed loopback port for the local MCP server.
+pub const DEFAULT_MCP_PORT: u16 = 51214;
+
 /// Non-secret application settings persisted in SQLite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -25,7 +28,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             mcp_enabled: true,
-            mcp_port: None,
+            mcp_port: Some(DEFAULT_MCP_PORT),
             profile_root: None,
             session_restore: false,
             allow_sensitive_typing: false,

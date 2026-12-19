@@ -179,7 +179,8 @@ pub struct ConnectionManifest {
     pub app: String,
     pub endpoint: String,
     pub transport: String,
-    pub token_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
 }
 
 impl ConnectionManifest {
@@ -191,7 +192,19 @@ impl ConnectionManifest {
             app: MANIFEST_APP_NAME.to_owned(),
             endpoint: endpoint.into(),
             transport: MANIFEST_TRANSPORT.to_owned(),
-            token_file: token_file.into(),
+            token_file: Some(token_file.into()),
+        }
+    }
+
+    /// Constructs a v1 connection manifest for `endpoint` without a bearer token file.
+    #[must_use]
+    pub fn without_token(endpoint: impl Into<String>) -> Self {
+        Self {
+            schema_version: MANIFEST_SCHEMA_VERSION,
+            app: MANIFEST_APP_NAME.to_owned(),
+            endpoint: endpoint.into(),
+            transport: MANIFEST_TRANSPORT.to_owned(),
+            token_file: None,
         }
     }
 }

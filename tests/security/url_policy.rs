@@ -32,6 +32,12 @@ fn security_url_policy_rejects_malicious_schemes() {
 async fn security_mcp_navigation_rejects_malicious_url_schemes(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
+    {
+        let db = persistence::Db::open(dir.path().join(app::lifecycle::DEFAULT_DB_FILENAME))?;
+        let mut settings = db.settings().get()?;
+        settings.mcp_port = None;
+        db.settings().save(&settings)?;
+    }
     let runtime = AppRuntime::boot_headless(AppConfig::new(dir.path()), MockEngine::new).await?;
 
     let (mut mcp, _) = McpTestClient::from_manifest_dir(dir.path())?;

@@ -77,8 +77,9 @@ impl Default for RateLimitConfig {
 pub struct McpServerConfig {
     /// TCP port to bind on `127.0.0.1`. `0` selects an ephemeral port.
     pub port: u16,
-    /// Required bearer token for authenticating every MCP request.
-    pub bearer_token: String,
+    /// Optional bearer token for authenticating every MCP request. When `None`,
+    /// bearer-token authentication is disabled.
+    pub bearer_token: Option<String>,
     /// Explicit Origin allowlist. When empty, only loopback `http://` origins
     /// (`127.0.0.1`, `localhost`, `[::1]`) are accepted.
     pub allowed_origins: Vec<String>,
@@ -96,7 +97,10 @@ impl std::fmt::Debug for McpServerConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpServerConfig")
             .field("port", &self.port)
-            .field("bearer_token", &"[REDACTED]")
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("allowed_origins", &self.allowed_origins)
             .field("request_limits", &self.request_limits)
             .field("max_response_bytes", &self.max_response_bytes)
@@ -113,7 +117,22 @@ impl McpServerConfig {
     pub fn new(bearer_token: impl Into<String>) -> Self {
         Self {
             port: 0,
-            bearer_token: bearer_token.into(),
+            bearer_token: Some(bearer_token.into()),
+            allowed_origins: Vec::new(),
+            request_limits: RequestLimits::default_limits(),
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            expensive_op_rate_limit: RateLimitConfig::default(),
+            url_policy: UrlPolicy::default(),
+        }
+    }
+
+    /// Creates a new configuration binding to an ephemeral loopback port
+    /// without bearer-token authentication.
+    #[must_use]
+    pub fn without_auth() -> Self {
+        Self {
+            port: 0,
+            bearer_token: None,
             allowed_origins: Vec::new(),
             request_limits: RequestLimits::default_limits(),
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
@@ -126,7 +145,7 @@ impl McpServerConfig {
 /// Running MCP Streamable HTTP server bound to `127.0.0.1`.
 pub struct McpServerHandle {
     addr: SocketAddr,
-    bearer_token: Arc<RwLock<String>>,
+    bearer_token: Arc<RwLock<Option<String>>>,
     manifest: Option<ManifestHandle>,
     cancellation_token: CancellationToken,
     join_handle: JoinHandle<()>,
@@ -172,7 +191,9 @@ impl McpServerHandle {
         browser: Option<BrowserHandle>,
         transcription: Option<TranscriptionHandle>,
     ) -> Result<Self, McpServerError> {
-        validate_bearer_token(&config.bearer_token)?;
+        if let Some(token) = &config.bearer_token {
+            validate_bearer_token(token)?;
+        }
         if config.max_response_bytes == 0 {
             return Err(McpServerError::InvalidConfig(
                 BrowserError::InvalidArgument {
@@ -236,7 +257,7 @@ impl McpServerHandle {
             .bearer_token
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = new_token;
+        *guard = Some(new_token);
         Ok(())
     }
 
@@ -288,7 +309,7 @@ impl Drop for McpServerHandle {
 fn build_mcp_router(
     cancellation_token: CancellationToken,
     config: McpServerConfig,
-    bearer_token: Arc<RwLock<String>>,
+    bearer_token: Arc<RwLock<Option<String>>>,
     bound_port: u16,
     browser: Option<BrowserHandle>,
     transcription: Option<TranscriptionHandle>,

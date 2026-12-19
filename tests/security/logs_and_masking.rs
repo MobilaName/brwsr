@@ -9,7 +9,6 @@ use browser_domain::{
     BrowserError, Capability, DeterministicRandom, DocumentRevision, ElementId, SnapshotLimits,
     TabId,
 };
-use mcp_server::{ConnectionManifest, DEFAULT_MANIFEST_FILENAME};
 use page_bridge::{RawBridgeElement, RawSnapshot};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use reqwest::StatusCode;
@@ -192,25 +191,31 @@ async fn security_secrets_absent_from_logs_manifest_and_error_reports(
         },
     );
 
+    {
+        let db = persistence::Db::open(dir.path().join(app::lifecycle::DEFAULT_DB_FILENAME))?;
+        let mut settings = db.settings().get()?;
+        settings.mcp_port = None;
+        db.settings().save(&settings)?;
+    }
+
     let mut runtime = AppRuntime::boot_headless(AppConfig::new(dir.path()), move || {
         UrlSnapshotMockEngine::new(pages)
     })
     .await?;
 
-    let manifest_raw = fs::read_to_string(dir.path().join(DEFAULT_MANIFEST_FILENAME))?;
-    let manifest: ConnectionManifest = serde_json::from_str(&manifest_raw)?;
-    let initial_token = fs::read_to_string(&manifest.token_file)?.trim().to_owned();
-
-    // Manifest must never embed the bearer token.
-    assert!(
-        !manifest_raw.contains(&initial_token),
-        "manifest must never contain the bearer token"
-    );
-
-    // Rotate token and verify neither old nor new token is logged.
+    // Enable and rotate token, then verify neither old nor new token is logged.
     runtime.reset_auth()?;
+    let initial_token = fs::read_to_string(runtime.token_file_path())?
+        .trim()
+        .to_owned();
+    runtime.reset_auth()?;
+    let rotated_token = fs::read_to_string(runtime.token_file_path())?
+        .trim()
+        .to_owned();
+    assert_ne!(initial_token, rotated_token);
+
     let (mut mcp, _) = McpTestClient::from_manifest_dir(dir.path())?;
-    assert_ne!(initial_token, mcp.token);
+    mcp.token = Some(rotated_token.clone());
 
     // 1. Trigger unauthorized error with old token
     let unauth = reqwest::Client::new()
@@ -268,7 +273,6 @@ async fn security_secrets_absent_from_logs_manifest_and_error_reports(
         .await?;
     assert_ne!(type_resp["result"]["isError"], json!(true));
 
-    let rotated_token = mcp.token.clone();
     runtime.shutdown().await?;
 
     // Verify captured logs contain zero secrets.
@@ -349,6 +353,12 @@ async fn security_transcript_text_never_appears_in_logs() -> Result<(), Box<dyn 
     )?;
 
     let dir = tempdir()?;
+    {
+        let db = persistence::Db::open(dir.path().join(app::lifecycle::DEFAULT_DB_FILENAME))?;
+        let mut settings = db.settings().get()?;
+        settings.mcp_port = None;
+        db.settings().save(&settings)?;
+    }
     let runtime = AppRuntime::boot_headless_with_transcription(
         AppConfig::new(dir.path()),
         move || UrlSnapshotMockEngine::new(HashMap::new()),

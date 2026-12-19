@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use crate::error::PersistenceError;
 
 /// Highest schema version known to this build of `persistence`.
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 struct Migration {
     version: u32,
@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS mcp_endpoint (
     token_file TEXT
 );
 INSERT OR IGNORE INTO mcp_endpoint (id) VALUES (1);
+"#,
+    },
+    Migration {
+        version: 3,
+        sql: r#"
+UPDATE settings SET mcp_port = 51214 WHERE id = 1 AND mcp_port IS NULL;
 "#,
     },
 ];

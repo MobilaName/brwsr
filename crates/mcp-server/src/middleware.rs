@@ -71,7 +71,7 @@ impl ToolRateLimiter {
 /// Shared security state evaluated by the MCP transport middleware.
 #[derive(Clone)]
 pub(crate) struct SecurityState {
-    bearer_token: Arc<RwLock<String>>,
+    bearer_token: Arc<RwLock<Option<String>>>,
     allowed_origins: Arc<[String]>,
     bound_port: u16,
     max_body_bytes: usize,
@@ -80,9 +80,9 @@ pub(crate) struct SecurityState {
 }
 
 impl SecurityState {
-    /// Creates a new [`SecurityState`] from a shared bearer token and policy.
+    /// Creates a new [`SecurityState`] from a shared optional bearer token and policy.
     pub(crate) fn new(
-        bearer_token: Arc<RwLock<String>>,
+        bearer_token: Arc<RwLock<Option<String>>>,
         allowed_origins: Vec<String>,
         bound_port: u16,
         max_body_bytes: usize,
@@ -169,10 +169,10 @@ fn validate_origin(
     header_val: Option<&HeaderValue>,
     allowed_origins: &[String],
 ) -> Result<(), BrowserError> {
+    // Non-browser MCP clients (CLI, desktop apps, curl) do not send an Origin
+    // header; only validate Origin when a client/browser includes one.
     let Some(val) = header_val else {
-        return Err(BrowserError::OriginRejected {
-            origin: "null".to_owned(),
-        });
+        return Ok(());
     };
     let Ok(origin) = val.to_str() else {
         return Err(BrowserError::OriginRejected {
@@ -311,7 +311,10 @@ pub(crate) async fn enforce_transport_security(
             .bearer_token
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        authenticate_bearer(req.headers(), &expected_token)
+        match expected_token.as_deref() {
+            Some(token) => authenticate_bearer(req.headers(), token),
+            None => Ok(()),
+        }
     };
     if let Err(err) = auth_result {
         return mcp_error_response(StatusCode::UNAUTHORIZED, err);

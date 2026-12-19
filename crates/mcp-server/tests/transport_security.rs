@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use browser_domain::RequestLimits;
 use mcp_server::{McpServerConfig, McpServerHandle, RateLimitConfig};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -89,23 +89,22 @@ async fn missing_or_invalid_origin_and_bad_host_are_rejected_without_wildcard_co
     let endpoint = server.endpoint_url();
     let auth_header = format!("Bearer {TEST_TOKEN}");
 
-    // 1. Missing Origin header -> ORIGIN_REJECTED
+    // 1. Missing Origin header -> allowed for non-browser MCP clients (no wildcard CORS)
     let resp = client
         .post(&endpoint)
         .header(CONTENT_TYPE, "application/json")
+        .header(ACCEPT, "application/json, text/event-stream")
         .header(AUTHORIZATION, &auth_header)
         .json(&init_payload())
         .send()
         .await?;
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(resp.status(), StatusCode::OK);
     assert_ne!(
         resp.headers()
             .get("access-control-allow-origin")
             .and_then(|v| v.to_str().ok()),
         Some("*")
     );
-    let body: Value = resp.json().await?;
-    assert_eq!(body["error"]["data"]["code"], "ORIGIN_REJECTED");
 
     // 2. Invalid Origin values -> ORIGIN_REJECTED
     let bad_origins = [

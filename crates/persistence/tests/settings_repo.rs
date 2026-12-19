@@ -13,7 +13,7 @@ fn fresh_database_returns_default_settings() {
 
     assert_eq!(settings, Settings::default());
     assert!(settings.mcp_enabled);
-    assert_eq!(settings.mcp_port, None);
+    assert_eq!(settings.mcp_port, Some(51214));
     assert_eq!(settings.profile_root, None);
     assert!(!settings.session_restore);
     assert!(!settings.allow_sensitive_typing);

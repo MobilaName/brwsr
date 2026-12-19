@@ -21,7 +21,7 @@ pub struct McpTestClient {
     client: reqwest::Client,
     pub endpoint: String,
     pub origin: String,
-    pub token: String,
+    pub token: Option<String>,
     session_id: String,
     next_id: u64,
 }
@@ -32,7 +32,11 @@ impl McpTestClient {
     ) -> Result<(Self, ConnectionManifest), Box<dyn std::error::Error>> {
         let manifest_raw = fs::read_to_string(dir.join(DEFAULT_MANIFEST_FILENAME))?;
         let manifest: ConnectionManifest = serde_json::from_str(&manifest_raw)?;
-        let token = fs::read_to_string(&manifest.token_file)?.trim().to_owned();
+        let token = manifest
+            .token_file
+            .as_deref()
+            .map(|p| fs::read_to_string(p).map(|s| s.trim().to_owned()))
+            .transpose()?;
         let origin = manifest.endpoint.trim_end_matches("/mcp").to_owned();
         let client = Self {
             client: reqwest::Client::new(),
@@ -48,13 +52,12 @@ impl McpTestClient {
     pub async fn initialize(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let id = self.next_id;
         self.next_id += 1;
-        let resp = self
+        let mut req = self
             .client
             .post(&self.endpoint)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .header(ORIGIN, &self.origin)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -64,9 +67,11 @@ impl McpTestClient {
                     "capabilities": {},
                     "clientInfo": { "name": "security-test", "version": "0.1.0" }
                 }
-            }))
-            .send()
-            .await?;
+            }));
+        if let Some(token) = &self.token {
+            req = req.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let resp = req.send().await?;
         assert_eq!(resp.status(), StatusCode::OK);
         self.session_id = resp
             .headers()
@@ -75,20 +80,21 @@ impl McpTestClient {
             .ok_or("missing mcp-session-id")?
             .to_owned();
 
-        let notif = self
+        let mut notif_req = self
             .client
             .post(&self.endpoint)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .header(ORIGIN, &self.origin)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
             .header("mcp-session-id", &self.session_id)
             .json(&json!({
                 "jsonrpc": "2.0",
                 "method": "notifications/initialized"
-            }))
-            .send()
-            .await?;
+            }));
+        if let Some(token) = &self.token {
+            notif_req = notif_req.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let notif = notif_req.send().await?;
         assert!(notif.status().is_success());
         Ok(())
     }
@@ -100,22 +106,23 @@ impl McpTestClient {
     ) -> Result<Value, Box<dyn std::error::Error>> {
         let id = self.next_id;
         self.next_id += 1;
-        let resp = self
+        let mut req = self
             .client
             .post(&self.endpoint)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .header(ORIGIN, &self.origin)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
             .header("mcp-session-id", &self.session_id)
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": "tools/call",
                 "params": { "name": name, "arguments": arguments }
-            }))
-            .send()
-            .await?;
+            }));
+        if let Some(token) = &self.token {
+            req = req.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let resp = req.send().await?;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = resp.text().await?;
         parse_mcp_body(&body)

@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use mcp_server::{McpServerConfig, McpServerHandle};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 
@@ -71,23 +71,22 @@ async fn security_invalid_origin_and_host_are_rejected_without_wildcard_cors(
     let endpoint = server.endpoint_url();
     let auth_header = format!("Bearer {TEST_TOKEN}");
 
-    // Missing Origin
+    // Missing Origin is allowed for non-browser MCP clients (no wildcard CORS)
     let resp = client
         .post(&endpoint)
         .header(CONTENT_TYPE, "application/json")
+        .header(ACCEPT, "application/json, text/event-stream")
         .header(AUTHORIZATION, &auth_header)
         .json(&init_payload())
         .send()
         .await?;
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(resp.status(), StatusCode::OK);
     assert_ne!(
         resp.headers()
             .get("access-control-allow-origin")
             .and_then(|v| v.to_str().ok()),
         Some("*")
     );
-    let body: Value = resp.json().await?;
-    assert_eq!(body["error"]["data"]["code"], "ORIGIN_REJECTED");
 
     // Malicious / non-loopback Origins (DNS rebinding / web page CSRF attempts)
     for bad_origin in [
