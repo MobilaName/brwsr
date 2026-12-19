@@ -9,6 +9,13 @@ pub const MODEL_NAME: &str = "ggml-large-v3-turbo-q5_0";
 /// Pinned Whisper GGML model filename.
 pub const MODEL_FILENAME: &str = "ggml-large-v3-turbo-q5_0.bin";
 
+/// Pinned download URL for the `ggml-large-v3-turbo-q5_0` model.
+pub const MODEL_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+
+/// Expected lowercase hex SHA-256 digest for `ggml-large-v3-turbo-q5_0.bin`.
+pub const MODEL_SHA256: &str = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
+
 /// Optional environment variable overriding the model file path.
 pub const MODEL_ENV_VAR: &str = "AGENT_BROWSER_WHISPER_MODEL_PATH";
 
@@ -45,6 +52,14 @@ mod tests {
     fn model_constants_match_pinned_large_v3_turbo_q5_0() {
         assert_eq!(MODEL_NAME, "ggml-large-v3-turbo-q5_0");
         assert_eq!(MODEL_FILENAME, "ggml-large-v3-turbo-q5_0.bin");
+        assert_eq!(
+            crate::MODEL_URL,
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
+        );
+        assert_eq!(
+            crate::MODEL_SHA256,
+            "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+        );
     }
 
     #[test]

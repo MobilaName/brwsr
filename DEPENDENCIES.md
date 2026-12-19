@@ -33,6 +33,8 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 ### Audio Capture & Transcription (`crates/transcription`, ADR-012)
 - `whisper-rs = "0.16.0"` — Rust bindings to `whisper.cpp` for local `ggml-large-v3-turbo-q5_0` inference (with `metal` feature enabled on `#[cfg(target_os = "macos")]`).
 - `cpal = "0.18.2"` — cross-platform audio I/O (microphone input on macOS/Linux; WASAPI input and loopback on Windows).
+- `reqwest = "0.13.5"` (`rustls`, `stream`, `default-features = false`) — pure-Rust streaming HTTPS download of the pinned Whisper model.
+- `sha2 = "0.11.3"` — incremental SHA-256 verification of the downloaded Whisper model before atomic installation.
 - macOS-only (`#[cfg(target_os = "macos")]`): `objc2-screen-capture-kit = "0.3.2"`, `objc2-core-media = "0.3.2"`, `objc2-core-audio-types = "0.3.2"`, `objc2-core-foundation = "0.3.2"`, `dispatch2 = "0.3.1"` (for `ScreenCaptureKit` system/call audio capture).
 
 ### Testing (dev-dependencies)

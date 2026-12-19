@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod capture;
+pub mod download;
 pub mod handle;
 pub mod model;
 pub mod platform;
@@ -23,12 +24,13 @@ pub use capture::{
     AudioCaptureBackend, AudioSampleSink, MockAudioCapture, MockTranscriber, TranscribedChunk,
     TranscriberBackend,
 };
+pub use download::{download_model, download_model_from_url, DownloadError, DownloadProgress};
 pub use handle::{
     TranscriptionHandle, TranscriptionReadResult, DEFAULT_READ_LIMIT, MAX_READ_LIMIT,
 };
 pub use model::{
     is_model_ready, resolve_model_path, resolve_model_path_with_env, MODEL_ENV_VAR, MODEL_FILENAME,
-    MODEL_NAME,
+    MODEL_NAME, MODEL_SHA256, MODEL_URL,
 };
 pub use platform::default_audio_capture;
 pub use resampler::{
