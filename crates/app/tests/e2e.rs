@@ -30,11 +30,16 @@ mod macos_e2e {
 
     use app::lifecycle::{AppConfig, AppRuntime};
     use app::shell::{run_desktop_shell, McpStatus, ShellConfig};
+    use browser_engine::MockEngine;
     use mcp_server::{ConnectionManifest, DEFAULT_MANIFEST_FILENAME};
     use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
     use reqwest::StatusCode;
     use serde_json::{json, Value};
     use tempfile::tempdir;
+    use transcription::{
+        AudioSource, MockAudioCapture, MockTranscriber, TranscribedChunk, TranscriptionWorker,
+        WorkerConfig, MODEL_NAME,
+    };
 
     const FORM_HTML: &str = include_str!("../../../tests/fixtures/form.html");
     const PAGE2_HTML: &str = include_str!("../../../tests/fixtures/page2.html");
@@ -610,6 +615,120 @@ mod macos_e2e {
         assert_eq!(closed_snap_err["code"], json!("TAB_NOT_FOUND"));
     }
 
+    async fn poll_transcription_page(
+        mcp: &mut McpClient,
+        session_id: &str,
+        since_seq: u64,
+        limit: usize,
+        min_segments: usize,
+    ) -> Value {
+        for _ in 0..30 {
+            let resp = mcp
+                .call_tool_ok(
+                    "transcription_read",
+                    json!({ "session_id": session_id, "since_seq": since_seq, "limit": limit }),
+                )
+                .await;
+            if resp["segments"]
+                .as_array()
+                .is_some_and(|segs| segs.len() >= min_segments)
+            {
+                return resp;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        panic!("timed out waiting for {min_segments} transcript segments since_seq={since_seq}");
+    }
+
+    async fn verify_transcription_e2e() {
+        let capture = MockAudioCapture::new()
+            .with_batch(AudioSource::System, vec![0.2_f32; 200])
+            .with_batch(AudioSource::Microphone, vec![0.2_f32; 100]);
+
+        let mut transcriber = MockTranscriber::new();
+        transcriber.push_response(Ok(vec![TranscribedChunk {
+            start_ms: 0,
+            end_ms: 6,
+            text: "hello from call".to_owned(),
+        }]));
+        transcriber.push_response(Ok(vec![TranscribedChunk {
+            start_ms: 6,
+            end_ms: 12,
+            text: "speaker two".to_owned(),
+        }]));
+        transcriber.push_response(Ok(vec![TranscribedChunk {
+            start_ms: 0,
+            end_ms: 6,
+            text: "mic reply".to_owned(),
+        }]));
+
+        let transcription_handle = TranscriptionWorker::spawn(
+            Box::new(capture),
+            Box::new(transcriber),
+            WorkerConfig {
+                chunk_samples: 100,
+                poll_interval: Duration::from_millis(10),
+                ..WorkerConfig::default()
+            },
+        )
+        .expect("spawn mock transcription worker");
+
+        let dir = tempdir().expect("create transcription e2e tempdir");
+        let runtime = AppRuntime::boot_headless_with_transcription(
+            AppConfig::new(dir.path()),
+            MockEngine::new,
+            transcription_handle,
+        )
+        .await
+        .expect("boot_headless_with_transcription");
+
+        let manifest_path = dir.path().join(DEFAULT_MANIFEST_FILENAME);
+        wait_for_manifest(&manifest_path, Duration::from_secs(5)).await;
+
+        let mut mcp = McpClient::connect_from_manifest(&manifest_path).await;
+
+        let initial = mcp.call_tool_ok("transcription_status", json!({})).await;
+        assert_eq!(initial["state"], json!("idle"));
+        assert_eq!(initial["model_name"], json!(MODEL_NAME));
+
+        let started = mcp
+            .call_tool_ok(
+                "transcription_start",
+                json!({ "source": "both", "language": "en" }),
+            )
+            .await;
+        assert_eq!(started["state"], json!("running"));
+        assert_eq!(started["source"], json!("both"));
+        let session_id = started["session_id"]
+            .as_str()
+            .expect("session_id")
+            .to_owned();
+
+        let page1 = poll_transcription_page(&mut mcp, &session_id, 0, 2, 2).await;
+        let segs1 = page1["segments"].as_array().expect("page1 segments");
+        assert_eq!(segs1.len(), 2, "expected 2 segments in page 1: {page1}");
+        assert_eq!(segs1[0]["text"], json!("hello from call"));
+        assert_eq!(segs1[0]["source"], json!("system"));
+        assert_eq!(segs1[1]["text"], json!("speaker two"));
+        assert_eq!(segs1[1]["source"], json!("system"));
+        let next_seq = page1["next_seq"].as_u64().expect("next_seq");
+
+        let page2 = poll_transcription_page(&mut mcp, &session_id, next_seq, 10, 1).await;
+        let segs2 = page2["segments"].as_array().expect("page2 segments");
+        assert_eq!(segs2.len(), 1, "expected 1 segment in page 2: {page2}");
+        assert_eq!(segs2[0]["text"], json!("mic reply"));
+        assert_eq!(segs2[0]["source"], json!("microphone"));
+        assert_eq!(page2["has_more"], json!(false));
+
+        let stopped = mcp
+            .call_tool_ok("transcription_stop", json!({ "session_id": session_id }))
+            .await;
+        assert_eq!(stopped["state"], json!("idle"));
+
+        runtime.shutdown().await.expect("runtime shutdown");
+        assert!(!manifest_path.exists(), "manifest removed on shutdown");
+    }
+
     pub fn run() -> ExitCode {
         let _ = tracing_subscriber::fmt::try_init();
         let server = FixtureServer::start();
@@ -641,6 +760,10 @@ mod macos_e2e {
             assert_eq!(status["ready"], json!(true));
             assert_eq!(status["platform"], json!("macos"));
 
+            let tx_status = mcp.call_tool_ok("transcription_status", json!({})).await;
+            assert_eq!(tx_status["state"], json!("idle"));
+            assert_eq!(tx_status["model_name"], json!(MODEL_NAME));
+
             let (tab_id, submit_id, rev1) = verify_form_and_masking(&mut mcp, &url("/form")).await;
             verify_navigation_and_history(&mut mcp, &tab_id, &url("/page2"), &submit_id, rev1)
                 .await;
@@ -656,6 +779,11 @@ mod macos_e2e {
         drop(server);
         match result {
             Ok(()) => {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build tokio runtime for transcription e2e");
+                rt.block_on(verify_transcription_e2e());
                 println!("e2e: all macOS end-to-end tests passed");
                 ExitCode::SUCCESS
             }

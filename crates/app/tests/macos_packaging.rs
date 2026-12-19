@@ -100,6 +100,22 @@ mod macos_tests {
                 .is_empty(),
             "Info.plist must contain a non-empty NSMicrophoneUsageDescription"
         );
+        assert!(
+            !plist["NSScreenCaptureUsageDescription"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty(),
+            "Info.plist must contain a non-empty NSScreenCaptureUsageDescription"
+        );
+        assert!(
+            !plist["NSAudioCaptureUsageDescription"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty(),
+            "Info.plist must contain a non-empty NSAudioCaptureUsageDescription"
+        );
     }
 
     #[test]

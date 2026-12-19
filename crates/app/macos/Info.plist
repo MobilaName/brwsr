@@ -30,5 +30,9 @@
     <string>Agent Browser needs camera access when a website requests video input and you approve the permission prompt.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Agent Browser needs microphone access when a website requests audio input and you approve the permission prompt.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Agent Browser needs screen and system audio capture access to transcribe call audio locally when transcription is started.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Agent Browser needs system audio capture access to transcribe call audio locally when transcription is started.</string>
 </dict>
 </plist>

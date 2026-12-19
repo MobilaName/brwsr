@@ -31,6 +31,10 @@ use mcp_server::{
 use persistence::{Db, PersistenceError, PortPolicy, Settings};
 use thiserror::Error;
 use tracing::{info, warn};
+use transcription::{
+    default_audio_capture, resolve_model_path, TranscriptionHandle, TranscriptionWorker,
+    WhisperCppTranscriber, WorkerConfig,
+};
 
 use crate::shell::McpStatus;
 
@@ -101,6 +105,7 @@ pub struct AppRuntime {
     active_profile: Option<ActiveProfile>,
     browser: Option<BrowserHandle>,
     engine_thread: Option<JoinHandle<()>>,
+    transcription: Option<TranscriptionHandle>,
     mcp_server: Option<McpServerHandle>,
     mcp_status: McpStatus,
 }
@@ -115,7 +120,22 @@ impl AppRuntime {
     {
         let (browser, engine_thread) =
             EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, make_engine)?;
-        Self::boot_internal(config, browser, Some(engine_thread)).await
+        Self::boot_internal(config, browser, Some(engine_thread), None).await
+    }
+
+    /// Boots the application in headless-core mode with a caller-supplied [`TranscriptionHandle`].
+    pub async fn boot_headless_with_transcription<E, F>(
+        config: AppConfig,
+        make_engine: F,
+        transcription: TranscriptionHandle,
+    ) -> Result<Self, AppError>
+    where
+        E: BrowserEngine + 'static,
+        F: FnOnce() -> E + Send + 'static,
+    {
+        let (browser, engine_thread) =
+            EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, make_engine)?;
+        Self::boot_internal(config, browser, Some(engine_thread), Some(transcription)).await
     }
 
     /// Boots the application using an already-running [`BrowserHandle`] (e.g. from the desktop shell).
@@ -123,13 +143,14 @@ impl AppRuntime {
         config: AppConfig,
         browser: BrowserHandle,
     ) -> Result<Self, AppError> {
-        Self::boot_internal(config, browser, None).await
+        Self::boot_internal(config, browser, None, None).await
     }
 
     async fn boot_internal(
         config: AppConfig,
         browser: BrowserHandle,
         engine_thread: Option<JoinHandle<()>>,
+        transcription_override: Option<TranscriptionHandle>,
     ) -> Result<Self, AppError> {
         std::fs::create_dir_all(&config.app_data_dir)?;
 
@@ -144,9 +165,32 @@ impl AppRuntime {
         let profile = profile_manager.ensure_default_profile(&config.default_profile_name)?;
         let active_profile = profile_manager.open_profile(profile.id)?;
 
+        // 2b. Initialize local transcription worker (or use caller-supplied handle).
+        let transcription = match transcription_override {
+            Some(handle) => handle,
+            None => {
+                let model_path = resolve_model_path(&config.app_data_dir);
+                let worker_config = WorkerConfig {
+                    model_path: model_path.clone(),
+                    ..WorkerConfig::default()
+                };
+                TranscriptionWorker::spawn(
+                    default_audio_capture(),
+                    Box::new(WhisperCppTranscriber::new(model_path)),
+                    worker_config,
+                )?
+            }
+        };
+
         // 3-6. Bind MCP listener on 127.0.0.1, load/create token, publish manifest, report status.
         let (mcp_server, mcp_status, token_file) = if settings.mcp_enabled {
-            let mut server = bind_mcp_server(&config.app_data_dir, &settings, &browser).await?;
+            let mut server = bind_mcp_server(
+                &config.app_data_dir,
+                &settings,
+                &browser,
+                Some(&transcription),
+            )
+            .await?;
             let (status, token_path) = publish_mcp_manifest(&config.app_data_dir, &mut server)?;
             (Some(server), status, Some(token_path))
         } else {
@@ -163,6 +207,7 @@ impl AppRuntime {
             active_profile: Some(active_profile),
             browser: Some(browser),
             engine_thread,
+            transcription: Some(transcription),
             mcp_server,
             mcp_status,
         })
@@ -184,6 +229,12 @@ impl AppRuntime {
     #[must_use]
     pub fn browser(&self) -> Option<&BrowserHandle> {
         self.browser.as_ref()
+    }
+
+    /// Returns a reference to the [`TranscriptionHandle`], if still running.
+    #[must_use]
+    pub fn transcription(&self) -> Option<&TranscriptionHandle> {
+        self.transcription.as_ref()
     }
 
     /// Returns a reference to the currently locked [`ActiveProfile`], if still open.
@@ -216,8 +267,13 @@ impl AppRuntime {
                 .ok_or_else(|| BrowserError::EngineError {
                     detail: "browser core is not running".to_owned(),
                 })?;
-            let mut new_server =
-                bind_mcp_server(&self.config.app_data_dir, &new_settings, browser).await?;
+            let mut new_server = bind_mcp_server(
+                &self.config.app_data_dir,
+                &new_settings,
+                browser,
+                self.transcription.as_ref(),
+            )
+            .await?;
             self.profile_manager.db().settings().save(&new_settings)?;
             self.stop_mcp_server().await;
             let (status, token_path) =
@@ -271,6 +327,17 @@ impl AppRuntime {
         self.stop_mcp_server().await;
         self.mcp_status = McpStatus::Stopped;
 
+        // 1b. Stop any active transcription session before closing tabs/profiles.
+        if let Some(transcription) = self.transcription.take() {
+            if tokio::time::timeout(self.config.shutdown_timeout, transcription.stop(None))
+                .await
+                .is_err()
+            {
+                warn!("timed out stopping active transcription session during shutdown");
+            }
+            drop(transcription);
+        }
+
         // 2. Close tabs and flush supported profile state.
         if let Some(browser) = self.browser.take() {
             let session_restore = self.settings.session_restore;
@@ -320,6 +387,7 @@ async fn bind_mcp_server(
     app_data_dir: &Path,
     settings: &Settings,
     browser: &BrowserHandle,
+    transcription: Option<&TranscriptionHandle>,
 ) -> Result<McpServerHandle, AppError> {
     let token_store = TokenStore::in_app_data_dir(app_data_dir);
     let bearer_token = token_store.load_or_create()?;
@@ -327,7 +395,12 @@ async fn bind_mcp_server(
     let mut mcp_config = McpServerConfig::new(bearer_token);
     mcp_config.port = settings.mcp_port.unwrap_or(0);
 
-    Ok(McpServerHandle::bind_with_browser(mcp_config, browser.clone()).await?)
+    Ok(McpServerHandle::bind_with_services(
+        mcp_config,
+        Some(browser.clone()),
+        transcription.cloned(),
+    )
+    .await?)
 }
 
 fn publish_mcp_manifest(

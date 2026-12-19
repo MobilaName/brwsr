@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use app::lifecycle::{AppConfig, AppRuntime};
 use browser_domain::{
@@ -15,6 +16,12 @@ use reqwest::StatusCode;
 use serde_json::json;
 use snapshot::{ElementRegistry, SnapshotBuilder};
 use tempfile::tempdir;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use transcription::{
+    AudioSource, MockAudioCapture, MockTranscriber, TranscribedChunk, TranscriptionWorker,
+    WorkerConfig,
+};
 
 use crate::support::{McpTestClient, UrlSnapshotMockEngine};
 
@@ -50,6 +57,24 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedLogBuffer {
     fn make_writer(&'a self) -> Self::Writer {
         self.clone()
     }
+}
+
+fn capture_workspace_trace_logs() -> (SharedLogBuffer, tracing::subscriber::DefaultGuard) {
+    let log_buf = SharedLogBuffer::default();
+    let targets = Targets::new()
+        .with_default(tracing::Level::TRACE)
+        // Third-party `rmcp` dumps full JSON-RPC payloads at TRACE level; filter it to INFO
+        // while keeping all workspace crates at TRACE.
+        .with_target("rmcp", tracing::Level::INFO);
+    let subscriber = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(log_buf.clone())
+                .with_ansi(false),
+        )
+        .with(targets);
+    let guard = tracing::subscriber::set_default(subscriber);
+    (log_buf, guard)
 }
 
 #[test]
@@ -136,13 +161,7 @@ fn security_password_and_secret_values_never_appear_in_snapshots(
 #[tokio::test]
 async fn security_secrets_absent_from_logs_manifest_and_error_reports(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let log_buf = SharedLogBuffer::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(log_buf.clone())
-        .with_ansi(false)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (log_buf, _guard) = capture_workspace_trace_logs();
 
     let dir = tempdir()?;
     let page_url = "https://example.com/auth".to_owned();
@@ -290,6 +309,119 @@ async fn security_secrets_absent_from_logs_manifest_and_error_reports(
         assert!(!msg.contains("/Users/"));
         assert!(!msg.contains("panicked at"));
         assert!(!msg.contains(&rotated_token));
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn security_transcript_text_never_appears_in_logs() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (log_buf, _guard) = capture_workspace_trace_logs();
+
+    let secret_system_phrase = "Confidential quarterly revenue is forty-two million";
+    let secret_mic_phrase = "My temporary verification code is 918273";
+
+    let capture = MockAudioCapture::new()
+        .with_batch(AudioSource::System, vec![0.15_f32; 100])
+        .with_batch(AudioSource::Microphone, vec![0.15_f32; 100]);
+
+    let mut transcriber = MockTranscriber::new();
+    transcriber.push_response(Ok(vec![TranscribedChunk {
+        start_ms: 0,
+        end_ms: 6,
+        text: secret_system_phrase.to_owned(),
+    }]));
+    transcriber.push_response(Ok(vec![TranscribedChunk {
+        start_ms: 0,
+        end_ms: 6,
+        text: secret_mic_phrase.to_owned(),
+    }]));
+
+    let transcription_handle = TranscriptionWorker::spawn(
+        Box::new(capture),
+        Box::new(transcriber),
+        WorkerConfig {
+            chunk_samples: 100,
+            poll_interval: Duration::from_millis(10),
+            ..WorkerConfig::default()
+        },
+    )?;
+
+    let dir = tempdir()?;
+    let runtime = AppRuntime::boot_headless_with_transcription(
+        AppConfig::new(dir.path()),
+        move || UrlSnapshotMockEngine::new(HashMap::new()),
+        transcription_handle,
+    )
+    .await?;
+
+    let (mut mcp, _) = McpTestClient::from_manifest_dir(dir.path())?;
+    mcp.initialize().await?;
+
+    let start_resp = mcp
+        .call_tool(
+            "transcription_start",
+            json!({ "source": "both", "language": "en" }),
+        )
+        .await?;
+    assert_ne!(start_resp["result"]["isError"], json!(true));
+    let session_id = start_resp["result"]["structuredContent"]["session_id"]
+        .as_str()
+        .expect("session_id")
+        .to_owned();
+
+    // Poll briefly until both mock segments have been transcribed.
+    let mut collected_texts = Vec::new();
+    for _ in 0..20 {
+        let read_resp = mcp
+            .call_tool(
+                "transcription_read",
+                json!({ "session_id": session_id, "since_seq": 0, "limit": 50 }),
+            )
+            .await?;
+        assert_ne!(read_resp["result"]["isError"], json!(true));
+        if let Some(segments) = read_resp["result"]["structuredContent"]["segments"].as_array() {
+            collected_texts = segments
+                .iter()
+                .filter_map(|seg| seg["text"].as_str().map(str::to_owned))
+                .collect();
+            if collected_texts.len() >= 2 {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+
+    assert_eq!(
+        collected_texts,
+        vec![
+            secret_system_phrase.to_owned(),
+            secret_mic_phrase.to_owned()
+        ],
+        "transcription_read must return both spoken phrases"
+    );
+
+    let stop_resp = mcp
+        .call_tool("transcription_stop", json!({ "session_id": session_id }))
+        .await?;
+    assert_ne!(stop_resp["result"]["isError"], json!(true));
+
+    runtime.shutdown().await?;
+
+    let logs = log_buf.contents();
+    for forbidden in [
+        secret_system_phrase,
+        secret_mic_phrase,
+        "forty-two million",
+        "918273",
+        "Confidential quarterly revenue",
+        "temporary verification code",
+    ] {
+        assert!(
+            !logs.contains(forbidden),
+            "logs must never contain transcript text `{forbidden}`"
+        );
     }
 
     Ok(())

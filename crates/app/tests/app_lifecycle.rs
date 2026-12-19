@@ -273,3 +273,149 @@ async fn update_settings_failure_on_occupied_port_preserves_previous_state() {
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn boot_wires_transcription_handle_into_mcp_and_reports_status() {
+    let dir = tempdir().unwrap();
+    let runtime = AppRuntime::boot_headless(AppConfig::new(dir.path()), MockEngine::default)
+        .await
+        .expect("headless boot should succeed");
+
+    assert!(
+        runtime.transcription().is_some(),
+        "AppRuntime must expose a TranscriptionHandle after boot"
+    );
+
+    let endpoint = match runtime.mcp_status() {
+        McpStatus::Ready { endpoint } => endpoint.clone(),
+        other => panic!("expected McpStatus::Ready, got {other:?}"),
+    };
+    let token = fs::read_to_string(runtime.token_file_path())
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    let client = reqwest::Client::new();
+    let init_resp = client
+        .post(&endpoint)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Origin", "http://127.0.0.1")
+        .header("Accept", "application/json, text/event-stream")
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "test-client", "version": "0.1.0" }
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init_resp.status(), reqwest::StatusCode::OK);
+    let session_id = init_resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .expect("mcp-session-id header")
+        .to_owned();
+
+    let _ = client
+        .post(&endpoint)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Origin", "http://127.0.0.1")
+        .header("Accept", "application/json, text/event-stream")
+        .header("mcp-session-id", &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let status_resp = client
+        .post(&endpoint)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Origin", "http://127.0.0.1")
+        .header("Accept", "application/json, text/event-stream")
+        .header("mcp-session-id", &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "transcription_status",
+                "arguments": {}
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(status_resp.status(), reqwest::StatusCode::OK);
+    let body_text = status_resp.text().await.unwrap();
+    let data_line = body_text
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("data: "))
+        .map(|l| l.trim_start_matches("data: "))
+        .unwrap_or(body_text.as_str());
+    let rpc: serde_json::Value = serde_json::from_str(data_line).unwrap();
+    assert!(
+        !rpc["result"]["isError"].as_bool().unwrap_or(false),
+        "transcription_status should succeed: {rpc}"
+    );
+    let payload: serde_json::Value =
+        serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["model_name"], "ggml-large-v3-turbo-q5_0");
+    assert_eq!(payload["state"], "idle");
+    assert_eq!(payload["model_ready"], false);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_stops_active_transcription_session() {
+    use transcription::{
+        AudioSource, MockAudioCapture, MockTranscriber, TranscriptionSessionState,
+        TranscriptionWorker, WorkerConfig,
+    };
+
+    let dir = tempdir().unwrap();
+    let capture = MockAudioCapture::new();
+    let transcriber = MockTranscriber::new();
+    let handle = TranscriptionWorker::spawn(
+        Box::new(capture),
+        Box::new(transcriber),
+        WorkerConfig::default(),
+    )
+    .unwrap();
+
+    let runtime = AppRuntime::boot_headless_with_transcription(
+        AppConfig::new(dir.path()),
+        MockEngine::default,
+        handle.clone(),
+    )
+    .await
+    .expect("boot_headless_with_transcription should succeed");
+
+    let started = handle
+        .start(AudioSource::System, None, None)
+        .await
+        .expect("mock transcription start should succeed");
+    assert_eq!(started.state, TranscriptionSessionState::Running);
+
+    runtime
+        .shutdown()
+        .await
+        .expect("shutdown should stop active transcription session");
+
+    let after = handle
+        .status()
+        .await
+        .expect("worker handle should still answer status");
+    assert_eq!(after.state, TranscriptionSessionState::Idle);
+    assert!(after.session_id.is_none());
+}
