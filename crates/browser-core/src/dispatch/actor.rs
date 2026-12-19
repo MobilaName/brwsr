@@ -3,7 +3,7 @@ use std::time::Duration;
 use browser_domain::{BrowserError, EngineCapabilities, TabId};
 use browser_engine::{
     BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest,
-    TabState,
+    TabState, WindowSize,
 };
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
@@ -130,6 +130,13 @@ pub enum EngineCommand {
         /// Screenshot options.
         options: ScreenshotOptions,
     },
+    /// Resize the host browser window to the requested logical dimensions.
+    ResizeWindow {
+        /// Requested width in logical pixels.
+        width: u32,
+        /// Requested height in logical pixels.
+        height: u32,
+    },
 }
 
 /// Typed reply returned by [`EngineActor`] to [`BrowserHandle`].
@@ -155,6 +162,8 @@ pub enum EngineReply {
     Action(ActionOutcome),
     /// Encoded screenshot data.
     Screenshot(ScreenshotData),
+    /// Logical window dimensions after resize.
+    WindowSize(WindowSize),
 }
 
 /// Bounded channel message pairing an [`EngineCommand`] with a oneshot reply channel.
@@ -220,6 +229,9 @@ fn dispatch_to_engine<E: BrowserEngine>(
         EngineCommand::CaptureScreenshot { tab_id, options } => engine
             .capture_screenshot(tab_id, &options)
             .map(EngineReply::Screenshot),
+        EngineCommand::ResizeWindow { width, height } => engine
+            .resize_window(width, height)
+            .map(EngineReply::WindowSize),
     }
 }
 

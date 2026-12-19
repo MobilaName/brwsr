@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use browser_domain::{BrowserError, Capability, EngineCapabilities, TabId};
 use browser_engine::{
-    BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest,
-    TabState,
+    validate_window_size, BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData,
+    ScreenshotOptions, SelectRequest, TabState, WindowSize,
 };
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
@@ -317,6 +317,17 @@ impl BrowserEngine for WryEngine {
             WryCommand::CaptureScreenshot {
                 tab_id,
                 options,
+                reply,
+            }
+        })
+    }
+
+    fn resize_window(&mut self, width: u32, height: u32) -> Result<WindowSize, BrowserError> {
+        validate_window_size(width, height)?;
+        send_command(&self.proxy, "resize_window", self.timeout, |reply| {
+            WryCommand::ResizeWindow {
+                width,
+                height,
                 reply,
             }
         })

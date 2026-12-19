@@ -5,12 +5,14 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 use browser_domain::{BrowserError, TabId};
-use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState};
+use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
     TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
+
+use crate::shortcuts::ShellShortcut;
 
 /// Bounded one-shot reply channel from the event-loop thread to a caller thread.
 pub(crate) type ReplyTx<T> = SyncSender<Result<T, BrowserError>>;
@@ -43,6 +45,8 @@ pub(crate) enum WryUserEvent {
     },
     /// Opaque shell message routed to the event-loop-owned `ShellHost`.
     ShellMessage(String),
+    /// Native browser shortcut triggered via OS menu or keyboard event.
+    Shortcut(ShellShortcut),
 }
 
 /// Commands executed on the event-loop thread by [`WryBackend`](crate::backend::WryBackend).
@@ -118,6 +122,11 @@ pub(crate) enum WryCommand {
         tab_id: TabId,
         options: ScreenshotOptions,
         reply: ReplyTx<ScreenshotData>,
+    },
+    ResizeWindow {
+        width: u32,
+        height: u32,
+        reply: ReplyTx<WindowSize>,
     },
     Shutdown {
         reply: ReplyTx<()>,

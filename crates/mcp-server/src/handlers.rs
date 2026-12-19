@@ -10,7 +10,9 @@ use browser_core::BrowserHandle;
 use browser_domain::{
     BrowserError, DocumentRevision, ElementId, ScreenshotLimits, SnapshotLimits, TabId, UrlPolicy,
 };
-use browser_engine::{NavigationOutcome, ScreenshotFormat, ScreenshotOptions};
+use browser_engine::{
+    validate_window_size, NavigationOutcome, ScreenshotFormat, ScreenshotOptions,
+};
 use page_bridge::{
     ActionOutcome, BridgeWaitCondition, ScrollDirection, ScrollRequest, SnapshotRequest,
     TypeRequest, WaitRequest,
@@ -32,6 +34,13 @@ const DEFAULT_SNAPSHOT_MAX_DEPTH: usize = 32;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EmptyArgs {}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowserResizeArgs {
+    width: u64,
+    height: u64,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,6 +201,7 @@ pub(crate) async fn dispatch_call_tool(
     let name = request.name.as_ref();
     let result = match name {
         "browser_status" => handle_browser_status(handle, request.arguments).await,
+        "browser_resize" => handle_browser_resize(handle, request.arguments).await,
         "tabs_list" => handle_tabs_list(handle, request.arguments).await,
         "tabs_open" => handle_tabs_open(handle, url_policy, request.arguments).await,
         "tabs_close" => handle_tabs_close(handle, request.arguments).await,
@@ -244,6 +254,29 @@ async fn handle_browser_status(
         "platform": std::env::consts::OS,
         "ready": true,
         "capabilities": capabilities,
+    })))
+}
+
+async fn handle_browser_resize(
+    handle: Option<&BrowserHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: BrowserResizeArgs = parse_args(arguments)?;
+    let width = u32::try_from(args.width).map_err(|_| BrowserError::InvalidArgument {
+        message: "window width out of u32 range".to_owned(),
+    })?;
+    let height = u32::try_from(args.height).map_err(|_| BrowserError::InvalidArgument {
+        message: "window height out of u32 range".to_owned(),
+    })?;
+    let requested = validate_window_size(width, height)?;
+    let handle = require_handle(handle)?;
+    let size = handle
+        .resize_window(requested.width, requested.height)
+        .await?;
+
+    Ok(CallToolResult::structured(json!({
+        "width": size.width,
+        "height": size.height,
     })))
 }
 

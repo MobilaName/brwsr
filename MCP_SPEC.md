@@ -59,6 +59,15 @@ Returns:
 - readiness;
 - supported capabilities.
 
+### `browser_resize`
+Input:
+```json
+{ "width": 1280, "height": 800 }
+```
+`width` is bounded to `320..=7680` and `height` is bounded to `480..=4320` (logical pixels, never smaller than `320x480`).
+
+Returns `{ "width": 1280, "height": 800 }`.
+
 ### `tabs_list`
 Input: none.
 

@@ -181,6 +181,15 @@ impl BrowserEngine for SpyMockEngine {
         self.record("capture_screenshot", Some(tab_id));
         self.inner.capture_screenshot(tab_id, options)
     }
+
+    fn resize_window(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<browser_engine::WindowSize, BrowserError> {
+        self.record("resize_window", None);
+        self.inner.resize_window(width, height)
+    }
 }
 
 #[tokio::test]

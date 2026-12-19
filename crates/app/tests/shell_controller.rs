@@ -236,3 +236,104 @@ fn chrome_html_renders_whisper_pill_and_download_button_contract() {
     assert!(html.contains("Whisper: Downloading..."));
     assert!(html.contains("Whisper: Error"));
 }
+
+#[test]
+fn shell_action_parses_shortcut_tab_commands_and_rejects_unknown_fields() {
+    assert_eq!(
+        ShellAction::from_json(r#"{"type":"close_active_tab"}"#).expect("close_active_tab"),
+        ShellAction::CloseActiveTab
+    );
+    assert_eq!(
+        ShellAction::from_json(r#"{"type":"next_tab"}"#).expect("next_tab"),
+        ShellAction::NextTab
+    );
+    assert_eq!(
+        ShellAction::from_json(r#"{"type":"previous_tab"}"#).expect("previous_tab"),
+        ShellAction::PreviousTab
+    );
+    assert_eq!(
+        ShellAction::from_json(r#"{"type":"switch_to_tab_number","number":3}"#)
+            .expect("switch_to_tab_number"),
+        ShellAction::SwitchToTabNumber { number: 3 }
+    );
+
+    assert!(matches!(
+        ShellAction::from_json(r#"{"type":"close_active_tab","extra":1}"#),
+        Err(ShellError::InvalidAction { .. })
+    ));
+    assert!(matches!(
+        ShellAction::from_json(r#"{"type":"next_tab","extra":1}"#),
+        Err(ShellError::InvalidAction { .. })
+    ));
+    assert!(matches!(
+        ShellAction::from_json(r#"{"type":"switch_to_tab_number","number":1,"extra":1}"#),
+        Err(ShellError::InvalidAction { .. })
+    ));
+}
+
+#[tokio::test]
+async fn shell_controller_handles_tab_cycling_numeric_switching_and_close_active() {
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+    let mut controller = ShellController::new(handle.clone(), McpStatus::Stopped);
+
+    let s1 = controller.handle_action(ShellAction::NewTab).await;
+    let t1 = s1.active_tab.expect("tab 1");
+    let s2 = controller.handle_action(ShellAction::NewTab).await;
+    let t2 = s2.active_tab.expect("tab 2");
+    let s3 = controller.handle_action(ShellAction::NewTab).await;
+    let t3 = s3.active_tab.expect("tab 3");
+    assert_eq!(s3.tabs.len(), 3);
+
+    // NextTab from last tab wraps around to first tab.
+    let state = controller.handle_action(ShellAction::NextTab).await;
+    assert_eq!(state.active_tab, Some(t1));
+
+    // PreviousTab from first tab wraps around to last tab.
+    let state = controller.handle_action(ShellAction::PreviousTab).await;
+    assert_eq!(state.active_tab, Some(t3));
+
+    // SwitchToTabNumber(2) focuses second tab; 9 focuses last tab.
+    let state = controller
+        .handle_action(ShellAction::SwitchToTabNumber { number: 2 })
+        .await;
+    assert_eq!(state.active_tab, Some(t2));
+
+    let state = controller
+        .handle_action(ShellAction::SwitchToTabNumber { number: 9 })
+        .await;
+    assert_eq!(state.active_tab, Some(t3));
+
+    // Out-of-bounds tab number (e.g. 0) surfaces an error; unpopulated tab (e.g. 8) is a no-op.
+    let state = controller
+        .handle_action(ShellAction::SwitchToTabNumber { number: 8 })
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.active_tab, Some(t3));
+
+    let state = controller
+        .handle_action(ShellAction::SwitchToTabNumber { number: 0 })
+        .await;
+    assert!(state.last_error.is_some());
+
+    // CloseActiveTab closes t3, then remaining tabs, and is a no-op when 0 tabs remain.
+    let state = controller.handle_action(ShellAction::CloseActiveTab).await;
+    assert_eq!(state.tabs.len(), 2);
+    let state = controller.handle_action(ShellAction::CloseActiveTab).await;
+    assert_eq!(state.tabs.len(), 1);
+    let state = controller.handle_action(ShellAction::CloseActiveTab).await;
+    assert!(state.tabs.is_empty());
+    let state = controller.handle_action(ShellAction::CloseActiveTab).await;
+    assert!(state.tabs.is_empty());
+    assert!(state.last_error.is_none());
+
+    drop(controller);
+    drop(handle);
+    let _ = actor_thread.join();
+}
+
+#[test]
+fn chrome_html_exposes_focus_address_bar_and_escape_handler() {
+    let html = include_str!("../assets/chrome.html");
+    assert!(html.contains("__focusAddressBar"));
+    assert!(html.contains(r#"e.key === "Escape""#));
+}

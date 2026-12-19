@@ -501,6 +501,14 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         ) -> Result<ScreenshotData, BrowserError> {
             self.0.capture_screenshot(tab_id, options)
         }
+
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
     }
 
     let (handle, _actor_join) = EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, || {
@@ -863,6 +871,14 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
         ) -> Result<ScreenshotData, BrowserError> {
             self.inner.capture_screenshot(tab_id, options)
         }
+
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
     }
 
     let (handle, _join) =
@@ -980,5 +996,57 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
     assert_eq!(no_engine["structuredContent"]["code"], "ENGINE_ERROR");
 
     unattached.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_resize_enforces_minimum_320x480_and_resizes_window(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (handle, _actor_join) =
+        EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, MockEngine::new)?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    // Exact minimum 320x480 succeeds.
+    let min_res = mcp
+        .call_tool("browser_resize", json!({ "width": 320, "height": 480 }))
+        .await?;
+    assert_ne!(min_res["isError"], true);
+    assert_eq!(min_res["structuredContent"]["width"], 320);
+    assert_eq!(min_res["structuredContent"]["height"], 480);
+
+    // Larger valid size succeeds.
+    let hd_res = mcp
+        .call_tool("browser_resize", json!({ "width": 1440, "height": 900 }))
+        .await?;
+    assert_ne!(hd_res["isError"], true);
+    assert_eq!(hd_res["structuredContent"]["width"], 1440);
+    assert_eq!(hd_res["structuredContent"]["height"], 900);
+
+    // Below minimum width (< 320) or height (< 480) is rejected.
+    let small_w = mcp
+        .call_tool("browser_resize", json!({ "width": 319, "height": 480 }))
+        .await?;
+    assert_eq!(small_w["isError"], true);
+    assert_eq!(small_w["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    let small_h = mcp
+        .call_tool("browser_resize", json!({ "width": 320, "height": 479 }))
+        .await?;
+    assert_eq!(small_h["isError"], true);
+    assert_eq!(small_h["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Unknown fields are rejected.
+    let extra = mcp
+        .call_tool(
+            "browser_resize",
+            json!({ "width": 800, "height": 600, "extra": true }),
+        )
+        .await?;
+    assert_eq!(extra["isError"], true);
+    assert_eq!(extra["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    server.shutdown().await;
     Ok(())
 }

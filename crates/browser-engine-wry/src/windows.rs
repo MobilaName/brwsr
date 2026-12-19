@@ -8,10 +8,16 @@
 
 use browser_domain::{BrowserError, Capability};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
-use tao::event_loop::{EventLoop, EventLoopBuilder};
+use tao::event_loop::{EventLoop, EventLoopBuilder, EventLoopProxy};
 use wry::WebView;
 
 use crate::protocol::{ReplyTx, WryUserEvent};
+
+/// Installs platform-native shortcut handlers for the event loop.
+///
+/// Unverified on Windows (`WebView2`); Windows shortcuts are handled via
+/// `WindowEvent::KeyboardInput` and the chrome view.
+pub(crate) fn install_shortcuts(_proxy: EventLoopProxy<WryUserEvent>, _visible: bool) {}
 
 /// Configures Windows event-loop options.
 ///

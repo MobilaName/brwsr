@@ -8,11 +8,17 @@
 
 use browser_domain::{BrowserError, Capability};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
-use tao::event_loop::{EventLoop, EventLoopBuilder};
+use tao::event_loop::{EventLoop, EventLoopBuilder, EventLoopProxy};
 use webkit2gtk::{SettingsExt, WebViewExt};
 use wry::{WebView, WebViewExtUnix};
 
 use crate::protocol::{ReplyTx, WryUserEvent};
+
+/// Installs platform-native shortcut handlers for the event loop.
+///
+/// Unverified on Linux (`WebKitGTK`); Linux shortcuts are handled via
+/// `WindowEvent::KeyboardInput` and the chrome view.
+pub(crate) fn install_shortcuts(_proxy: EventLoopProxy<WryUserEvent>, _visible: bool) {}
 
 /// Configures Linux event-loop options.
 ///

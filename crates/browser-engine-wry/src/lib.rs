@@ -19,6 +19,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod protocol;
+mod shortcuts;
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod unsupported;
 #[cfg(target_os = "windows")]
@@ -29,8 +30,9 @@ use std::time::Duration;
 
 use browser_domain::{BrowserError, Capability, EngineCapabilities};
 use tao::dpi::LogicalSize;
-use tao::event::{Event, WindowEvent};
+use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::ControlFlow;
+use tao::keyboard::ModifiersState;
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Window, WindowBuilder};
 
@@ -48,6 +50,7 @@ pub use crate::engine::{
     WryEngine, DEFAULT_WRY_COMMAND_TIMEOUT, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS,
 };
 use crate::protocol::WryUserEvent;
+pub use crate::shortcuts::ShellShortcut;
 
 /// Target operating system recognized by the `wry` engine adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +177,8 @@ pub trait ShellHost {
     fn on_shell_message(&mut self, _payload: String) {}
     /// Called when a tab's native `PageLoadEvent` updates loading/title state.
     fn on_page_load(&mut self) {}
+    /// Called when the user triggers a native browser keyboard shortcut or menu item.
+    fn on_shortcut(&mut self, _shortcut: ShellShortcut) {}
 }
 
 impl ShellHost for () {}
@@ -206,6 +211,10 @@ where
     let window = WindowBuilder::new()
         .with_title(&config.title)
         .with_inner_size(LogicalSize::new(config.width, config.height))
+        .with_min_inner_size(LogicalSize::new(
+            f64::from(browser_engine::MIN_WINDOW_WIDTH),
+            f64::from(browser_engine::MIN_WINDOW_HEIGHT),
+        ))
         .with_visible(config.visible)
         .build(&event_loop)
         .map_err(|err| BrowserError::EngineError {
@@ -214,9 +223,11 @@ where
 
     let mut shell = Some(init_shell(&window)?);
     let proxy = event_loop.create_proxy();
+    let _shortcut_guard = platform::install_shortcuts(proxy.clone(), config.visible);
     let engine = WryEngine::new(proxy.clone(), config.command_timeout);
     let mut backend = Some(WryBackend::new(window, proxy, config.content_top_inset));
     let worker = spawn_worker(engine);
+    let mut modifiers = ModifiersState::empty();
 
     event_loop.run_return(|event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -228,6 +239,31 @@ where
                 let _ = shell.take();
                 let _ = backend.take();
                 *control_flow = ControlFlow::ExitWithCode(0);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::ModifiersChanged(new_mods),
+                ..
+            } => {
+                modifiers = new_mods;
+            }
+            Event::WindowEvent {
+                event:
+                    WindowEvent::KeyboardInput {
+                        event: key_event, ..
+                    },
+                ..
+            } => {
+                if key_event.state == ElementState::Pressed && !key_event.repeat {
+                    if let Some(shortcut) = shortcuts::map_window_shortcut(
+                        cfg!(target_os = "macos"),
+                        modifiers,
+                        &key_event.logical_key,
+                    ) {
+                        if let Some(ref mut shell_host) = shell {
+                            shell_host.on_shortcut(shortcut);
+                        }
+                    }
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::Resized(physical_size),
@@ -246,6 +282,11 @@ where
                 WryUserEvent::ShellMessage(payload) => {
                     if let Some(ref mut shell_host) = shell {
                         shell_host.on_shell_message(payload);
+                    }
+                }
+                WryUserEvent::Shortcut(shortcut) => {
+                    if let Some(ref mut shell_host) = shell {
+                        shell_host.on_shortcut(shortcut);
                     }
                 }
                 other => {
@@ -269,7 +310,7 @@ where
                             WryUserEvent::WaitCheckResult { wait_id, result } => {
                                 state.handle_wait_check_result(wait_id, result);
                             }
-                            WryUserEvent::ShellMessage(_) => {}
+                            WryUserEvent::ShellMessage(_) | WryUserEvent::Shortcut(_) => {}
                         }
                     }
                 }

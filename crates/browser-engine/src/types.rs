@@ -1,6 +1,38 @@
 //! Shared request and response types for [`BrowserEngine`](crate::BrowserEngine).
 
-use browser_domain::{DocumentRevision, ScreenshotLimits, TabId};
+use browser_domain::{BrowserError, DocumentRevision, ScreenshotLimits, TabId};
+
+/// Minimum allowed browser window width in logical pixels.
+pub const MIN_WINDOW_WIDTH: u32 = 320;
+/// Minimum allowed browser window height in logical pixels.
+pub const MIN_WINDOW_HEIGHT: u32 = 480;
+/// Maximum allowed browser window width in logical pixels.
+pub const MAX_WINDOW_WIDTH: u32 = 7680;
+/// Maximum allowed browser window height in logical pixels.
+pub const MAX_WINDOW_HEIGHT: u32 = 4320;
+
+/// Logical dimensions of the browser host window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WindowSize {
+    /// Window width in logical pixels.
+    pub width: u32,
+    /// Window height in logical pixels.
+    pub height: u32,
+}
+
+/// Validates requested logical window dimensions against the minimum and maximum bounds.
+pub fn validate_window_size(width: u32, height: u32) -> Result<WindowSize, BrowserError> {
+    if !(MIN_WINDOW_WIDTH..=MAX_WINDOW_WIDTH).contains(&width)
+        || !(MIN_WINDOW_HEIGHT..=MAX_WINDOW_HEIGHT).contains(&height)
+    {
+        return Err(BrowserError::InvalidArgument {
+            message: format!(
+                "window size {width}x{height} out of bounds: width must be {MIN_WINDOW_WIDTH}..={MAX_WINDOW_WIDTH} and height must be {MIN_WINDOW_HEIGHT}..={MAX_WINDOW_HEIGHT}"
+            ),
+        });
+    }
+    Ok(WindowSize { width, height })
+}
 
 /// Metadata describing the active browser engine backend.
 #[derive(Clone, PartialEq, Eq, Debug)]

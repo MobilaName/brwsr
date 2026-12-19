@@ -9,6 +9,32 @@
     }
   },
   {
+    "name": "browser_resize",
+    "description": "Resize the browser window to the specified logical width and height (minimum 320x480).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "description": "Target window height in logical pixels (minimum 480).",
+          "maximum": 4320,
+          "minimum": 480,
+          "type": "integer"
+        },
+        "width": {
+          "description": "Target window width in logical pixels (minimum 320).",
+          "maximum": 7680,
+          "minimum": 320,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "tabs_list",
     "description": "List all open browser tabs with their tab_id, url, title, loading, and active state.",
     "inputSchema": {

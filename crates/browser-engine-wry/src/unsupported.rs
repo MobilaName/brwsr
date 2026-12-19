@@ -2,10 +2,12 @@
 
 use browser_domain::{BrowserError, Capability};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
-use tao::event_loop::{EventLoop, EventLoopBuilder};
+use tao::event_loop::{EventLoop, EventLoopBuilder, EventLoopProxy};
 use wry::WebView;
 
 use crate::protocol::{ReplyTx, WryUserEvent};
+
+pub(crate) fn install_shortcuts(_proxy: EventLoopProxy<WryUserEvent>, _visible: bool) {}
 
 pub(crate) fn configure_event_loop(_event_loop: &mut EventLoop<WryUserEvent>, _visible: bool) {}
 

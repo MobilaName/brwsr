@@ -10,7 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use browser_domain::{BrowserError, DocumentRevision, OsRandom, TabId, UrlPolicy};
-use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState};
+use browser_engine::{
+    validate_window_size, NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState,
+    WindowSize,
+};
 use page_bridge::{
     ActionOutcome, BridgeMessage, BridgeOp, BridgeRequest, BridgeResponse, BridgeWaitCondition,
     ClickRequest, RawSnapshot, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
@@ -125,6 +128,18 @@ impl WryBackend {
         }
     }
 
+    pub(crate) fn resize_window(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<WindowSize, BrowserError> {
+        let size = validate_window_size(width, height)?;
+        let logical = LogicalSize::new(f64::from(size.width), f64::from(size.height));
+        self.window.set_inner_size(logical);
+        self.handle_resize(logical.width, logical.height);
+        Ok(size)
+    }
+
     fn current_content_rect(&self) -> Rect {
         let size = self
             .window
@@ -217,6 +232,13 @@ impl WryBackend {
                 reply,
             } => {
                 self.capture_screenshot(tab_id, options, reply);
+            }
+            WryCommand::ResizeWindow {
+                width,
+                height,
+                reply,
+            } => {
+                let _ = reply.send(self.resize_window(width, height));
             }
             WryCommand::Shutdown { reply } => {
                 for (_, wait) in self.pending_waits.drain() {

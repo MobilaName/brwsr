@@ -8,6 +8,7 @@ use page_bridge::{
 
 use crate::types::{
     EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
+    WindowSize,
 };
 
 /// Product-owned abstraction over native WebView backends and test mocks.
@@ -101,4 +102,7 @@ pub trait BrowserEngine {
         tab_id: TabId,
         options: &ScreenshotOptions,
     ) -> Result<ScreenshotData, BrowserError>;
+
+    /// Resizes the host browser window to the requested logical dimensions.
+    fn resize_window(&mut self, width: u32, height: u32) -> Result<WindowSize, BrowserError>;
 }

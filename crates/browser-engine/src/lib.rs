@@ -14,6 +14,7 @@ pub mod types;
 pub use engine::BrowserEngine;
 pub use mock::MockEngine;
 pub use types::{
-    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat, ScreenshotOptions,
-    SelectRequest, TabState,
+    validate_window_size, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat,
+    ScreenshotOptions, SelectRequest, TabState, WindowSize, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH,
+    MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };

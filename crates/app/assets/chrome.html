@@ -243,6 +243,12 @@
       const whisperPill = document.getElementById("whisper-pill");
       const whisperLabel = document.getElementById("whisper-label");
       const whisperDownloadBtn = document.getElementById("whisper-download-btn");
+      let lastAddressUrl = "";
+
+      window.__focusAddressBar = function() {
+        addressInput.focus();
+        addressInput.select();
+      };
 
       newTabBtn.addEventListener("click", () => post({ type: "new_tab" }));
       backBtn.addEventListener("click", () => post({ type: "go_back" }));
@@ -256,6 +262,63 @@
         e.preventDefault();
         post({ type: "navigate", url: addressInput.value });
         addressInput.blur();
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && document.activeElement === addressInput) {
+          e.preventDefault();
+          addressInput.value = lastAddressUrl;
+          addressInput.blur();
+          return;
+        }
+        const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "");
+        if (isMac) {
+          return;
+        }
+        const lower = (e.key || "").toLowerCase();
+        if (e.key === "F5" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          post({ type: "reload" });
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          if (lower === "d") {
+            e.preventDefault();
+            window.__focusAddressBar();
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            post({ type: "go_back" });
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            post({ type: "go_forward" });
+          }
+        } else if (e.ctrlKey && !e.altKey && !e.metaKey) {
+          if (e.key === "Tab") {
+            e.preventDefault();
+            post({ type: e.shiftKey ? "previous_tab" : "next_tab" });
+          } else if (!e.shiftKey) {
+            if (lower === "t") {
+              e.preventDefault();
+              post({ type: "new_tab" });
+            } else if (lower === "w") {
+              e.preventDefault();
+              post({ type: "close_active_tab" });
+            } else if (lower === "l") {
+              e.preventDefault();
+              window.__focusAddressBar();
+            } else if (lower === "r") {
+              e.preventDefault();
+              post({ type: "reload" });
+            } else if (e.key === "PageDown") {
+              e.preventDefault();
+              post({ type: "next_tab" });
+            } else if (e.key === "PageUp") {
+              e.preventDefault();
+              post({ type: "previous_tab" });
+            } else if (/^[1-9]$/.test(e.key)) {
+              e.preventDefault();
+              post({ type: "switch_to_tab_number", number: Number(e.key) });
+            }
+          }
+        }
       });
 
       window.__updateShellState = function(state) {
@@ -291,8 +354,9 @@
 
         backBtn.disabled = !state.can_go_back;
         forwardBtn.disabled = !state.can_go_forward;
+        lastAddressUrl = state.address_url || "";
         if (document.activeElement !== addressInput) {
-          addressInput.value = state.address_url || "";
+          addressInput.value = lastAddressUrl;
         }
 
         loadingPill.classList.toggle("active", Boolean(state.loading));

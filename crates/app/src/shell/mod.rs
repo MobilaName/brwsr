@@ -95,10 +95,21 @@ pub enum ShellAction {
         /// Target tab to close.
         tab_id: TabId,
     },
+    /// Close the currently active tab.
+    CloseActiveTab,
     /// Switch focus to an existing tab.
     SwitchTab {
         /// Target tab to focus.
         tab_id: TabId,
+    },
+    /// Switch to the next tab in tab-bar order (wrapping around).
+    NextTab,
+    /// Switch to the previous tab in tab-bar order (wrapping around).
+    PreviousTab,
+    /// Switch to a tab by 1-based shortcut number (`1..=8`, or `9` for the last tab).
+    SwitchToTabNumber {
+        /// 1-based tab number (`1..=9`).
+        number: u8,
     },
     /// Navigate the active tab to `url`.
     Navigate {
@@ -129,6 +140,9 @@ impl ShellAction {
         if matches!(
             action,
             Self::NewTab
+                | Self::CloseActiveTab
+                | Self::NextTab
+                | Self::PreviousTab
                 | Self::GoBack
                 | Self::GoForward
                 | Self::Reload
@@ -301,10 +315,19 @@ impl ShellController {
                 Ok(())
             }
             ShellAction::CloseTab { tab_id } => self.handle.close_tab(tab_id).await,
+            ShellAction::CloseActiveTab => {
+                if let Some(tab_id) = self.handle.active_tab().await {
+                    self.handle.close_tab(tab_id).await?;
+                }
+                Ok(())
+            }
             ShellAction::SwitchTab { tab_id } => {
                 let _ = self.handle.switch_tab(tab_id).await?;
                 Ok(())
             }
+            ShellAction::NextTab => self.step_active_tab(1).await,
+            ShellAction::PreviousTab => self.step_active_tab(-1).await,
+            ShellAction::SwitchToTabNumber { number } => self.switch_to_tab_number(number).await,
             ShellAction::Navigate { url } => {
                 let tab_id = self.require_active_tab().await?;
                 let normalized = normalize_address_input(&url);
@@ -337,6 +360,44 @@ impl ShellController {
             .ok_or_else(|| BrowserError::InvalidArgument {
                 message: "no active tab".to_owned(),
             })
+    }
+
+    async fn step_active_tab(&self, delta: isize) -> Result<(), BrowserError> {
+        let tabs = self.handle.list_tabs().await?;
+        if tabs.len() <= 1 {
+            return Ok(());
+        }
+        let active_id = self.handle.active_tab().await;
+        let current_idx = active_id
+            .and_then(|id| tabs.iter().position(|tab| tab.tab_id == id))
+            .unwrap_or(0);
+        let len = isize::try_from(tabs.len()).unwrap_or(isize::MAX);
+        let next_idx = usize::try_from((current_idx as isize + delta).rem_euclid(len)).unwrap_or(0);
+        if let Some(target) = tabs.get(next_idx) {
+            let _ = self.handle.switch_tab(target.tab_id).await?;
+        }
+        Ok(())
+    }
+
+    async fn switch_to_tab_number(&self, number: u8) -> Result<(), BrowserError> {
+        if !(1..=9).contains(&number) {
+            return Err(BrowserError::InvalidArgument {
+                message: format!("tab shortcut number must be 1..=9, got {number}"),
+            });
+        }
+        let tabs = self.handle.list_tabs().await?;
+        if tabs.is_empty() {
+            return Ok(());
+        }
+        let target_idx = if number == 9 {
+            tabs.len() - 1
+        } else {
+            usize::from(number - 1)
+        };
+        if let Some(target) = tabs.get(target_idx) {
+            let _ = self.handle.switch_tab(target.tab_id).await?;
+        }
+        Ok(())
     }
 
     fn apply_tab_list(&mut self, tabs: Vec<TabState>, active_tab: Option<TabId>) {

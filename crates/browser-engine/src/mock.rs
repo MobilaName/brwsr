@@ -13,8 +13,8 @@ use page_bridge::{
 
 use crate::engine::BrowserEngine;
 use crate::types::{
-    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat, ScreenshotOptions,
-    SelectRequest, TabState,
+    validate_window_size, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat,
+    ScreenshotOptions, SelectRequest, TabState, WindowSize,
 };
 
 const DEFAULT_URL: &str = "about:blank";
@@ -72,6 +72,7 @@ pub struct MockEngine {
     tabs: HashMap<TabId, MockTab>,
     tab_order: Vec<TabId>,
     active_tab: Option<TabId>,
+    window_size: WindowSize,
 }
 
 impl Default for MockEngine {
@@ -103,6 +104,10 @@ impl MockEngine {
             tabs: HashMap::new(),
             tab_order: Vec::new(),
             active_tab: None,
+            window_size: WindowSize {
+                width: 1280,
+                height: 800,
+            },
         }
     }
 
@@ -416,5 +421,11 @@ impl BrowserEngine for MockEngine {
             width: 1,
             height: 1,
         })
+    }
+
+    fn resize_window(&mut self, width: u32, height: u32) -> Result<WindowSize, BrowserError> {
+        let size = validate_window_size(width, height)?;
+        self.window_size = size;
+        Ok(size)
     }
 }

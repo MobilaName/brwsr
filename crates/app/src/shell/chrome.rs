@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use browser_core::{BrowserHandle, EngineActor, DEFAULT_ENGINE_CHANNEL_CAPACITY};
 use browser_domain::BrowserError;
-use browser_engine_wry::{run_event_loop_with_shell, ShellHost, WryConfig, WryEngine};
+use browser_engine_wry::{
+    run_event_loop_with_shell, ShellHost, ShellShortcut, WryConfig, WryEngine,
+};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::window::Window;
 use tokio::sync::{mpsc, watch};
@@ -225,6 +227,57 @@ impl ShellHost for ChromeHost {
 
     fn on_page_load(&mut self) {
         let _ = self.control_tx.try_send(ShellControl::Sync);
+    }
+
+    fn on_shortcut(&mut self, shortcut: ShellShortcut) {
+        match shortcut {
+            ShellShortcut::FocusAddressBar => {
+                let _ = self.webview.focus();
+                let _ = self
+                    .webview
+                    .evaluate_script("window.__focusAddressBar && window.__focusAddressBar();");
+            }
+            ShellShortcut::NewTab => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::NewTab));
+            }
+            ShellShortcut::CloseTab => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::CloseActiveTab));
+            }
+            ShellShortcut::Reload => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::Reload));
+            }
+            ShellShortcut::GoBack => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::GoBack));
+            }
+            ShellShortcut::GoForward => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::GoForward));
+            }
+            ShellShortcut::NextTab => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::NextTab));
+            }
+            ShellShortcut::PreviousTab => {
+                let _ = self
+                    .control_tx
+                    .try_send(ShellControl::Action(ShellAction::PreviousTab));
+            }
+            ShellShortcut::SwitchToTabNumber(number) => {
+                let _ = self.control_tx.try_send(ShellControl::Action(
+                    ShellAction::SwitchToTabNumber { number },
+                ));
+            }
+        }
     }
 }
 

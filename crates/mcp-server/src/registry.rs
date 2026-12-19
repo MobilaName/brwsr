@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use browser_domain::SnapshotLimits;
+use browser_engine::{MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use transcription::{DEFAULT_READ_LIMIT, MAX_READ_LIMIT};
@@ -26,6 +27,33 @@ pub fn mvp_tools() -> Vec<Tool> {
             "browser_status",
             "Return browser readiness, app version, MCP protocol version, engine info, platform, and supported capabilities.",
             object_schema(Vec::new(), &[]),
+        ),
+        tool(
+            "browser_resize",
+            "Resize the browser window to the specified logical width and height (minimum 320x480).",
+            object_schema(
+                vec![
+                    (
+                        "width",
+                        int_prop(
+                            "Target window width in logical pixels (minimum 320).",
+                            u64::from(MIN_WINDOW_WIDTH),
+                            Some(u64::from(MAX_WINDOW_WIDTH)),
+                            None,
+                        ),
+                    ),
+                    (
+                        "height",
+                        int_prop(
+                            "Target window height in logical pixels (minimum 480).",
+                            u64::from(MIN_WINDOW_HEIGHT),
+                            Some(u64::from(MAX_WINDOW_HEIGHT)),
+                            None,
+                        ),
+                    ),
+                ],
+                &["width", "height"],
+            ),
         ),
         tool(
             "tabs_list",

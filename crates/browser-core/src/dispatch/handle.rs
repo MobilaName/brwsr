@@ -8,6 +8,7 @@ use browser_domain::{
 };
 use browser_engine::{
     EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
+    WindowSize,
 };
 use page_bridge::{
     ActionOutcome, BridgeWaitCondition, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
@@ -668,6 +669,20 @@ impl BrowserHandle {
             }
         })
         .await
+    }
+
+    /// Resizes the host browser window to the requested logical dimensions.
+    pub async fn resize_window(&self, width: u32, height: u32) -> Result<WindowSize, BrowserError> {
+        match self
+            .send_and_wait(
+                "resize_window",
+                EngineCommand::ResizeWindow { width, height },
+            )
+            .await?
+        {
+            EngineReply::WindowSize(size) => Ok(size),
+            _ => Err(unexpected_reply("resize_window")),
+        }
     }
 
     /// Returns the currently active tab identifier, if any.

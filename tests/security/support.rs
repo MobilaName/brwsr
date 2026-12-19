@@ -259,4 +259,11 @@ impl BrowserEngine for UrlSnapshotMockEngine {
     ) -> Result<ScreenshotData, BrowserError> {
         self.inner.capture_screenshot(tab_id, options)
     }
+    fn resize_window(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<browser_engine::WindowSize, BrowserError> {
+        self.inner.resize_window(width, height)
+    }
 }
