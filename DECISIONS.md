@@ -39,7 +39,7 @@
 
 ## ADR-003: Wry as WebView abstraction
 
-**Status:** Proposed / validate in M0
+**Status:** Accepted on macOS; Linux/Windows unverified (see `docs/PLATFORMS.md`, ADR-007, ADR-011)
 
 **Decision:** Use Wry as the first abstraction candidate.
 
@@ -98,3 +98,88 @@
 - clearer agent interaction;
 - stale-element detection;
 - safer handling of sensitive fields.
+
+## ADR-007: Custom `tao` + `wry` desktop shell (over Tauri 2)
+
+**Status:** Accepted
+
+**Decision:** Build the desktop shell directly in Rust on `tao` (`0.38.0`) and `wry` (`0.58.2`) inside `crates/app` and `crates/browser-engine-wry`, rather than adopting Tauri 2.
+
+**Why (based on T16 spike and T17 `browser-engine-wry` learnings)**
+- **Event-loop and `WebView` ownership:** T17 established that `tao`'s `EventLoop` owns the main UI thread (`run_return`) and `WryBackend` (`!Send`/`!Sync`) owns the host `Window` and per-tab `wry::WebView` instances (ADR-011), driven from Tokio/MCP threads via `EventLoopProxy` and bounded channels (`WryEngine`). Adopting Tauri 2 would force either surrendering event-loop ownership to Tauri's runtime or duplicating window/loop management.
+- **Multi-tab browser surface vs. web-app shell:** Tauri 2 is designed around a trusted web-app frontend (`WebviewWindow`) with Tauri IPC/capability ACLs. Agent Browser hosts arbitrary untrusted web pages in per-tab `WebView`s (`set_visible` switching) alongside minimal browser chrome, which maps directly onto `tao` + `wry` without fighting Tauri's app-frontend model.
+- **Direct native handle access:** T16/T17 showed `wry 0.58.2` lacks a cross-platform `screenshot()` API; macOS screenshot capture requires `WebViewExtMacOS::webview()` (`WKWebView::takeSnapshotWithConfiguration:completionHandler:` via `objc2-web-kit`), and headless/test runs use `EventLoopExtMacOS` (`ActivationPolicy`). Direct `tao` + `wry` gives unimpeded access to these platform extensions.
+- **Smaller dependency and build surface:** keeps the workspace free of Tauri's macro, bundler, ACL, and plugin crates and avoids any frontend build pipeline for a small browser chrome.
+
+**Trade-offs**
+- **Packaging and OS chrome ownership:** `crates/app` must handle macOS `.app` bundling (T32), native menus, keyboard shortcuts, and chrome layout directly rather than relying on Tauri's bundler and scaffolding.
+- **Cross-OS verification remains deferred:** macOS (`WKWebView`) is verified on host (T16/T17); Linux (`WebKitGTK`, X11/Wayland) and Windows (`WebView2`) are `#[cfg]`-gated and unverified on this host (T20, `docs/PLATFORMS.md`). Tauri 2 wraps `tao`/`wry` underneath and would not eliminate target-host verification.
+
+## ADR-008: Official `rmcp` SDK over Axum for MCP Streamable HTTP
+
+**Status:** Accepted
+
+**Decision:** Use the official Rust MCP SDK `rmcp` (`3.16.0`, with `default-features = false` and features `server`, `transport-streamable-http-server`, `transport-streamable-http-server-session`) mounted on `axum` (`0.8.9`) via `StreamableHttpService` at `/mcp`, rather than building a custom JSON-RPC 2.0 server over Axum.
+
+**Version pins**
+- `rmcp = "3.16.0"` (Apache-2.0, MSRV 1.88)
+- `axum = "0.8.9"`
+- `tokio = "1.53.3"`
+- `tokio-util = "0.7.20"`
+- `serde = "1.0.230"`, `serde_json = "1.0.157"`
+
+**Why**
+- `rmcp` provides a maintained Streamable HTTP `tower::Service` (`StreamableHttpService`) with `LocalSessionManager`, MCP protocol version negotiation, and `ServerHandler` tool/capability dispatch;
+- avoids maintaining custom JSON-RPC 2.0 framing, SSE/JSON response negotiation, and session lifecycle logic;
+- validated on macOS (`rustc 1.99.1`) with an HTTP round-trip test (`initialize` -> `notifications/initialized` -> `tools/list`) over `127.0.0.1`.
+
+**Trade-offs**
+- adds `rmcp` and its transitive crates (`schemars`, `sse-stream`, `tower-http`, `hyper`);
+- requires Rust >= 1.88 (satisfied by the workspace `stable` toolchain);
+- `rmcp`'s default `StreamableHttpServerConfig` allows missing `Origin` headers and does not include bearer-token auth or rate limiting, so T22 must enforce mandatory bearer-token auth, strict `Origin` validation, and snapshot/screenshot rate limits in Axum/Tower middleware.
+
+## ADR-009: SQLite access via `rusqlite`
+
+**Status:** Accepted
+
+**Decision:** Use `rusqlite` (with the `bundled` feature) for local SQLite persistence, with `PRAGMA user_version` for sequential schema migrations and synchronous repository calls isolated from the UI/event-loop thread.
+
+**Why**
+- the persistence layer stores only small, local application metadata (settings, profiles, MCP endpoint metadata) — never secrets, page content, or high-concurrency workloads;
+- `rusqlite` has a smaller dependency and compile-time surface than `sqlx` and requires no async database pool or compile-time query macros;
+- `bundled` ensures a consistent SQLite version across macOS, Windows, and Linux without requiring a system `libsqlite3-dev` package;
+- `PRAGMA user_version` keeps forward-only migrations explicit, transactional, and idempotent without an external migration framework.
+
+**Trade-offs**
+- calls are synchronous and must not run directly on the UI/event-loop thread (run on startup/shutdown or offloaded to a blocking worker);
+- SQL queries are checked by tests rather than at compile time.
+
+## ADR-010: Local MCP bearer token storage (`0600` file in app-data for MVP)
+
+**Status:** Accepted for MVP
+
+**Decision:** Generate the MCP bearer token using the OS CSPRNG (`getrandom`, 256-bit hex-encoded) and store it in a dedicated file (`mcp-token`) inside the OS application-data directory with `0600` permissions on Unix (`TokenStore` in `mcp-server`), rather than integrating OS keychain/credential-vault APIs in MVP. Publish only the token file reference (`token_file`) in the connection manifest (`mcp-manifest.json`), never the token itself, and never store the token in SQLite.
+
+**Why**
+- avoids cross-platform keychain entitlement/prompt complexity (macOS Keychain signing prompts, Linux Secret Service/KWallet availability) while keeping the secret out of SQLite and out of the connection manifest;
+- `0600` permissions restrict read/write access to the owning OS user, matching standard local daemon/CLI secret-file practice;
+- keeps token rotation (`TokenStore::rotate` + `McpServerHandle::rotate_token`) deterministic, atomic, and fully host-testable without OS keychain daemons.
+
+**Trade-offs**
+- any process running under the same OS user can read the `0600` token file (OS keychain integration remains a post-MVP enhancement);
+- Windows ACL hardening for the token file is deferred until Windows verification (T20/post-MVP).
+
+## ADR-011: Tab representation in `browser-engine-wry` (one `WebView` per tab)
+
+**Status:** Accepted
+
+**Decision:** Represent each open tab in `browser-engine-wry` as its own `wry::WebView` instance owned exclusively by the UI/event-loop thread (`WryBackend`), attached to the host `tao::window::Window` and toggled via `set_visible(bool)` on tab focus changes. Caller and Tokio threads interact exclusively through `WryEngine`, a `Send + Clone` handle holding only an `EventLoopProxy` and bounded reply channels.
+
+**Why**
+- preserves per-tab DOM state, JavaScript context, scroll position, and native `WebView` session state across tab switches without reloading;
+- isolates tab teardown: closing a tab drops its `WebView` on the event-loop thread without affecting sibling tabs;
+- enforces thread affinity structurally: `WryEngine` contains no `WebView` or `Window` references, making off-thread `WebView` access unrepresentable.
+
+**Trade-offs**
+- higher per-tab memory footprint than reusing a single `WebView` across tabs;
+- macOS `WKWebView` screenshot capture (`takeSnapshotWithConfiguration:completionHandler:`) and `set_visible` behavior are verified; Windows (`WebView2`) and Linux (`WebKitGTK`) remain unverified until tested on target hosts.

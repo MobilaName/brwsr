@@ -1,0 +1,116 @@
+# macOS Packaging & Release Guide (RC Slice)
+
+This document covers building, running, signing, notarizing, and verifying the macOS `.app` bundle for **Agent Browser**.
+
+## 1. Version & Protocol Compatibility
+
+- **App version:** `0.1.0` (`CFBundleShortVersionString` / `CFBundleVersion`)
+- **Bundle identifier:** `io.agentbrowser.desktop`
+- **Minimum macOS version:** `13.0` (`LSMinimumSystemVersion`)
+- **MCP transport & protocol:** Streamable HTTP (`/mcp`, loopback `127.0.0.1` only), MCP protocol `2025-03-26`
+- **Page bridge protocol:** `v1` (`page-bridge`)
+
+## 2. Native Runtime Prerequisites
+
+- macOS 13.0 or later (verified on macOS 27.3 Apple Silicon / `arm64`, WebKit framework `22626`).
+- System `WebKit.framework` (provided by macOS).
+- No Node.js, Python, Docker, Playwright, or separate MCP daemon is required at runtime.
+
+## 3. Building the `.app` Bundle
+
+Run the packaging script from the repository root:
+
+```bash
+./scripts/package-macos.sh
+```
+
+This builds `target/release/app` and assembles:
+
+```text
+target/release/bundle/macos/AgentBrowser.app/
+  Contents/
+    Info.plist          # from crates/app/macos/Info.plist
+    MacOS/
+      agent-browser     # release binary
+    Resources/
+```
+
+`Info.plist` is validated with `plutil -lint` during packaging.
+
+## 4. App Data & Profile Directory
+
+On macOS, `Agent Browser` stores all runtime state under:
+
+```text
+~/Library/Application Support/AgentBrowser/
+  agent-browser.db      # SQLite metadata (settings, profiles, MCP endpoint config)
+  mcp-token             # 0600 bearer token file (not stored in SQLite or manifest)
+  mcp-manifest.json     # active MCP connection manifest (removed on clean shutdown)
+  profiles/             # per-profile native WebView data directories & profile locks
+```
+
+## 5. Code Signing & Notarization
+
+> [!NOTE]
+> **Status on this build:** Code signing and Apple notarization were **not performed** for this RC slice because no Apple Developer ID certificate or App Store Connect API credentials are configured on the dev machine. The local bundle is an unsigned release build.
+
+For distribution outside the local dev machine, perform the following steps with a valid **Developer ID Application** certificate and notarization profile:
+
+1. **Build and sign with Hardened Runtime:**
+
+   ```bash
+   MACOS_SIGN_IDENTITY="Developer ID Application: <Org Name> (<TEAM_ID>)" \
+     ./scripts/package-macos.sh
+   ```
+
+   (`scripts/package-macos.sh` runs `codesign --force --deep --options runtime --sign "$MACOS_SIGN_IDENTITY"` when `MACOS_SIGN_IDENTITY` is set.)
+
+2. **Verify signature:**
+
+   ```bash
+   codesign --verify --deep --strict --verbose=2 \
+     target/release/bundle/macos/AgentBrowser.app
+   ```
+
+3. **Archive for notarization:**
+
+   ```bash
+   ditto -c -k --keepParent \
+     target/release/bundle/macos/AgentBrowser.app \
+     target/release/bundle/macos/AgentBrowser.zip
+   ```
+
+4. **Submit to Apple Notary Service and staple:**
+
+   ```bash
+   xcrun notarytool submit \
+     target/release/bundle/macos/AgentBrowser.zip \
+     --keychain-profile "<notarytool-profile>" \
+     --wait
+   xcrun stapler staple target/release/bundle/macos/AgentBrowser.app
+   spctl --assess --type execute --verbose=2 \
+     target/release/bundle/macos/AgentBrowser.app
+   ```
+
+## 6. Release Checklist Verification (DEVELOPMENT.md §7)
+
+Run the clean-install-from-bundle integration test on macOS after building the bundle:
+
+```bash
+./scripts/package-macos.sh
+cargo test -p app --test macos_packaging -- --ignored --nocapture
+```
+
+| Checklist Item | Status | Notes |
+|---|---|---|
+| Clean install | **Verified on dev machine** | Tested with isolated clean `HOME` (`~/Library/Application Support/AgentBrowser`); fresh OS image / VM not tested here |
+| MCP endpoint starts automatically | **Verified** | `mcp-manifest.json` published automatically on bundle launch |
+| Endpoint binds to loopback | **Verified** | Manifest endpoint is `http://127.0.0.1:<port>/mcp` |
+| Token authentication works | **Verified** | Unauthenticated requests return `401 Unauthorized` |
+| Origin validation works | **Verified** | Disallowed `Origin` returns `403 Forbidden` |
+| Tabs and interactions pass smoke tests | **Verified** | `tabs_open`, `page_wait`, `page_snapshot`, `page_type` (password + text), `page_click`, `tabs_close` |
+| Profile survives restart | **Verified** | Profile directory and DB persist across bundle restart |
+| Logs contain no secrets or page content | **Verified** | Stdout/stderr asserted free of bearer token, typed password/text, and page content |
+| Native runtime prerequisites documented | **Verified** | Documented in §2 and `DEPENDENCIES.md` |
+| App shuts down cleanly | **Verified** | `SIGTERM` / window close exits `0` and removes `mcp-manifest.json` |
+| Version and protocol compatibility recorded | **Verified** | Recorded in §1 and `Info.plist` |

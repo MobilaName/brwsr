@@ -67,18 +67,12 @@ Linux must test X11 and Wayland separately. Windows must test with the supported
 
 ## 5. CI
 
-Recommended matrix:
-- macOS: supported Apple Silicon runner; add Intel only if product support requires it.
-- Windows: x64 MSVC.
-- Linux: Ubuntu build and integration environment; additional distro smoke tests before release.
+Current CI (`.github/workflows/ci.yml`) runs the **macOS-only subset** (`macos-latest`) executing `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo check --workspace`.
 
-CI should run:
-- formatting;
-- clippy;
-- unit tests;
-- dependency/license checks;
-- build;
-- integration tests where GUI runners are available.
+Target cross-OS matrix (Windows and Linux jobs are deferred until native WebView dependencies are installed and verified on those hosts; see [docs/PLATFORMS.md](docs/PLATFORMS.md)):
+- macOS: Apple Silicon runner (`macos-latest`, active);
+- Windows: x64 MSVC (deferred);
+- Linux: Ubuntu with GTK/WebKitGTK 4.1 (deferred).
 
 ## 6. Debugging
 
@@ -91,6 +85,8 @@ In debug builds:
 Never enable privileged debug endpoints in release builds.
 
 ## 7. Release checklist
+
+See [docs/PACKAGING_MACOS.md](docs/PACKAGING_MACOS.md) for the macOS RC packaging procedure and verification notes.
 
 - [ ] clean install on a fresh OS image;
 - [ ] MCP endpoint starts automatically;

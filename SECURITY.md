@@ -84,15 +84,15 @@ Screenshots can contain sensitive data. Treat them as sensitive output and do no
 
 ## 7. Logging and diagnostics
 
-Use structured JSONL logs with:
-- daily rotation;
+Runtime logging uses `tracing` with operational metadata only: timestamps, operation names, durations, error codes, platform/runtime versions, and non-sensitive correlation IDs.
+
+Do not log prompts, completions, API keys, auth headers, cookies, passwords, typed text, or raw page text (verified by `tests/security/logs_and_masking.rs`).
+
+Distribution log-management policy (target for packaged releases; file rotation/archival not yet wired in `crates/app`):
+- daily JSONL rotation;
 - gzip archival;
 - seven-month retention policy, configurable for distribution;
 - PII filtering before data reaches the log writer.
-
-Log operational metadata only: timestamps, operation names, durations, error codes, platform/runtime versions, and non-sensitive correlation IDs.
-
-Do not log prompts, completions, API keys, auth headers, cookies, passwords, or raw page text.
 
 ## 8. Security test cases
 

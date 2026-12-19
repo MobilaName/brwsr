@@ -1,0 +1,46 @@
+# Platform Support & Verification Matrix
+
+This document records verified platform behavior for Agent Browser. Capabilities are marked as verified only after running on the target OS.
+
+## Summary Matrix
+
+| Platform | Windowing / WebView | Rendering Engine | Status |
+|---|---|---|---|
+| macOS (Apple Silicon / arm64) | `tao 0.38.0` + `wry 0.58.2` (`WKWebView`) | WebKit | **Verified on host** (`M0` spike + `browser-engine-wry` adapter) |
+| Windows | `tao` + `wry` (`WebView2`) | Chromium / Blink | **Code present, not verified on this host** (`#[cfg(target_os = "windows")]`) |
+| Linux (X11 / Wayland) | `tao` + `wry` (`WebKitGTK 4.1`) | WebKit | **Code present, not verified on this host** (`#[cfg(target_os = "linux")]`) |
+
+## macOS Verification Record (T16 Spike)
+
+- **Host OS:** macOS 27.3 (Build `26C62`)
+- **Rust toolchain:** `rustc 1.99.1` (`58cf8f9c3 2026-10-13`), `cargo 1.99.1`
+- **Crates:** `tao 0.38.0`, `wry 0.58.2`
+- **WebKit Framework Version:** `22626` (`/System/Library/Frameworks/WebKit.framework`)
+- **Observed WebView User-Agent:** `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)`
+- **Smoke test command:** `cargo run -p app --example spike` (`crates/app/examples/spike.rs`)
+
+### Verified Capabilities
+
+| Capability | API / Mechanism | Result |
+|---|---|---|
+| Window + single WebView | `tao::window::WindowBuilder` + `wry::WebViewBuilder::build` | Passed |
+| Init-script injection | `WebViewBuilder::with_initialization_script` | Passed (ran on initial load and re-ran after navigation) |
+| Two-way bridge messaging | `window.ipc.postMessage` + `with_ipc_handler` + `evaluate_script` reply | Passed |
+| Structured script eval | `WebView::evaluate_script_with_callback` returning JSON | Passed |
+| Navigation + load observation | `WebView::load_url` + `with_on_page_load_handler` (`PageLoadEvent::Finished`) | Passed |
+| PNG screenshot | `WebViewExtMacOS::webview()` -> `WKWebView::takeSnapshotWithConfiguration:completionHandler:` -> `NSBitmapImageRep` PNG | Passed (`35710` bytes valid PNG) |
+
+### Spike Notes & Architectural Implications
+
+1. **Screenshot API:** `wry 0.58.2` does not expose a cross-platform `WebView::screenshot()` method. On macOS, `WebViewExtMacOS::webview()` provides the underlying `WKWebView` handle, and `takeSnapshotWithConfiguration:completionHandler:` produces an `NSImage` that converts cleanly to PNG bytes via `NSBitmapImageRep`.
+2. **Thread affinity:** `tao`'s `EventLoop::run` owns the main UI thread; callbacks (`with_ipc_handler`, `with_on_page_load_handler`, `evaluate_script_with_callback`, and `WKWebView` snapshot completion) integrate cleanly by posting typed events through `EventLoopProxy`.
+3. **Eval serialization:** On WKWebView, returning `JSON.stringify(...)` from `evaluate_script_with_callback` delivers a JSON-encoded string literal; the host must unwrap the outer JSON string before deserializing the inner struct.
+
+## Platform Gating Notes (T20)
+
+- `crates/browser-engine-wry` gates OS-specific `tao`/`wry` integration behind `#[cfg(target_os = "...")]` modules:
+  - `macos.rs` (`#[cfg(target_os = "macos")]`): verified on this macOS host (`wry-webkit`, includes `Capability::Screenshot` via `WKWebView`).
+  - `linux.rs` (`#[cfg(target_os = "linux")]`): code present, **not verified on this host** (`wry-webkitgtk`, `Capability::Screenshot` omitted/returns `UnsupportedCapability` until implemented and verified on Linux X11/Wayland).
+  - `windows.rs` (`#[cfg(target_os = "windows")]`): code present, **not verified on this host** (`wry-webview2`, `Capability::Screenshot` omitted/returns `UnsupportedCapability` until implemented and verified on Windows).
+  - `unsupported.rs` (`#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]`): fallback stub (`wry-unsupported`).
+- Linux and Windows builds and runtime behavior have **not** been executed or verified on this host.

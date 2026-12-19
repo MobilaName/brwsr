@@ -67,7 +67,7 @@ The HTTP server must not block the UI/event-loop thread. Use a dedicated Tokio r
 
 ## 4. Module boundaries
 
-Suggested Rust workspace:
+Actual workspace layout:
 
 ```text
 agent-browser/
@@ -75,27 +75,25 @@ agent-browser/
 ├── Cargo.lock
 ├── AGENTS.md
 ├── crates/
-│   ├── browser-domain/       # IDs, errors, snapshots, shared models
+│   ├── browser-domain/       # IDs, errors, snapshots, limits, URL policy, shared models
 │   ├── browser-core/         # tabs, profiles, commands, events
-│   ├── browser-engine/       # engine traits and capability model
+│   ├── browser-engine/       # engine traits, capability model, MockEngine
 │   ├── browser-engine-wry/   # Wry integration and platform adapters
 │   ├── page-bridge/          # injected JS and bridge protocol
-│   ├── snapshot/             # DOM/a11y extraction and element registry
-│   ├── mcp-server/           # MCP tools and Streamable HTTP transport
-│   ├── local-api/            # internal command boundary, if needed
-│   ├── persistence/          # SQLite repositories
-│   └── app/                  # desktop entry point and UI
+│   ├── snapshot/             # DOM/a11y extraction, masking, and element registry
+│   ├── mcp-server/           # MCP tools and Streamable HTTP transport (rmcp + axum)
+│   ├── persistence/          # SQLite repositories (rusqlite)
+│   └── app/                  # desktop entry point, lifecycle, and shell UI
 ├── assets/
-│   ├── bridge/
-│   └── icons/
+│   └── bridge/
+│       └── bridge-v1.js
 ├── docs/
 └── tests/
-    ├── contract/
-    ├── integration/
-    └── fixtures/
+    ├── fixtures/             # local HTML fixtures for e2e and integration tests
+    └── security/             # dedicated security test suite
 ```
 
-Keep the workspace modular, but do not over-engineer the first implementation. A module may initially live in the app crate and be extracted only when a real boundary appears.
+Per-crate integration and contract tests live under `crates/*/tests/`. `browser-core` serves as the internal command boundary (no separate `local-api` crate is needed).
 
 ## 5. Core data flow
 
@@ -124,9 +122,11 @@ Conceptual operations:
 - evaluate a restricted internal bridge script;
 - obtain a structured page snapshot;
 - click / type / scroll / select / wait;
-- capture screenshot;
-- read/write supported cookies where the platform permits;
-- manage downloads where supported.
+- capture screenshot.
+
+Deferred post-MVP (not exposed in MVP):
+- read/write cookies;
+- manage downloads.
 
 Return typed errors such as:
 - `UnsupportedCapability`
@@ -142,11 +142,13 @@ The adapter must publish a capability set. MCP tools must return a clear unsuppo
 
 ## 7. Native WebView matrix
 
-| OS | Adapter | Engine | Notes |
-|---|---|---|---|
-| macOS | Wry / WKWebView | WebKit | Native framework; verify cookie-store and download APIs exposed by the chosen wrapper. |
-| Windows | Wry / WebView2 | Chromium/Blink | Requires WebView2 Runtime; runtime may be installed Evergreen or packaged according to deployment policy. |
-| Linux | Wry / WebKitGTK | WebKit | Requires GTK and WebKitGTK. Test X11 and Wayland separately. |
+| OS | Adapter | Engine | Status | Notes |
+|---|---|---|---|---|
+| macOS | Wry / WKWebView | WebKit | **Verified on host** | Native framework; `WKWebView` screenshot via `objc2-web-kit`. |
+| Windows | Wry / WebView2 | Chromium/Blink | **Code present, unverified** | Requires WebView2 Runtime (Evergreen or Fixed Version); not built or tested on Windows. |
+| Linux | Wry / WebKitGTK | WebKit | **Code present, unverified** | Requires GTK and WebKitGTK 4.1; X11 and Wayland not tested on Linux. |
+
+See [docs/PLATFORMS.md](docs/PLATFORMS.md) for the full verification matrix.
 
 Do not label the Windows implementation as WebKit. It is WebView2 and uses Chromium/Blink. This is an intentional native-WebView trade-off.
 

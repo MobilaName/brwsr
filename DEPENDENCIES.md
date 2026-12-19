@@ -1,42 +1,39 @@
 # Dependencies and Build Requirements
 
-This document distinguishes Rust crate dependencies from operating-system WebView prerequisites. Exact crate versions should be selected and locked during implementation; do not copy unverified version numbers from this document.
+This document records the Rust crate dependencies pinned in the workspace (`Cargo.toml` / `Cargo.lock`) and the operating-system WebView prerequisites.
 
 ## 1. Rust dependencies
 
 ### Core
-- `tokio` — async runtime for HTTP/MCP and background tasks.
-- `serde` — serialization derives.
-- `serde_json` — JSON-RPC and tool payloads.
-- `thiserror` — typed error definitions.
-- `tracing` — structured diagnostics.
-- `tracing-subscriber` — log formatting and filtering.
-- `uuid` — opaque IDs where UUIDs are appropriate.
-- `url` — URL parsing and validation.
-- `time` — timestamps.
+- `tokio = "1.53.3"` — async runtime for HTTP/MCP and background tasks.
+- `tokio-util = "0.7.20"` — cancellation tokens and async utilities.
+- `serde = "1.0.230"` (`derive`) — serialization derives.
+- `serde_json = "1.0.157"` — JSON-RPC and tool payloads.
+- `thiserror = "2.0.21"` — typed error definitions.
+- `tracing = "0.1.44"` / `"0.1.45"` — structured diagnostics.
+- `url = "2.5.9"` — URL parsing and validation.
+- `getrandom = "0.4.4"` — OS CSPRNG for opaque IDs and bearer tokens.
+- `base64 = "0.23.1"` — screenshot payload encoding.
+- `bytes = "1.12.2"` — bounded HTTP body buffers.
 
 ### Desktop / WebView
-- `wry` — cross-platform native WebView.
-- `tao` or another compatible windowing/event-loop crate, if not using Tauri's shell.
-- Platform-specific GTK bindings on Linux if required by the selected Wry integration.
+- `wry = "0.58.2"` — cross-platform native WebView.
+- `tao = "0.38.0"` — windowing and event loop (selected over Tauri 2 per ADR-007).
+- macOS-only (`#[cfg(target_os = "macos")]`): `objc2 = "0.6.5"`, `objc2-app-kit = "0.3.2"`, `objc2-foundation = "0.3.2"`, `objc2-web-kit = "0.3.2"`, `block2 = "0.6.2"` (for `WKWebView` screenshots and `NSApplication` activation policy).
+- Platform-specific GTK bindings on Linux remain unverified/deferred (`docs/PLATFORMS.md`).
 
 ### HTTP / MCP
-- `axum` — HTTP server and middleware.
-- `tower` / `tower-http` — middleware, request limits, CORS-related controls as appropriate.
-- `rmcp` — evaluate as the Rust MCP SDK; verify current Streamable HTTP server support before committing to it.
-- `http` — HTTP types if not re-exported by the selected framework.
+- `axum = "0.8.9"` — HTTP server and middleware.
+- `http = "1.6.0"` & `http-body-util = "0.1.5"` — HTTP types and body size limiting.
+- `rmcp = "3.16.0"` (`server`, `transport-streamable-http-server`, `transport-streamable-http-server-session`, `default-features = false`) — official Rust MCP SDK (ADR-008).
 
 ### Persistence
-Choose one:
-- `rusqlite` — direct, synchronous SQLite access; suitable for a small local metadata database when calls are isolated from UI threads.
-- `sqlx` — async database access and compile-time query support, at the cost of a larger dependency surface.
+- `rusqlite = "0.44.0"` (`bundled`) — direct, synchronous SQLite access isolated off the UI thread (ADR-009). `sqlx` is not used.
 
-Do not use both without a concrete reason.
-
-### Testing
-- `tempfile` — isolated temporary profiles and databases.
-- `wiremock` or a small local HTTP fixture server — test controlled pages and network behavior.
-- `assert_matches` / `pretty_assertions` — optional test ergonomics.
+### Testing (dev-dependencies)
+- `tempfile = "3.27.0"` — isolated temporary profiles, databases, and manifests.
+- `reqwest = "0.13.5"` (`json`, `default-features = false`) — HTTP/MCP integration and security tests.
+- `tracing-subscriber = "0.3.23"` — log capture and formatting in tests.
 
 ## 2. Native system dependencies
 

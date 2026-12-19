@@ -10,11 +10,11 @@ http://127.0.0.1:<port>/mcp
 
 The server starts automatically with the desktop app.
 
-Implementation must follow the MCP transport version supported by the selected Rust SDK. Do not implement an obsolete HTTP+SSE transport. Keep protocol negotiation and SDK version explicit in tests.
+Implementation uses `rmcp` (`3.16.0`) mounted on `axum` (`0.8.9`) with MCP protocol `2025-03-26` (ADR-008). Do not implement an obsolete HTTP+SSE transport. Keep protocol negotiation and SDK version explicit in tests.
 
 ## 2. Connection discovery
 
-At startup, write a small connection manifest into the OS application-data directory.
+At startup, write a small connection manifest (`mcp-manifest.json`) into the OS application-data directory.
 
 Example:
 
@@ -24,13 +24,13 @@ Example:
   "app": "Agent Browser",
   "endpoint": "http://127.0.0.1:43127/mcp",
   "transport": "streamable-http",
-  "token_file": "mcp-token"
+  "token_file": "/path/to/app-data/mcp-token"
 }
 ```
 
-The manifest must not contain the authentication token. Store the token in an OS-protected secret store where available, or in a file with restrictive permissions as a fallback.
+The manifest must not contain the authentication token. In MVP, the token is stored in `mcp-token` with `0600` permissions on Unix (ADR-010); OS keychain integration is deferred post-MVP.
 
-Provide a UI action to copy the endpoint and a complete MCP client configuration snippet. Do not silently expose the endpoint on the LAN.
+Do not silently expose the endpoint on the LAN. (Note: a UI button to copy the endpoint/client snippet is planned for the shell and not yet implemented in the minimal macOS chrome.)
 
 ## 3. Authentication and request validation
 
@@ -100,6 +100,7 @@ Input:
   "max_elements": 500
 }
 ```
+`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`.
 
 Returns:
 - `tab_id`;
@@ -158,7 +159,7 @@ Input:
 }
 ```
 
-Bound the scroll amount.
+Bound the scroll amount (`1..=10000` pixels; `direction` in `["up", "down", "left", "right"]`).
 
 ### `page_wait`
 Input:
@@ -166,6 +167,7 @@ Input:
 {
   "tab_id": "tab_...",
   "condition": "dom_ready",
+  "element_id": "el_...",
   "timeout_ms": 10000
 }
 ```
@@ -173,9 +175,9 @@ Input:
 Supported conditions for MVP:
 - `navigation_complete`;
 - `dom_ready`;
-- `element_visible` with an element ID.
+- `element_visible` (`element_id` is optional in the schema and required when `condition` is `element_visible`).
 
-Use bounded timeouts.
+Use bounded timeouts (`timeout_ms`: `1..=30000`, default `10000`).
 
 ### `page_screenshot`
 Input:
@@ -185,6 +187,7 @@ Input:
   "format": "png"
 }
 ```
+Supported `format` values: `png` (default), `jpeg`.
 
 Return image content using the MCP SDK's supported image content representation. Enforce maximum dimensions and output size.
 

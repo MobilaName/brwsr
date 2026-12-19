@@ -6,18 +6,20 @@ A lightweight, cross-platform desktop browser designed to be controlled by AI ag
 - Desktop platforms: macOS, Windows, Linux.
 - Browser surface: native system WebView on each platform.
 - Core language: Rust.
-- WebView abstraction: Wry, subject to platform proof-of-concept.
+- WebView abstraction: `tao 0.38.0` + `wry 0.58.2` (custom Rust shell per [ADR-007](DECISIONS.md#adr-007-custom-tao--wry-desktop-shell-over-tauri-2)).
 - Agent interface: MCP over Streamable HTTP on loopback.
 - Browser automation: a small, explicit Rust API plus an injected JavaScript bridge.
 - Persistence: SQLite for settings and metadata; browser cookies/storage remain in the native WebView profile.
 
 ## Platform engines
 
-| Platform | Native WebView | Engine |
-|---|---|---|
-| macOS | WKWebView | WebKit |
-| Windows | WebView2 | Chromium / Blink |
-| Linux | WebKitGTK | WebKit |
+| Platform | Native WebView | Engine | Status |
+|---|---|---|---|
+| macOS (Apple Silicon / `arm64`) | WKWebView | WebKit | **Verified on host** |
+| Windows | WebView2 | Chromium / Blink | **Code present, unverified / deferred** |
+| Linux (X11 / Wayland) | WebKitGTK | WebKit | **Code present, unverified / deferred** |
+
+See [Platform support & verification matrix](docs/PLATFORMS.md) for host versions and verified capabilities.
 
 The browser deliberately uses the system WebView. It does **not** promise identical rendering engines across operating systems. The product promise is a stable MCP/API contract and consistent agent-facing behavior.
 
@@ -31,6 +33,9 @@ The browser deliberately uses the system WebView. It does **not** promise identi
 - [Security model](SECURITY.md)
 - [Development guide](DEVELOPMENT.md)
 - [Architecture decisions](DECISIONS.md)
+- [Platform support matrix](docs/PLATFORMS.md)
+- [Performance baselines (macOS)](docs/PERFORMANCE.md)
+- [macOS packaging guide](docs/PACKAGING_MACOS.md)
 - [Agent instructions](AGENTS.md)
 
 ## Product principles
@@ -50,4 +55,5 @@ Linux needs special attention: WebKitGTK and GTK development/runtime dependencie
 
 ## Status
 
-This documentation defines the proposed architecture and MVP. It is not evidence that the cross-platform proof-of-concept or any feature has already been implemented.
+- **macOS (Apple Silicon / `arm64`):** MVP implemented and verified on host (`WKWebView`), including `browser-core`, `browser-engine-wry`, `page-bridge`, `snapshot`, `persistence` (`rusqlite`), `mcp-server` (`rmcp` Streamable HTTP on `127.0.0.1`), desktop shell, security suite, performance baselines ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)), and unsigned `.app` bundle packaging ([docs/PACKAGING_MACOS.md](docs/PACKAGING_MACOS.md)).
+- **Windows and Linux:** `#[cfg(target_os)]` platform gating exists in `crates/browser-engine-wry`, but **neither platform has been built or verified on a target host**. Cross-OS verification and packaging are explicitly deferred ([docs/PLATFORMS.md](docs/PLATFORMS.md)).

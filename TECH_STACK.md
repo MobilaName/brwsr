@@ -6,7 +6,7 @@
 |---|---|---|
 | Main language | Rust | Small native runtime, memory safety, one deployable application |
 | WebView abstraction | Wry | Native WebView access from Rust |
-| Desktop shell | Evaluate Tauri 2 vs custom Tao/Wry shell during M0 | Avoid choosing a UI shell before proving multi-tab and Linux behavior |
+| Desktop shell | Custom Rust shell over `tao` + `wry` | Selected in ADR-007 after T16/T17: direct event-loop and per-tab `WebView` ownership, native handle access, minimal dependency surface |
 | Async runtime | Tokio | MCP HTTP server and background tasks |
 | HTTP | Axum | Local HTTP routing and middleware |
 | MCP | Official MCP protocol via maintained Rust SDK (evaluate `rmcp`) | Standard tool discovery and invocation |
@@ -28,27 +28,28 @@ This is a deliberate native-runtime strategy. Rendering, cookie handling, downlo
 
 ## Desktop shell decision
 
-### Option A: Tauri 2
+**Selected path (ADR-007):** **Option B — custom Rust shell using `tao` + `wry`**.
+
+### Option A: Tauri 2 (Not selected)
 Pros:
 - mature application lifecycle and packaging ecosystem;
 - built on Wry;
 - convenient settings UI and application commands.
 
-Risks:
-- Tauri's own frontend WebView is not automatically a general-purpose multi-tab browser surface;
-- browser tabs, per-tab profiles, and page bridge isolation still need product-owned work;
-- verify that the chosen Tauri APIs expose every required Wry capability.
+Risks / why not selected:
+- Tauri's own frontend `WebviewWindow` and IPC/capability model are designed for a trusted web-app UI rather than hosting multiple untrusted per-tab `WebView`s;
+- `browser-engine-wry` (T17, ADR-011) already owns `tao::event_loop::EventLoop` and per-tab `wry::WebView` instances on the main thread;
+- direct `WebViewExtMacOS` / `EventLoopExtMacOS` access (needed for `WKWebView` screenshots in T16/T17) is simpler without Tauri's wrapper layer.
 
-### Option B: custom Rust shell using Wry + windowing
+### Option B: custom Rust shell using Wry + windowing (Selected — ADR-007)
 Pros:
-- direct control over WebView lifecycle and browser surfaces;
-- no need to fit a browser architecture into a web-app shell.
+- direct control over `tao` event-loop ownership, `WryBackend`, and per-tab `WebView` lifecycle;
+- direct access to platform `WebViewExt*` handles (e.g., `WKWebView` snapshot API on macOS);
+- smaller dependency and build footprint with no frontend toolchain requirement.
 
-Risks:
-- more work for menus, accessibility, keyboard shortcuts, window management, and packaging;
-- Linux X11/Wayland event-loop integration is non-trivial.
-
-**Decision gate:** implement one vertical slice with two tabs, bridge messaging, resize/focus, and MCP commands on all three OSes before selecting the shell permanently.
+Trade-offs / Risks:
+- `crates/app` owns native menus, keyboard shortcuts, chrome layout, and OS packaging (macOS `.app` bundle in T32);
+- macOS (`WKWebView`) is verified on host (T16/T17), while Linux X11/Wayland (`WebKitGTK`) and Windows (`WebView2`) remain unverified on this host (`docs/PLATFORMS.md`).
 
 ## UI strategy
 
