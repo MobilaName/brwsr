@@ -27,6 +27,10 @@
     background: var(--bg);
     user-select: none;
   }
+  body.creds-open {
+    height: 100vh;
+    background: rgba(28, 32, 38, 0.35);
+  }
   .chrome {
     display: flex;
     flex-direction: column;
@@ -196,6 +200,60 @@
     border-color: var(--accent);
   }
   .whisper-download-btn:disabled { opacity: 0.45; cursor: default; }
+  .creds-btn {
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .creds-btn:hover { background: rgba(0, 0, 0, 0.04); border-color: var(--accent); }
+  .creds-panel {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    width: min(680px, calc(100% - 24px));
+    max-height: calc(100vh - 100px);
+    margin: 12px auto;
+    padding: 14px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+    overflow-y: auto;
+    user-select: text;
+  }
+  .creds-panel.open { display: flex; }
+  .creds-hdr { display: flex; align-items: center; justify-content: space-between; }
+  .creds-hdr h3 { font-size: 14px; font-weight: 600; }
+  .creds-err { color: var(--err); font-size: 11px; min-height: 14px; }
+  .creds-list { display: flex; flex-direction: column; gap: 6px; }
+  .creds-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bar-bg);
+  }
+  .creds-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .creds-domain { font-weight: 600; }
+  .creds-sub { color: var(--muted); font-size: 11px; }
+  .creds-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .creds-form {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    padding-top: 8px; border-top: 1px solid var(--border);
+  }
+  .creds-form input[type="text"], .creds-form input[type="password"] {
+    height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; font-size: 12px;
+  }
+  .creds-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+  .btn-sm {
+    height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 5px;
+    background: #ffffff; cursor: pointer; font-size: 11px; font-weight: 500;
+  }
+  .btn-primary { background: var(--accent); color: #ffffff; border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -220,7 +278,29 @@
         <span id="whisper-label">Whisper: Missing</span>
       </span>
       <button class="whisper-download-btn" id="whisper-download-btn" title="Download Whisper speech-to-text model">Download Model</button>
+      <button class="creds-btn" id="creds-btn" title="Manage Saved Credentials">Keys</button>
     </div>
+  </div>
+  <div class="creds-panel" id="creds-panel">
+    <div class="creds-hdr">
+      <h3>Credentials Vault</h3>
+      <button class="btn-sm" id="creds-close-btn">Close</button>
+    </div>
+    <div class="creds-err" id="creds-err"></div>
+    <div class="creds-list" id="creds-list"></div>
+    <form class="creds-form" id="creds-form">
+      <input type="text" id="cred-domain" placeholder="Domain (e.g. example.com)" required />
+      <input type="text" id="cred-allowed" placeholder="Allowed domains (comma-separated)" />
+      <input type="text" id="cred-username" placeholder="Username / Email" />
+      <input type="text" id="cred-label" placeholder="Label (optional)" />
+      <input type="password" id="cred-password" placeholder="Password (write-only)" autocomplete="new-password" />
+      <input type="password" id="cred-totp" placeholder="TOTP Base32 Secret (write-only)" autocomplete="off" />
+      <div class="creds-form-actions">
+        <label><input type="checkbox" id="cred-gen-pw" /> Generate password</label>
+        <button type="submit" class="btn-sm btn-primary" id="cred-save-btn">Save</button>
+        <button type="button" class="btn-sm" id="cred-cancel-btn" style="display:none;">Cancel Edit</button>
+      </div>
+    </form>
   </div>
   <script>
     (() => {
@@ -243,7 +323,80 @@
       const whisperPill = document.getElementById("whisper-pill");
       const whisperLabel = document.getElementById("whisper-label");
       const whisperDownloadBtn = document.getElementById("whisper-download-btn");
+      const credsBtn = document.getElementById("creds-btn");
+      const credsPanel = document.getElementById("creds-panel");
+      const credsCloseBtn = document.getElementById("creds-close-btn");
+      const credsErr = document.getElementById("creds-err");
+      const credsList = document.getElementById("creds-list");
+      const credsForm = document.getElementById("creds-form");
+      const credDomain = document.getElementById("cred-domain");
+      const credAllowed = document.getElementById("cred-allowed");
+      const credUsername = document.getElementById("cred-username");
+      const credLabel = document.getElementById("cred-label");
+      const credPassword = document.getElementById("cred-password");
+      const credTotp = document.getElementById("cred-totp");
+      const credGenPw = document.getElementById("cred-gen-pw");
+      const credCancelBtn = document.getElementById("cred-cancel-btn");
+      let credsOpen = false;
+      let editingEntryId = null;
       let lastAddressUrl = "";
+
+      function resetCredForm() {
+        editingEntryId = null;
+        credDomain.disabled = false;
+        credAllowed.disabled = false;
+        credDomain.value = "";
+        credAllowed.value = "";
+        credUsername.value = "";
+        credLabel.value = "";
+        credPassword.value = "";
+        credTotp.value = "";
+        credGenPw.checked = false;
+        credCancelBtn.style.display = "none";
+      }
+
+      credsBtn.addEventListener("click", () => {
+        post({ type: "set_credentials_panel", open: !credsOpen });
+      });
+      credsCloseBtn.addEventListener("click", () => {
+        resetCredForm();
+        post({ type: "set_credentials_panel", open: false });
+      });
+      credCancelBtn.addEventListener("click", resetCredForm);
+
+      credsForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const pw = credPassword.value || null;
+        const totp = credTotp.value.trim() || null;
+        const gen = credGenPw.checked;
+        if (editingEntryId) {
+          post({
+            type: "update_credential",
+            entry_id: editingEntryId,
+            username: credUsername.value,
+            label: credLabel.value,
+            password: pw,
+            generate_password: gen,
+            totp_secret: totp,
+          });
+        } else {
+          const allowed = credAllowed.value
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          post({
+            type: "save_credential",
+            domain: credDomain.value,
+            allowed_domains: allowed,
+            username: credUsername.value || null,
+            label: credLabel.value || null,
+            password: pw,
+            generate_password: gen,
+            totp_secret: totp,
+          });
+        }
+        resetCredForm();
+      });
 
       window.__focusAddressBar = function() {
         addressInput.focus();
@@ -407,6 +560,63 @@
           addressInput.title = state.last_error;
         } else {
           addressInput.title = "";
+        }
+
+        credsOpen = Boolean(state.credentials_open);
+        document.body.classList.toggle("creds-open", credsOpen);
+        credsPanel.classList.toggle("open", credsOpen);
+        credsErr.textContent = credsOpen && state.last_error ? state.last_error : "";
+        if (credsOpen) {
+          credsList.textContent = "";
+          for (const c of state.credentials || []) {
+            const row = document.createElement("div");
+            row.className = "creds-row";
+            const meta = document.createElement("div");
+            meta.className = "creds-meta";
+            const dom = document.createElement("span");
+            dom.className = "creds-domain";
+            dom.textContent = c.domain + (c.label ? " (" + c.label + ")" : "");
+            const sub = document.createElement("span");
+            sub.className = "creds-sub";
+            const flags = [c.has_password ? "PW" : "", c.has_totp ? "TOTP" : ""].filter(Boolean).join(" + ");
+            sub.textContent = (c.username || "(no username)") + (flags ? " \u2022 " + flags : "");
+            meta.appendChild(dom);
+            meta.appendChild(sub);
+
+            const actions = document.createElement("div");
+            actions.className = "creds-actions";
+            const editBtn = document.createElement("button");
+            editBtn.className = "btn-sm";
+            editBtn.type = "button";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", () => {
+              editingEntryId = c.entry_id;
+              credDomain.value = c.domain;
+              credDomain.disabled = true;
+              credAllowed.value = (c.allowed_domains || []).join(", ");
+              credAllowed.disabled = true;
+              credUsername.value = c.username || "";
+              credLabel.value = c.label || "";
+              credPassword.value = "";
+              credTotp.value = "";
+              credGenPw.checked = false;
+              credCancelBtn.style.display = "inline-block";
+            });
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn-sm";
+            delBtn.type = "button";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", () => {
+              if (editingEntryId === c.entry_id) resetCredForm();
+              post({ type: "delete_credential", entry_id: c.entry_id });
+            });
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
+
+            row.appendChild(meta);
+            row.appendChild(actions);
+            credsList.appendChild(row);
+          }
         }
       };
     })();

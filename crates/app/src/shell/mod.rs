@@ -4,9 +4,15 @@
 //! exclusively through [`BrowserHandle`] (`browser-core`). The shell never
 //! touches `wry::WebView` or `browser-engine-wry` directly.
 
+use std::fmt;
+use std::sync::Arc;
+
 use browser_core::{BrowserEvent, BrowserHandle};
-use browser_domain::{BrowserError, TabId};
+use browser_domain::{BrowserError, EntryId, TabId};
 use browser_engine::TabState;
+use credentials::{
+    CredentialService, CredentialSummary, SaveCredential, SecretValue, UpdateCredential,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -85,7 +91,7 @@ pub struct ShellTab {
 }
 
 /// User-initiated action emitted by the chrome UI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ShellAction {
     /// Open a new tab.
@@ -124,6 +130,119 @@ pub enum ShellAction {
     Reload,
     /// Trigger an in-app download of the pinned Whisper model.
     DownloadWhisperModel,
+    /// Open or close the credentials manager drawer.
+    SetCredentialsPanel {
+        /// Whether the credentials panel is open.
+        open: bool,
+    },
+    /// Save a new credential entry from the UI (password/TOTP write-only).
+    SaveCredential {
+        /// Primary domain host name.
+        domain: String,
+        /// Optional allowed domain aliases.
+        #[serde(default)]
+        allowed_domains: Vec<String>,
+        /// Optional username or email.
+        username: Option<String>,
+        /// Optional human label.
+        label: Option<String>,
+        /// Optional password (write-only).
+        password: Option<String>,
+        /// Whether to generate a random password.
+        #[serde(default)]
+        generate_password: bool,
+        /// Optional base32 TOTP secret (write-only).
+        totp_secret: Option<String>,
+    },
+    /// Update an existing credential entry from the UI.
+    UpdateCredential {
+        /// Entry to update.
+        entry_id: EntryId,
+        /// New username (empty clears).
+        username: Option<String>,
+        /// New label (empty clears).
+        label: Option<String>,
+        /// New password (write-only).
+        password: Option<String>,
+        /// Whether to generate a new random password.
+        #[serde(default)]
+        generate_password: bool,
+        /// New base32 TOTP secret (write-only).
+        totp_secret: Option<String>,
+    },
+    /// Delete a credential entry (UI-only).
+    DeleteCredential {
+        /// Entry to delete.
+        entry_id: EntryId,
+    },
+}
+
+impl fmt::Debug for ShellAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NewTab => f.write_str("NewTab"),
+            Self::CloseTab { tab_id } => {
+                f.debug_struct("CloseTab").field("tab_id", tab_id).finish()
+            }
+            Self::CloseActiveTab => f.write_str("CloseActiveTab"),
+            Self::SwitchTab { tab_id } => {
+                f.debug_struct("SwitchTab").field("tab_id", tab_id).finish()
+            }
+            Self::NextTab => f.write_str("NextTab"),
+            Self::PreviousTab => f.write_str("PreviousTab"),
+            Self::SwitchToTabNumber { number } => f
+                .debug_struct("SwitchToTabNumber")
+                .field("number", number)
+                .finish(),
+            Self::Navigate { url } => f.debug_struct("Navigate").field("url", url).finish(),
+            Self::GoBack => f.write_str("GoBack"),
+            Self::GoForward => f.write_str("GoForward"),
+            Self::Reload => f.write_str("Reload"),
+            Self::DownloadWhisperModel => f.write_str("DownloadWhisperModel"),
+            Self::SetCredentialsPanel { open } => f
+                .debug_struct("SetCredentialsPanel")
+                .field("open", open)
+                .finish(),
+            Self::SaveCredential {
+                domain,
+                allowed_domains,
+                username,
+                label,
+                password,
+                generate_password,
+                totp_secret,
+            } => f
+                .debug_struct("SaveCredential")
+                .field("domain", domain)
+                .field("allowed_domains", allowed_domains)
+                .field("username", username)
+                .field("label", label)
+                .field("password", &password.as_ref().map(|_| "<redacted>"))
+                .field("generate_password", generate_password)
+                .field("totp_secret", &totp_secret.as_ref().map(|_| "<redacted>"))
+                .finish(),
+            Self::UpdateCredential {
+                entry_id,
+                username,
+                label,
+                password,
+                generate_password,
+                totp_secret,
+            } => f
+                .debug_struct("UpdateCredential")
+                .field("entry_id", entry_id)
+                .field("username", username)
+                .field("label", label)
+                .field("password", &password.as_ref().map(|_| "<redacted>"))
+                .field("generate_password", generate_password)
+                .field("totp_secret", &totp_secret.as_ref().map(|_| "<redacted>"))
+                .finish(),
+            Self::DeleteCredential { entry_id } => f
+                .debug_struct("DeleteCredential")
+                .field("entry_id", entry_id)
+                .finish(),
+        }
+    }
 }
 
 impl ShellAction {
@@ -178,6 +297,10 @@ pub struct ShellState {
     pub mcp_status: McpStatus,
     /// Current Whisper model availability / download status.
     pub whisper_status: WhisperModelStatus,
+    /// Non-secret credential metadata list for the UI manager.
+    pub credentials: Vec<CredentialSummary>,
+    /// Whether the credentials manager panel is currently open.
+    pub credentials_open: bool,
     /// Last non-fatal error message to surface in the UI, if any.
     pub last_error: Option<String>,
 }
@@ -195,6 +318,8 @@ impl ShellState {
             can_go_forward: false,
             mcp_status,
             whisper_status: WhisperModelStatus::Missing,
+            credentials: Vec::new(),
+            credentials_open: false,
             last_error: None,
         }
     }
@@ -210,6 +335,7 @@ impl ShellState {
 /// Drives [`BrowserHandle`] commands from [`ShellAction`]s and maintains [`ShellState`].
 pub struct ShellController {
     handle: BrowserHandle,
+    credentials: Option<Arc<CredentialService>>,
     state: ShellState,
 }
 
@@ -218,8 +344,21 @@ impl ShellController {
     pub fn new(handle: BrowserHandle, mcp_status: McpStatus) -> Self {
         Self {
             handle,
+            credentials: None,
             state: ShellState::initial(mcp_status),
         }
+    }
+
+    /// Attaches a [`CredentialService`] for the UI credentials manager.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: Arc<CredentialService>) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+
+    /// Sets or replaces the [`CredentialService`] on a running controller.
+    pub fn set_credentials_service(&mut self, credentials: Arc<CredentialService>) {
+        self.credentials = Some(credentials);
     }
 
     /// Returns the current projected [`ShellState`].
@@ -308,7 +447,7 @@ impl ShellController {
         self.sync_from_core().await
     }
 
-    async fn dispatch_action(&self, action: ShellAction) -> Result<(), BrowserError> {
+    async fn dispatch_action(&mut self, action: ShellAction) -> Result<(), BrowserError> {
         match action {
             ShellAction::NewTab => {
                 let _ = self.handle.create_tab(None).await?;
@@ -350,7 +489,73 @@ impl ShellController {
                 Ok(())
             }
             ShellAction::DownloadWhisperModel => Ok(()),
+            ShellAction::SetCredentialsPanel { open } => {
+                self.state.credentials_open = open;
+                if open {
+                    self.refresh_credentials()?;
+                }
+                Ok(())
+            }
+            ShellAction::SaveCredential {
+                domain,
+                allowed_domains,
+                username,
+                label,
+                password,
+                generate_password,
+                totp_secret,
+            } => {
+                let svc = self.require_credentials()?;
+                svc.save(SaveCredential {
+                    domain,
+                    allowed_domains,
+                    username,
+                    label,
+                    password: password.map(SecretValue::new),
+                    generate_password,
+                    totp_secret: totp_secret.map(SecretValue::new),
+                })?;
+                self.refresh_credentials()
+            }
+            ShellAction::UpdateCredential {
+                entry_id,
+                username,
+                label,
+                password,
+                generate_password,
+                totp_secret,
+            } => {
+                let svc = self.require_credentials()?;
+                svc.update(UpdateCredential {
+                    entry_id,
+                    username,
+                    label,
+                    password: password.map(SecretValue::new),
+                    generate_password,
+                    totp_secret: totp_secret.map(SecretValue::new),
+                })?;
+                self.refresh_credentials()
+            }
+            ShellAction::DeleteCredential { entry_id } => {
+                let svc = self.require_credentials()?;
+                svc.delete(entry_id)?;
+                self.refresh_credentials()
+            }
         }
+    }
+
+    fn require_credentials(&self) -> Result<&CredentialService, BrowserError> {
+        self.credentials
+            .as_deref()
+            .ok_or_else(|| BrowserError::EngineError {
+                detail: "credential service is not available".to_owned(),
+            })
+    }
+
+    fn refresh_credentials(&mut self) -> Result<(), BrowserError> {
+        let list = self.require_credentials()?.list(None)?;
+        self.state.credentials = list;
+        Ok(())
     }
 
     async fn require_active_tab(&self) -> Result<TabId, BrowserError> {

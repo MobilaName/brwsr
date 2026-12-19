@@ -336,4 +336,79 @@ fn chrome_html_exposes_focus_address_bar_and_escape_handler() {
     let html = include_str!("../assets/chrome.html");
     assert!(html.contains("__focusAddressBar"));
     assert!(html.contains(r#"e.key === "Escape""#));
+    assert!(html.contains("creds-panel"));
+    assert!(html.contains(r#"type="password" id="cred-password""#));
+    assert!(html.contains(r#"type="password" id="cred-totp""#));
+}
+
+#[tokio::test]
+async fn shell_controller_manages_credentials_with_write_only_secrets() {
+    use credentials::{CredentialService, MemoryStore};
+    use persistence::Db;
+    use std::sync::Arc;
+
+    let save_action = ShellAction::from_json(
+        r#"{"type":"save_credential","domain":"example.com","username":"alice","password":"ui-secret-pw","totp_secret":"GEZDGNBVGY3TQOJQ"}"#,
+    )
+    .expect("valid save_credential");
+    let dbg = format!("{save_action:?}");
+    assert!(!dbg.contains("ui-secret-pw"));
+    assert!(!dbg.contains("GEZDGNBVGY3TQOJQ"));
+
+    assert!(ShellAction::from_json(
+        r#"{"type":"save_credential","domain":"example.com","extra":1}"#
+    )
+    .is_err());
+    assert!(
+        ShellAction::from_json(r#"{"type":"set_credentials_panel","open":true,"extra":1}"#)
+            .is_err()
+    );
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+    let svc = Arc::new(CredentialService::new(
+        Db::open_in_memory().unwrap(),
+        Arc::new(MemoryStore::default()),
+    ));
+    let mut controller =
+        ShellController::new(handle.clone(), McpStatus::Stopped).with_credentials(svc);
+
+    let state = controller
+        .handle_action(ShellAction::SetCredentialsPanel { open: true })
+        .await;
+    assert!(state.credentials_open);
+    assert!(state.credentials.is_empty());
+
+    let state = controller.handle_action(save_action).await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.credentials.len(), 1);
+    assert_eq!(state.credentials[0].domain, "example.com");
+    assert_eq!(state.credentials[0].username.as_deref(), Some("alice"));
+    assert!(state.credentials[0].has_password);
+    assert!(state.credentials[0].has_totp);
+    let json = state.to_json().unwrap();
+    assert!(!json.contains("ui-secret-pw"));
+    assert!(!json.contains("GEZDGNBVGY3TQOJQ"));
+
+    let entry_id = state.credentials[0].entry_id;
+    let state = controller
+        .handle_action(ShellAction::UpdateCredential {
+            entry_id,
+            username: Some("bob".to_owned()),
+            label: Some("work".to_owned()),
+            password: None,
+            generate_password: false,
+            totp_secret: None,
+        })
+        .await;
+    assert_eq!(state.credentials[0].username.as_deref(), Some("bob"));
+    assert_eq!(state.credentials[0].label.as_deref(), Some("work"));
+
+    let state = controller
+        .handle_action(ShellAction::DeleteCredential { entry_id })
+        .await;
+    assert!(state.credentials.is_empty());
+
+    drop(controller);
+    drop(handle);
+    let _ = actor_thread.join();
 }

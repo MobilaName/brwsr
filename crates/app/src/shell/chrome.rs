@@ -14,6 +14,7 @@ use browser_domain::BrowserError;
 use browser_engine_wry::{
     run_event_loop_with_shell, ShellHost, ShellShortcut, WryConfig, WryEngine,
 };
+use credentials::CredentialService;
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::window::Window;
 use tokio::sync::{mpsc, watch};
@@ -66,6 +67,7 @@ enum ShellControl {
     Action(ShellAction),
     SetMcpStatus(McpStatus),
     SetWhisperStatus(WhisperModelStatus),
+    SetCredentialsService(Arc<CredentialService>),
     Sync,
     Shutdown,
 }
@@ -110,6 +112,19 @@ impl ShellRuntimeHandle {
     pub async fn set_whisper_status(&self, status: WhisperModelStatus) -> Result<(), BrowserError> {
         self.control_tx
             .send(ShellControl::SetWhisperStatus(status))
+            .await
+            .map_err(|_| BrowserError::EngineError {
+                detail: "shell worker closed".to_owned(),
+            })
+    }
+
+    /// Attaches the [`CredentialService`] for the UI credentials manager.
+    pub async fn set_credentials_service(
+        &self,
+        credentials: Arc<CredentialService>,
+    ) -> Result<(), BrowserError> {
+        self.control_tx
+            .send(ShellControl::SetCredentialsService(credentials))
             .await
             .map_err(|_| BrowserError::EngineError {
                 detail: "shell worker closed".to_owned(),
@@ -170,6 +185,8 @@ struct ChromeHost {
     webview: WebView,
     control_tx: mpsc::Sender<ShellControl>,
     shutdown_tx: watch::Sender<bool>,
+    window_size: (f64, f64),
+    credentials_open: bool,
 }
 
 impl ChromeHost {
@@ -205,7 +222,22 @@ impl ChromeHost {
             webview,
             control_tx,
             shutdown_tx,
+            window_size: (size.width, size.height),
+            credentials_open: false,
         })
+    }
+
+    fn update_bounds(&self) {
+        let (width, height) = self.window_size;
+        let rect = if self.credentials_open {
+            Rect {
+                position: LogicalPosition::new(0.0, 0.0).into(),
+                size: LogicalSize::new(width.max(0.0), height.max(CHROME_HEIGHT)).into(),
+            }
+        } else {
+            chrome_rect(width)
+        };
+        let _ = self.webview.set_bounds(rect);
     }
 }
 
@@ -216,11 +248,17 @@ impl Drop for ChromeHost {
 }
 
 impl ShellHost for ChromeHost {
-    fn on_resize(&mut self, width: f64, _height: f64) {
-        let _ = self.webview.set_bounds(chrome_rect(width));
+    fn on_resize(&mut self, width: f64, height: f64) {
+        self.window_size = (width, height);
+        self.update_bounds();
     }
 
     fn on_shell_message(&mut self, payload: String) {
+        let open = payload.contains("\"credentials_open\":true");
+        if open != self.credentials_open {
+            self.credentials_open = open;
+            self.update_bounds();
+        }
         let script = format!("window.__updateShellState && window.__updateShellState({payload});");
         let _ = self.webview.evaluate_script(&script);
     }
@@ -455,6 +493,9 @@ where
                     Some(ShellControl::SetWhisperStatus(status)) => {
                         let state = controller.set_whisper_status(status);
                         emit_state(&notify_shell, &state_tx, state);
+                    }
+                    Some(ShellControl::SetCredentialsService(svc)) => {
+                        controller.set_credentials_service(svc);
                     }
                     Some(ShellControl::Sync) => {
                         let state = controller.sync_from_core().await;
