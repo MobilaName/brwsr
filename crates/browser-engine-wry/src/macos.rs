@@ -286,7 +286,7 @@ fn build_main_menu(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<NSMen
     add_responder_item(
         mtm,
         &app_menu,
-        "Hide Agent Browser",
+        "Hide Brwsr",
         sel!(hide:),
         "h",
         NSEventModifierFlags::Command,
@@ -311,12 +311,12 @@ fn build_main_menu(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<NSMen
     add_responder_item(
         mtm,
         &app_menu,
-        "Quit Agent Browser",
+        "Quit Brwsr",
         sel!(terminate:),
         "q",
         NSEventModifierFlags::Command,
     );
-    add_submenu(mtm, &main_menu, "Agent Browser", &app_menu);
+    add_submenu(mtm, &main_menu, "Brwsr", &app_menu);
 
     // File menu
     let file_menu = NSMenu::new(mtm);

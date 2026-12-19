@@ -94,7 +94,7 @@ async fn initialize_and_tools_list_round_trip_over_http() -> Result<(), Box<dyn 
     let init_json = init_body.ok_or("initialize returned empty body")?;
     assert_eq!(init_json["jsonrpc"], "2.0");
     assert_eq!(init_json["id"], 1);
-    assert_eq!(init_json["result"]["serverInfo"]["name"], "agent-browser");
+    assert_eq!(init_json["result"]["serverInfo"]["name"], "brwsr");
     assert!(
         init_json["result"]["capabilities"]["tools"].is_object(),
         "tools capability must be advertised: {init_json}"

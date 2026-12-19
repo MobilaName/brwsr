@@ -2,7 +2,7 @@
 
 ## 1. Threat model
 
-Agent Browser is a local browser controlled by local AI agents. Treat all webpages, page scripts, page text, MCP clients, and tool arguments as untrusted.
+Brwsr is a local browser controlled by local AI agents. Treat all webpages, page scripts, page text, MCP clients, and tool arguments as untrusted.
 
 Primary risks:
 - a malicious website attempting to invoke local privileged functionality;

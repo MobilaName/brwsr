@@ -159,7 +159,7 @@ pub struct WryConfig {
 impl Default for WryConfig {
     fn default() -> Self {
         Self {
-            title: "Agent Browser".to_owned(),
+            title: "Brwsr".to_owned(),
             width: 1024.0,
             height: 768.0,
             visible: true,

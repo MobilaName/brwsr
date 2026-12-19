@@ -107,7 +107,7 @@
 
 **Why (based on T16 spike and T17 `browser-engine-wry` learnings)**
 - **Event-loop and `WebView` ownership:** T17 established that `tao`'s `EventLoop` owns the main UI thread (`run_return`) and `WryBackend` (`!Send`/`!Sync`) owns the host `Window` and per-tab `wry::WebView` instances (ADR-011), driven from Tokio/MCP threads via `EventLoopProxy` and bounded channels (`WryEngine`). Adopting Tauri 2 would force either surrendering event-loop ownership to Tauri's runtime or duplicating window/loop management.
-- **Multi-tab browser surface vs. web-app shell:** Tauri 2 is designed around a trusted web-app frontend (`WebviewWindow`) with Tauri IPC/capability ACLs. Agent Browser hosts arbitrary untrusted web pages in per-tab `WebView`s (`set_visible` switching) alongside minimal browser chrome, which maps directly onto `tao` + `wry` without fighting Tauri's app-frontend model.
+- **Multi-tab browser surface vs. web-app shell:** Tauri 2 is designed around a trusted web-app frontend (`WebviewWindow`) with Tauri IPC/capability ACLs. Brwsr hosts arbitrary untrusted web pages in per-tab `WebView`s (`set_visible` switching) alongside minimal browser chrome, which maps directly onto `tao` + `wry` without fighting Tauri's app-frontend model.
 - **Direct native handle access:** T16/T17 showed `wry 0.58.2` lacks a cross-platform `screenshot()` API; macOS screenshot capture requires `WebViewExtMacOS::webview()` (`WKWebView::takeSnapshotWithConfiguration:completionHandler:` via `objc2-web-kit`), and headless/test runs use `EventLoopExtMacOS` (`ActivationPolicy`). Direct `tao` + `wry` gives unimpeded access to these platform extensions.
 - **Smaller dependency and build surface:** keeps the workspace free of Tauri's macro, bundler, ACL, and plugin crates and avoids any frontend build pipeline for a small browser chrome.
 
@@ -194,7 +194,7 @@
 - **In-process, zero Node/Python runtime:** `whisper-rs` embeds `whisper.cpp` directly in Rust (with Metal GPU acceleration on macOS), keeping the one-process MVP architecture intact.
 - **Deterministic testing without hardware or a 574 MB model in CI:** `AudioCaptureBackend` and `TranscriberBackend` traits allow `transcription`, `mcp-server`, `app`, and `tests/security` to test the full start/capture/chunk/read/stop lifecycle and log-redaction invariants using `MockAudioCapture` and `MockTranscriber`.
 - **Bounded memory and privacy by default:** OS audio callbacks push into a bounded non-blocking 16 kHz mono `f32` PCM ring buffer, a dedicated `TranscriptionWorker` thread runs RMS silence gating and `whisper-rs` inference off the UI and Tokio threads, and transcript segments are kept in a bounded in-memory ring buffer (`2000` segments max)—never persisted to SQLite and never logged.
-- **Explicit model provisioning:** `ggml-large-v3-turbo-q5_0.bin` is resolved via `AGENT_BROWSER_WHISPER_MODEL_PATH` or `<app_data_dir>/models/ggml-large-v3-turbo-q5_0.bin`, never committed to git and never silently downloaded on startup (`scripts/fetch-whisper-model.sh` downloads and verifies SHA-256 explicitly).
+- **Explicit model provisioning:** `ggml-large-v3-turbo-q5_0.bin` is resolved via `BRWSR_WHISPER_MODEL_PATH` or `<app_data_dir>/models/ggml-large-v3-turbo-q5_0.bin`, never committed to git and never silently downloaded on startup (`scripts/fetch-whisper-model.sh` downloads and verifies SHA-256 explicitly).
 
 **Trade-offs**
 - adds native C++/CMake build requirements for `whisper.cpp` (`whisper-rs`) and Apple `ScreenCaptureKit` / `CoreMedia` / `CoreAudio` framework bindings on macOS;

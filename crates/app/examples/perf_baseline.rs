@@ -1,4 +1,4 @@
-//! Reproducible performance baseline harness for Agent Browser on macOS.
+//! Reproducible performance baseline harness for Brwsr on macOS.
 //!
 //! Measures:
 //! 1. Cold start to MCP-ready (spawning the release `app` binary).
@@ -482,7 +482,7 @@ mod macos_perf {
                 .path()
                 .join("Library")
                 .join("Application Support")
-                .join("AgentBrowser")
+                .join("Brwsr")
                 .join(DEFAULT_MANIFEST_FILENAME);
 
             let ps_before = snapshot_ps();
@@ -617,7 +617,7 @@ mod macos_perf {
         let app_config = AppConfig::new(data_dir.path());
         let manifest_path = data_dir.path().join(DEFAULT_MANIFEST_FILENAME);
         let shell_config = ShellConfig {
-            title: "Agent Browser Perf".to_owned(),
+            title: "Brwsr Perf".to_owned(),
             width: 1024.0,
             height: 768.0,
             ..ShellConfig::default()

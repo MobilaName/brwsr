@@ -8,14 +8,14 @@ EXPECTED_SHA256="394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e
 default_models_dir() {
     case "$(uname -s)" in
         Darwin)
-            printf '%s/Library/Application Support/AgentBrowser/models\n' "$HOME"
+            printf '%s/Library/Application Support/Brwsr/models\n' "$HOME"
             ;;
         Linux)
             local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-            printf '%s/agent-browser/models\n' "$data_home"
+            printf '%s/brwsr/models\n' "$data_home"
             ;;
         *)
-            printf '.agent-browser/models\n'
+            printf '.brwsr/models\n'
             ;;
     esac
 }
@@ -32,8 +32,8 @@ sha256_file() {
     fi
 }
 
-if [[ -n "${AGENT_BROWSER_WHISPER_MODEL_PATH:-}" ]]; then
-    DEST_PATH="$AGENT_BROWSER_WHISPER_MODEL_PATH"
+if [[ -n "${BRWSR_WHISPER_MODEL_PATH:-}" ]]; then
+    DEST_PATH="$BRWSR_WHISPER_MODEL_PATH"
 elif [[ $# -ge 1 && -n "$1" ]]; then
     DEST_PATH="${1%/}/${MODEL_FILENAME}"
 else

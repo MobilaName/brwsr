@@ -8,7 +8,7 @@ fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${1:-$ROOT_DIR/target/release/bundle/macos}"
-APP_NAME="AgentBrowser.app"
+APP_NAME="Brwsr.app"
 APP_BUNDLE="$OUT_DIR/$APP_NAME"
 PLIST_SRC="$ROOT_DIR/crates/app/macos/Info.plist"
 ENTITLEMENTS_SRC="$ROOT_DIR/crates/app/macos/entitlements.plist"
@@ -27,8 +27,8 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$PLIST_SRC" "$APP_BUNDLE/Contents/Info.plist"
-cp "$BIN_SRC" "$APP_BUNDLE/Contents/MacOS/agent-browser"
-chmod 755 "$APP_BUNDLE/Contents/MacOS/agent-browser"
+cp "$BIN_SRC" "$APP_BUNDLE/Contents/MacOS/brwsr"
+chmod 755 "$APP_BUNDLE/Contents/MacOS/brwsr"
 
 plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
 plutil -lint "$ENTITLEMENTS_SRC" >/dev/null

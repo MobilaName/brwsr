@@ -50,7 +50,7 @@ pub struct ShellConfig {
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
-            title: "Agent Browser".to_owned(),
+            title: "Brwsr".to_owned(),
             width: 1100.0,
             height: 760.0,
             visible: true,

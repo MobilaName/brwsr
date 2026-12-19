@@ -1,11 +1,11 @@
 # macOS Packaging & Release Guide (RC Slice)
 
-This document covers building, running, signing, notarizing, and verifying the macOS `.app` bundle for **Agent Browser**.
+This document covers building, running, signing, notarizing, and verifying the macOS `.app` bundle for **Brwsr**.
 
 ## 1. Version & Protocol Compatibility
 
 - **App version:** `0.1.0` (`CFBundleShortVersionString` / `CFBundleVersion`)
-- **Bundle identifier:** `io.agentbrowser.desktop`
+- **Bundle identifier:** `io.brwsr.desktop`
 - **Minimum macOS version:** `13.0` (`LSMinimumSystemVersion`)
 - **MCP transport & protocol:** Streamable HTTP (`/mcp`, loopback `127.0.0.1` only), MCP protocol `2025-03-26`
 - **Page bridge protocol:** `v1` (`page-bridge`)
@@ -27,11 +27,11 @@ Run the packaging script from the repository root:
 This builds `target/release/app` and assembles:
 
 ```text
-target/release/bundle/macos/AgentBrowser.app/
+target/release/bundle/macos/Brwsr.app/
   Contents/
     Info.plist          # from crates/app/macos/Info.plist
     MacOS/
-      agent-browser     # release binary
+      brwsr             # release binary
     Resources/
 ```
 
@@ -44,18 +44,18 @@ target/release/bundle/macos/AgentBrowser.app/
 
 ## 4. App Data & Profile Directory
 
-On macOS, `Agent Browser` stores all runtime state under:
+On macOS, `Brwsr` stores all runtime state under:
 
 ```text
-~/Library/Application Support/AgentBrowser/
-  agent-browser.db      # SQLite metadata (settings, profiles, MCP endpoint config)
+~/Library/Application Support/Brwsr/
+  brwsr.db              # SQLite metadata (settings, profiles, MCP endpoint config)
   mcp-token             # 0600 bearer token file (not stored in SQLite or manifest)
   mcp-manifest.json     # active MCP connection manifest (removed on clean shutdown)
   models/               # optional local Whisper model (ggml-large-v3-turbo-q5_0.bin)
   profiles/             # per-profile native WebView data directories & profile locks
 ```
 
-To provision the optional local transcription model (`ggml-large-v3-turbo-q5_0.bin`, 574 MB, SHA-256 verified), run `./scripts/fetch-whisper-model.sh` (or set `AGENT_BROWSER_WHISPER_MODEL_PATH`).
+To provision the optional local transcription model (`ggml-large-v3-turbo-q5_0.bin`, 574 MB, SHA-256 verified), run `./scripts/fetch-whisper-model.sh` (or set `BRWSR_WHISPER_MODEL_PATH`).
 
 ## 5. Code Signing & Notarization
 
@@ -77,27 +77,27 @@ For distribution outside the local dev machine, perform the following steps with
 
    ```bash
    codesign --verify --deep --strict --verbose=2 \
-     target/release/bundle/macos/AgentBrowser.app
+     target/release/bundle/macos/Brwsr.app
    ```
 
 3. **Archive for notarization:**
 
    ```bash
    ditto -c -k --keepParent \
-     target/release/bundle/macos/AgentBrowser.app \
-     target/release/bundle/macos/AgentBrowser.zip
+     target/release/bundle/macos/Brwsr.app \
+     target/release/bundle/macos/Brwsr.zip
    ```
 
 4. **Submit to Apple Notary Service and staple:**
 
    ```bash
    xcrun notarytool submit \
-     target/release/bundle/macos/AgentBrowser.zip \
+     target/release/bundle/macos/Brwsr.zip \
      --keychain-profile "<notarytool-profile>" \
      --wait
-   xcrun stapler staple target/release/bundle/macos/AgentBrowser.app
+   xcrun stapler staple target/release/bundle/macos/Brwsr.app
    spctl --assess --type execute --verbose=2 \
-     target/release/bundle/macos/AgentBrowser.app
+     target/release/bundle/macos/Brwsr.app
    ```
 
 ## 6. Release Checklist Verification (DEVELOPMENT.md §7)
@@ -111,7 +111,7 @@ cargo test -p app --test macos_packaging -- --ignored --nocapture
 
 | Checklist Item | Status | Notes |
 |---|---|---|
-| Clean install | **Verified on dev machine** | Tested with isolated clean `HOME` (`~/Library/Application Support/AgentBrowser`); fresh OS image / VM not tested here |
+| Clean install | **Verified on dev machine** | Tested with isolated clean `HOME` (`~/Library/Application Support/Brwsr`); fresh OS image / VM not tested here |
 | MCP endpoint starts automatically | **Verified** | `mcp-manifest.json` published automatically on bundle launch |
 | Endpoint binds to loopback | **Verified** | Manifest endpoint is `http://127.0.0.1:<port>/mcp` |
 | Token authentication works | **Verified** | Unauthenticated requests return `401 Unauthorized` |

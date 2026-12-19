@@ -19,7 +19,7 @@ pub const DEFAULT_MANIFEST_FILENAME: &str = "mcp-manifest.json";
 /// Current schema version of [`ConnectionManifest`].
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// Application name written to [`ConnectionManifest`].
-pub const MANIFEST_APP_NAME: &str = "Agent Browser";
+pub const MANIFEST_APP_NAME: &str = "Brwsr";
 /// MCP transport identifier written to [`ConnectionManifest`].
 pub const MANIFEST_TRANSPORT: &str = "streamable-http";
 

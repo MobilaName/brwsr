@@ -1,4 +1,4 @@
-//! End-to-end tests for Agent Browser over the real macOS desktop shell,
+//! End-to-end tests for Brwsr over the real macOS desktop shell,
 //! `WryEngine` (`WKWebView`), `AppRuntime`, and local MCP Streamable HTTP API.
 //!
 //! Uses `harness = false` because `tao`'s macOS `EventLoop` must run on the OS
@@ -749,7 +749,7 @@ mod macos_e2e {
         let app_data_path = app_data_dir.path().to_path_buf();
 
         let shell_config = ShellConfig {
-            title: "Agent Browser E2E".to_owned(),
+            title: "Brwsr E2E".to_owned(),
             width: 1024.0,
             height: 768.0,
             visible: false,

@@ -1,4 +1,4 @@
-//! Agent Browser desktop application entry point.
+//! Brwsr desktop application entry point.
 
 use std::process::ExitCode;
 
@@ -61,7 +61,7 @@ fn main() -> ExitCode {
     }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("agent-browser exited with error: {err}");
+            eprintln!("brwsr exited with error: {err}");
             ExitCode::FAILURE
         }
     }

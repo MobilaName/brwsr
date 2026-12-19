@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use mcp_server::{McpServerConfig, McpServerHandle};
 
 const TEST_TOKEN: &str = "skills-test-token";
-const EXPECTED_SKILL_URI: &str = "skill://agent-browser/SKILL.md";
+const EXPECTED_SKILL_URI: &str = "skill://brwsr/SKILL.md";
 
 fn extract_json_rpc_payload(
     content_type: &str,
@@ -125,7 +125,7 @@ async fn skills_and_resources_serve_builtin_agent_browser_skill(
         .ok_or("skills/list missing skills array")?;
     assert_eq!(skills.len(), 1);
     assert_eq!(skills[0]["uri"], EXPECTED_SKILL_URI);
-    assert_eq!(skills[0]["frontmatter"]["name"], "agent-browser");
+    assert_eq!(skills[0]["frontmatter"]["name"], "brwsr");
 
     // 2. skills/get
     let get_skill_req = json!({

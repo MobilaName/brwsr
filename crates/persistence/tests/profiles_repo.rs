@@ -12,7 +12,7 @@ fn create_and_get_profile_persists_across_reopen() {
     let db_path = dir.path().join("profiles.sqlite");
     let mut rng = DeterministicRandom::new(7);
     let id = ProfileId::generate(&mut rng);
-    let data_dir = PathBuf::from("/tmp/agent-browser/profiles/default");
+    let data_dir = PathBuf::from("/tmp/brwsr/profiles/default");
 
     let created = {
         let db = Db::open(&db_path).unwrap();

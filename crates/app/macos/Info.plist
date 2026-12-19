@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Agent Browser</string>
+    <string>Brwsr</string>
     <key>CFBundleExecutable</key>
-    <string>agent-browser</string>
+    <string>brwsr</string>
     <key>CFBundleIdentifier</key>
-    <string>io.agentbrowser.desktop</string>
+    <string>io.brwsr.desktop</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Agent Browser</string>
+    <string>Brwsr</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -27,12 +27,12 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSCameraUsageDescription</key>
-    <string>Agent Browser needs camera access when a website requests video input and you approve the permission prompt.</string>
+    <string>Brwsr needs camera access when a website requests video input and you approve the permission prompt.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Agent Browser needs microphone access when a website requests audio input and you approve the permission prompt.</string>
+    <string>Brwsr needs microphone access when a website requests audio input and you approve the permission prompt.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Agent Browser needs screen and system audio capture access to transcribe call audio locally when transcription is started.</string>
+    <string>Brwsr needs screen and system audio capture access to transcribe call audio locally when transcription is started.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Agent Browser needs system audio capture access to transcribe call audio locally when transcription is started.</string>
+    <string>Brwsr needs system audio capture access to transcribe call audio locally when transcription is started.</string>
 </dict>
 </plist>

@@ -112,7 +112,7 @@ mod tests {
             "ftp://example.com/file",
             "mailto:someone@example.com",
             "ws://example.com/socket",
-            "agentbrowser://internal",
+            "brwsr://internal",
         ] {
             let err = policy().validate(url).expect_err("should be rejected");
             assert_eq!(err.error_code(), "INVALID_ARGUMENT", "{url}: {err}");

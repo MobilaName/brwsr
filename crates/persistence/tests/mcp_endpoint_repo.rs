@@ -25,7 +25,7 @@ fn saved_mcp_endpoint_persists_across_database_reopen() {
     let custom = McpEndpointMetadata {
         enabled: false,
         port_policy: PortPolicy::Fixed(43127),
-        token_file: Some(PathBuf::from("/tmp/agent-browser/mcp-token")),
+        token_file: Some(PathBuf::from("/tmp/brwsr/mcp-token")),
     };
 
     {

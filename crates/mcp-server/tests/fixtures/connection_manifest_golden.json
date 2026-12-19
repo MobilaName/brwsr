@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "app": "Agent Browser",
+  "app": "Brwsr",
   "endpoint": "http://127.0.0.1:43127/mcp",
   "transport": "streamable-http",
   "token_file": "mcp-token"

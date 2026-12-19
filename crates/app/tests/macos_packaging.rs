@@ -36,7 +36,7 @@ mod macos_tests {
         let expected = PathBuf::from(home)
             .join("Library")
             .join("Application Support")
-            .join("AgentBrowser");
+            .join("Brwsr");
         assert_eq!(AppConfig::default_app_data_dir(), expected);
     }
 
@@ -76,8 +76,8 @@ mod macos_tests {
             .join("Info.plist");
         let plist = lint_and_parse_plist(&plist_path);
         assert_eq!(plist["CFBundlePackageType"], "APPL");
-        assert_eq!(plist["CFBundleExecutable"], "agent-browser");
-        assert_eq!(plist["CFBundleIdentifier"], "io.agentbrowser.desktop");
+        assert_eq!(plist["CFBundleExecutable"], "brwsr");
+        assert_eq!(plist["CFBundleIdentifier"], "io.brwsr.desktop");
         assert_eq!(
             plist["CFBundleShortVersionString"],
             env!("CARGO_PKG_VERSION")
@@ -368,8 +368,8 @@ mod macos_tests {
             .join("release")
             .join("bundle")
             .join("macos")
-            .join("AgentBrowser.app");
-        let binary = bundle.join("Contents").join("MacOS").join("agent-browser");
+            .join("Brwsr.app");
+        let binary = bundle.join("Contents").join("MacOS").join("brwsr");
         assert!(
             binary.exists(),
             "bundle binary not found at {}; run ./scripts/package-macos.sh first",
@@ -381,7 +381,7 @@ mod macos_tests {
             .path()
             .join("Library")
             .join("Application Support")
-            .join("AgentBrowser");
+            .join("Brwsr");
         let manifest_path = app_data_dir.join(DEFAULT_MANIFEST_FILENAME);
         let db_path = app_data_dir.join(DEFAULT_DB_FILENAME);
         let profiles_dir = app_data_dir.join("profiles");
@@ -396,7 +396,7 @@ mod macos_tests {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .expect("spawn bundled AgentBrowser"),
+                .expect("spawn bundled Brwsr"),
         ));
 
         wait_for_file(&manifest_path, Duration::from_secs(15)).await;
@@ -694,7 +694,7 @@ mod macos_tests {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .expect("relaunch bundled AgentBrowser"),
+                .expect("relaunch bundled Brwsr"),
         ));
         wait_for_file(&manifest_path, Duration::from_secs(15)).await;
 

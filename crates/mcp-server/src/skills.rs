@@ -8,10 +8,10 @@ use rmcp::model::{
 };
 use rmcp::ErrorData as McpError;
 
-const AGENT_BROWSER_SKILL_NAME: &str = "agent-browser";
-const AGENT_BROWSER_SKILL_DESCRIPTION: &str = "Control the local Agent Browser desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, and audio transcription.";
-const AGENT_BROWSER_SKILL_URI: &str = "skill://agent-browser/SKILL.md";
-const AGENT_BROWSER_SKILL_MD: &str = include_str!("../skills/agent-browser/SKILL.md");
+const AGENT_BROWSER_SKILL_NAME: &str = "brwsr";
+const AGENT_BROWSER_SKILL_DESCRIPTION: &str = "Control the local Brwsr desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, and audio transcription.";
+const AGENT_BROWSER_SKILL_URI: &str = "skill://brwsr/SKILL.md";
+const AGENT_BROWSER_SKILL_MD: &str = include_str!("../skills/brwsr/SKILL.md");
 const MARKDOWN_MIME_TYPE: &str = "text/markdown";
 
 struct BuiltinSkill {

@@ -75,7 +75,7 @@ async fn wait_for_state(
 fn main() {
     let (base_url, stop_server) = spawn_test_server();
     let config = ShellConfig {
-        title: "Agent Browser Smoke".to_owned(),
+        title: "Brwsr Smoke".to_owned(),
         width: 960.0,
         height: 680.0,
         visible: false,

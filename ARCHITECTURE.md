@@ -2,7 +2,7 @@
 
 ## 1. Goals
 
-Agent Browser is a desktop browser runtime that:
+Brwsr is a desktop browser runtime that:
 - starts a local MCP endpoint automatically when the app launches;
 - exposes tabs and page interaction to any compatible MCP client;
 - uses the native WebView available on the host OS;
@@ -21,7 +21,7 @@ Non-goals for the first release:
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│                    Agent Browser App                     │
+│                       Brwsr App                          │
 │                                                          │
 │  Desktop Shell                                           │
 │  ├── Window / toolbar / tabs / address bar                │
@@ -70,7 +70,7 @@ The HTTP server must not block the UI/event-loop thread. Use a dedicated Tokio r
 Actual workspace layout:
 
 ```text
-agent-browser/
+brwsr/
 ├── Cargo.toml
 ├── Cargo.lock
 ├── AGENTS.md

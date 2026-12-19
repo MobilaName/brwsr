@@ -1,7 +1,7 @@
 //! Application lifecycle, settings management, and MCP auto-start (ARCHITECTURE §11).
 //!
 //! Startup order:
-//! 1. Load settings from SQLite (`<app_data_dir>/agent-browser.db`).
+//! 1. Load settings from SQLite (`<app_data_dir>/brwsr.db`).
 //! 2. Initialize profile manager, active profile lock, and browser core.
 //! 3. Bind the MCP loopback listener (`127.0.0.1`) when MCP is enabled.
 //! 4. Load or generate the local bearer token (`0600` in `<app_data_dir>`).
@@ -41,7 +41,7 @@ use transcription::{
 use crate::shell::{McpStatus, WhisperModelStatus};
 
 /// Default SQLite database filename inside the application-data directory.
-pub const DEFAULT_DB_FILENAME: &str = "agent-browser.db";
+pub const DEFAULT_DB_FILENAME: &str = "brwsr.db";
 /// Default profile name created on first launch.
 pub const DEFAULT_PROFILE_NAME: &str = "Default";
 /// Default bounded timeout for graceful MCP and tab shutdown.
@@ -92,7 +92,7 @@ impl AppConfig {
         }
     }
 
-    /// Resolves the default OS application-data directory for Agent Browser.
+    /// Resolves the default OS application-data directory for Brwsr.
     #[must_use]
     pub fn default_app_data_dir() -> PathBuf {
         default_os_app_data_dir()
@@ -456,28 +456,28 @@ fn default_os_app_data_dir() -> PathBuf {
             return PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
-                .join("AgentBrowser");
+                .join("Brwsr");
         }
     }
     #[cfg(target_os = "windows")]
     {
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("AgentBrowser");
+            return PathBuf::from(appdata).join("Brwsr");
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-            return PathBuf::from(xdg).join("agent-browser");
+            return PathBuf::from(xdg).join("brwsr");
         }
         if let Some(home) = std::env::var_os("HOME") {
             return PathBuf::from(home)
                 .join(".local")
                 .join("share")
-                .join("agent-browser");
+                .join("brwsr");
         }
     }
-    PathBuf::from(".agent-browser")
+    PathBuf::from(".brwsr")
 }
 
 const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(200);

@@ -1,11 +1,11 @@
 ---
-name: agent-browser
-description: Control the local Agent Browser desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, and audio transcription.
+name: brwsr
+description: Control the local Brwsr desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, and audio transcription.
 ---
 
-# Agent Browser Skill
+# Brwsr Skill
 
-Use `agent-browser` through its typed MCP tools—never assume CSS selectors or arbitrary JavaScript evaluation.
+Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrary JavaScript evaluation.
 
 ## Core Interaction Loop
 

@@ -6,7 +6,7 @@ use tempfile::tempdir;
 #[test]
 fn open_creates_database_and_applies_migrations_to_latest_version() {
     let dir = tempdir().unwrap();
-    let db_path = dir.path().join("nested").join("agent_browser.sqlite");
+    let db_path = dir.path().join("nested").join("brwsr.sqlite");
 
     let db = Db::open(&db_path).unwrap();
 
@@ -18,7 +18,7 @@ fn open_creates_database_and_applies_migrations_to_latest_version() {
 #[test]
 fn reopening_existing_database_is_idempotent() {
     let dir = tempdir().unwrap();
-    let db_path = dir.path().join("agent_browser.sqlite");
+    let db_path = dir.path().join("brwsr.sqlite");
 
     {
         let db = Db::open(&db_path).unwrap();

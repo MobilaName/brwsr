@@ -37,7 +37,7 @@ struct DelegateIvars {
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "AgentBrowserSCAudioOutputDelegate"]
+    #[name = "BrwsrSCAudioOutputDelegate"]
     #[ivars = DelegateIvars]
     struct StreamOutputDelegate;
 
@@ -322,10 +322,7 @@ fn start_sc_stream(sink: AudioSampleSink) -> Result<ActiveScStream, BrowserError
     };
 
     let delegate = StreamOutputDelegate::new(sink);
-    let queue = DispatchQueue::new(
-        "com.agent-browser.sc-audio",
-        dispatch2::DispatchQueueAttr::SERIAL,
-    );
+    let queue = DispatchQueue::new("com.brwsr.sc-audio", dispatch2::DispatchQueueAttr::SERIAL);
 
     unsafe {
         stream.addStreamOutput_type_sampleHandlerQueue_error(

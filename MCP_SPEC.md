@@ -21,7 +21,7 @@ Example:
 ```json
 {
   "schema_version": 1,
-  "app": "Agent Browser",
+  "app": "Brwsr",
   "endpoint": "http://127.0.0.1:51214/mcp",
   "transport": "streamable-http"
 }
@@ -264,7 +264,7 @@ Stops OS-level audio capture, flushes remaining buffered audio, and returns the 
 
 The MCP server advertises `resources` and the `io.modelcontextprotocol/skills` extension (`skills/list`, `skills/get`, `resources/list`, `resources/read`) and serves one built-in skill:
 
-- `skill://agent-browser/SKILL.md` — guidance for using `agent-browser` tools (`page_snapshot`, `element_id` + `expected_revision`, `page_wait`, `page_screenshot`, and `transcription_*`).
+- `skill://brwsr/SKILL.md` — guidance for using `brwsr` tools (`page_snapshot`, `element_id` + `expected_revision`, `page_wait`, `page_screenshot`, and `transcription_*`).
 
 ## 6. Error contract
 

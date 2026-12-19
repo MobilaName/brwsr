@@ -362,10 +362,7 @@ impl ServerHandler for BrowserMcpHandler {
                 .enable_skills()
                 .build(),
         )
-        .with_server_info(Implementation::new(
-            "agent-browser",
-            env!("CARGO_PKG_VERSION"),
-        ))
+        .with_server_info(Implementation::new("brwsr", env!("CARGO_PKG_VERSION")))
     }
 
     async fn list_tools(

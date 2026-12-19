@@ -17,9 +17,9 @@ pub const MODEL_URL: &str =
 pub const MODEL_SHA256: &str = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
 
 /// Optional environment variable overriding the model file path.
-pub const MODEL_ENV_VAR: &str = "AGENT_BROWSER_WHISPER_MODEL_PATH";
+pub const MODEL_ENV_VAR: &str = "BRWSR_WHISPER_MODEL_PATH";
 
-/// Resolves the model path from `AGENT_BROWSER_WHISPER_MODEL_PATH` if set and
+/// Resolves the model path from `BRWSR_WHISPER_MODEL_PATH` if set and
 /// non-empty, otherwise `<app_data_dir>/models/ggml-large-v3-turbo-q5_0.bin`.
 pub fn resolve_model_path(app_data_dir: &Path) -> PathBuf {
     let env_val = std::env::var_os(MODEL_ENV_VAR);
@@ -64,8 +64,8 @@ mod tests {
 
     #[test]
     fn resolve_model_path_uses_app_data_dir_when_env_unset_or_empty() {
-        let app_data = Path::new("/tmp/agent-browser-data");
-        let expected = PathBuf::from("/tmp/agent-browser-data/models/ggml-large-v3-turbo-q5_0.bin");
+        let app_data = Path::new("/tmp/brwsr-data");
+        let expected = PathBuf::from("/tmp/brwsr-data/models/ggml-large-v3-turbo-q5_0.bin");
 
         assert_eq!(resolve_model_path_with_env(app_data, None), expected);
         assert_eq!(
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn resolve_model_path_prefers_non_empty_env_override() {
-        let app_data = Path::new("/tmp/agent-browser-data");
+        let app_data = Path::new("/tmp/brwsr-data");
         let custom = Path::new("/custom/models/my-model.bin");
 
         assert_eq!(

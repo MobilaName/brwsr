@@ -57,7 +57,7 @@ const PAGE1_HTML: &str = r#"<!doctype html>
 <html>
   <head><meta charset="utf-8"><title>Spike Page One</title></head>
   <body style="font-family: -apple-system, sans-serif; padding: 24px; background: #f5f7fa;">
-    <h1>Agent Browser Wry Spike - Page 1</h1>
+    <h1>Brwsr Wry Spike - Page 1</h1>
     <p id="status">Initialized</p>
   </body>
 </html>
@@ -67,7 +67,7 @@ const PAGE2_HTML: &str = r#"<!doctype html>
 <html>
   <head><meta charset="utf-8"><title>Spike Page Two</title></head>
   <body style="font-family: -apple-system, sans-serif; padding: 24px; background: #eef6ee;">
-    <h1>Agent Browser Wry Spike - Page 2</h1>
+    <h1>Brwsr Wry Spike - Page 2</h1>
     <p id="status">Navigated</p>
   </body>
 </html>
@@ -420,7 +420,7 @@ fn run_spike() -> Result<(), SpikeError> {
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
-        .with_title("Agent Browser — Wry macOS Spike (T16)")
+        .with_title("Brwsr — Wry macOS Spike (T16)")
         .build(&event_loop)
         .map_err(|e| SpikeError::WebView(e.to_string()))?;
 

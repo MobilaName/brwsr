@@ -11,7 +11,7 @@ cargo run -p app
 ## Scripted Verification Steps
 
 1. **Window & Chrome**:
-   - Confirm the `Agent Browser` window opens with a top chrome bar (76px: tab bar + toolbar) and an initial tab (`about:blank`).
+   - Confirm the `Brwsr` window opens with a top chrome bar (76px: tab bar + toolbar) and an initial tab (`about:blank`).
    - Confirm the MCP status pill on the right reads `MCP: Stopped` (in T27 standalone shell mode; MCP auto-start is wired in T28).
 2. **Address Bar & Loading Indicator**:
    - Click the address bar, type `example.com`, and press `Return`.

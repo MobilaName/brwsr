@@ -14,7 +14,7 @@ const MALICIOUS_URLS: &[&str] = &[
     "chrome://settings",
     "ftp://evil.example/payload",
     "ws://evil.example/socket",
-    "agentbrowser://internal",
+    "brwsr://internal",
 ];
 
 #[test]

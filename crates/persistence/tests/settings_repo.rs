@@ -27,7 +27,7 @@ fn saved_settings_persist_across_database_reopen() {
     let custom = Settings {
         mcp_enabled: false,
         mcp_port: Some(49152),
-        profile_root: Some(PathBuf::from("/tmp/agent-browser-profiles")),
+        profile_root: Some(PathBuf::from("/tmp/brwsr-profiles")),
         session_restore: true,
         allow_sensitive_typing: true,
     };

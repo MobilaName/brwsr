@@ -1,6 +1,6 @@
 # Performance Baselines (macOS)
 
-Measured performance baselines for **Agent Browser** on the macOS development host. All numbers below are **observed measurements** from running the `--release` build; no targets or projections are invented.
+Measured performance baselines for **Brwsr** on the macOS development host. All numbers below are **observed measurements** from running the `--release` build; no targets or projections are invented.
 
 Linux and Windows baselines are **not measured** (no host hardware/runtime verification on this machine; see [PLATFORMS.md](PLATFORMS.md)).
 

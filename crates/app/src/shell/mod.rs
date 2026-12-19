@@ -189,7 +189,7 @@ impl ShellState {
             tabs: Vec::new(),
             active_tab: None,
             address_url: String::new(),
-            title: "Agent Browser".to_owned(),
+            title: "Brwsr".to_owned(),
             loading: false,
             can_go_back: false,
             can_go_forward: false,
@@ -428,7 +428,7 @@ impl ShellController {
             self.state.can_go_forward = active.can_go_forward;
         } else {
             self.state.address_url.clear();
-            self.state.title = "Agent Browser".to_owned();
+            self.state.title = "Brwsr".to_owned();
             self.state.loading = false;
             self.state.can_go_back = false;
             self.state.can_go_forward = false;

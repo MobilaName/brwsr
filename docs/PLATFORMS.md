@@ -1,6 +1,6 @@
 # Platform Support & Verification Matrix
 
-This document records verified platform behavior for Agent Browser. Capabilities are marked as verified only after running on the target OS.
+This document records verified platform behavior for Brwsr. Capabilities are marked as verified only after running on the target OS.
 
 ## Summary Matrix
 

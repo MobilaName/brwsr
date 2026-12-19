@@ -1,10 +1,10 @@
-# AGENTS.md — Agent Browser
+# AGENTS.md — Brwsr
 
 Instructions for AI coding agents working in this repository.
 
 ## Project mission
 
-Build Agent Browser: a lightweight, cross-platform desktop browser controlled by AI agents through a local HTTP MCP server.
+Build Brwsr: a lightweight, cross-platform desktop browser controlled by AI agents through a local HTTP MCP server.
 
 The application uses native system WebViews:
 - macOS: WKWebView / WebKit;

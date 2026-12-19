@@ -2,7 +2,7 @@
 
 ## 1. MVP outcome
 
-A user installs Agent Browser, launches it, and can connect an MCP-compatible agent to the browser through a local HTTP endpoint without manually starting a second server.
+A user installs Brwsr, launches it, and can connect an MCP-compatible agent to the browser through a local HTTP endpoint without manually starting a second server.
 
 The MVP is complete only when this works on macOS, Windows, and Linux, with platform-specific limitations clearly reported.
 
