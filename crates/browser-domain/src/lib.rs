@@ -16,7 +16,7 @@ pub mod url_policy;
 
 pub use capability::{Capability, EngineCapabilities};
 pub use error::BrowserError;
-pub use ids::{ElementId, ProfileId, TabId};
+pub use ids::{ElementId, EntryId, ProfileId, TabId};
 pub use limits::{RequestLimits, ScreenshotLimits, SnapshotLimits};
 pub use random::{DeterministicRandom, OsRandom, RandomSource};
 pub use revision::{DocumentRevision, ElementHandle};

@@ -8,10 +8,15 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use browser_core::BrowserHandle;
 use browser_domain::{
-    BrowserError, DocumentRevision, ElementId, ScreenshotLimits, SnapshotLimits, TabId, UrlPolicy,
+    BrowserError, DocumentRevision, ElementId, EntryId, ScreenshotLimits, SnapshotLimits, TabId,
+    UrlPolicy,
 };
 use browser_engine::{
     validate_window_size, NavigationOutcome, ScreenshotFormat, ScreenshotOptions,
+};
+use credentials::{
+    CredentialKind, CredentialService, ResolveRequest, SaveCredential, SecretValue,
+    UpdateCredential,
 };
 use page_bridge::{
     ActionOutcome, BridgeWaitCondition, ScrollDirection, ScrollRequest, SnapshotRequest,
@@ -127,6 +132,50 @@ struct TranscriptionStopArgs {
     session_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialListArgs {
+    domain: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialSaveArgs {
+    domain: String,
+    #[serde(default)]
+    allowed_domains: Vec<String>,
+    username: Option<String>,
+    label: Option<String>,
+    password: Option<String>,
+    #[serde(default)]
+    generate_password: bool,
+    totp_secret: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialUpdateArgs {
+    entry_id: String,
+    username: Option<String>,
+    label: Option<String>,
+    password: Option<String>,
+    #[serde(default)]
+    generate_password: bool,
+    totp_secret: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialFillArgs {
+    tab_id: String,
+    element_id: String,
+    expected_revision: DocumentRevision,
+    kind: CredentialKind,
+    domain: Option<String>,
+    username: Option<String>,
+    entry_id: Option<String>,
+}
+
 /// Converts a [`BrowserError`] into a structured MCP tool error result.
 pub(crate) fn error_result(err: BrowserError) -> CallToolResult {
     CallToolResult::structured_error(json!({
@@ -162,6 +211,14 @@ fn require_transcription(
     })
 }
 
+fn require_credentials(
+    service: Option<&CredentialService>,
+) -> Result<&CredentialService, BrowserError> {
+    service.ok_or_else(|| BrowserError::EngineError {
+        detail: "credential service is not attached".to_owned(),
+    })
+}
+
 fn serialize_structured<T: Serialize>(
     value: &T,
     label: &str,
@@ -181,6 +238,13 @@ fn require_non_empty<'a>(name: &str, value: &'a str) -> Result<&'a str, BrowserE
     Ok(value)
 }
 
+fn optional_non_empty<'a>(
+    name: &str,
+    value: Option<&'a str>,
+) -> Result<Option<&'a str>, BrowserError> {
+    value.map(|v| require_non_empty(name, v)).transpose()
+}
+
 fn navigation_result(tab_id: TabId, outcome: NavigationOutcome) -> CallToolResult {
     CallToolResult::structured(json!({
         "tab_id": tab_id,
@@ -195,6 +259,7 @@ fn navigation_result(tab_id: TabId, outcome: NavigationOutcome) -> CallToolResul
 pub(crate) async fn dispatch_call_tool(
     handle: Option<&BrowserHandle>,
     transcription: Option<&TranscriptionHandle>,
+    credentials: Option<&CredentialService>,
     url_policy: UrlPolicy,
     request: CallToolRequestParams,
 ) -> Result<CallToolResponse, McpError> {
@@ -221,6 +286,10 @@ pub(crate) async fn dispatch_call_tool(
         "transcription_start" => handle_transcription_start(transcription, request.arguments).await,
         "transcription_read" => handle_transcription_read(transcription, request.arguments).await,
         "transcription_stop" => handle_transcription_stop(transcription, request.arguments).await,
+        "credential_list" => handle_credential_list(credentials, request.arguments),
+        "credential_save" => handle_credential_save(credentials, request.arguments),
+        "credential_update" => handle_credential_update(credentials, request.arguments),
+        "credential_fill" => handle_credential_fill(handle, credentials, request.arguments).await,
         _ => {
             return Err(McpError::invalid_params(
                 format!("unknown tool: {name}"),
@@ -602,10 +671,7 @@ async fn handle_transcription_start(
             });
         }
     };
-    let language = args
-        .language
-        .map(|lang| require_non_empty("language", &lang).map(str::to_owned))
-        .transpose()?;
+    let language = optional_non_empty("language", args.language.as_deref())?.map(str::to_owned);
     let tab_id = args.tab_id.as_deref().map(TabId::parse).transpose()?;
 
     let handle = require_transcription(transcription)?;
@@ -634,13 +700,101 @@ async fn handle_transcription_stop(
     arguments: Option<JsonObject>,
 ) -> Result<CallToolResult, BrowserError> {
     let args: TranscriptionStopArgs = parse_args(arguments)?;
-    let session_id = args
-        .session_id
-        .as_deref()
-        .map(|sid| require_non_empty("session_id", sid))
-        .transpose()?;
+    let session_id = optional_non_empty("session_id", args.session_id.as_deref())?;
 
     let handle = require_transcription(transcription)?;
     let status = handle.stop(session_id).await?;
     serialize_structured(&status, "transcription status")
+}
+
+fn handle_credential_list(
+    credentials: Option<&CredentialService>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: CredentialListArgs = parse_args(arguments)?;
+    let domain = optional_non_empty("domain", args.domain.as_deref())?;
+    let service = require_credentials(credentials)?;
+    let entries = service.list(domain)?;
+    Ok(CallToolResult::structured(
+        json!({ "credentials": entries }),
+    ))
+}
+
+fn handle_credential_save(
+    credentials: Option<&CredentialService>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: CredentialSaveArgs = parse_args(arguments)?;
+    let service = require_credentials(credentials)?;
+    let entry_id = service.save(SaveCredential {
+        domain: args.domain,
+        allowed_domains: args.allowed_domains,
+        username: args.username,
+        label: args.label,
+        password: args.password.map(SecretValue::new),
+        generate_password: args.generate_password,
+        totp_secret: args.totp_secret.map(SecretValue::new),
+    })?;
+    Ok(CallToolResult::structured(json!({ "entry_id": entry_id })))
+}
+
+fn handle_credential_update(
+    credentials: Option<&CredentialService>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: CredentialUpdateArgs = parse_args(arguments)?;
+    let entry_id = EntryId::parse(&args.entry_id)?;
+    let service = require_credentials(credentials)?;
+    service.update(UpdateCredential {
+        entry_id,
+        username: args.username,
+        label: args.label,
+        password: args.password.map(SecretValue::new),
+        generate_password: args.generate_password,
+        totp_secret: args.totp_secret.map(SecretValue::new),
+    })?;
+    Ok(CallToolResult::structured(json!({
+        "ok": true,
+        "entry_id": entry_id,
+    })))
+}
+
+async fn handle_credential_fill(
+    handle: Option<&BrowserHandle>,
+    credentials: Option<&CredentialService>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: CredentialFillArgs = parse_args(arguments)?;
+    let tab_id = TabId::parse(&args.tab_id)?;
+    let element_id = ElementId::parse(&args.element_id)?;
+    let entry_id = args.entry_id.as_deref().map(EntryId::parse).transpose()?;
+    let domain = optional_non_empty("domain", args.domain.as_deref())?.map(str::to_owned);
+    let username = optional_non_empty("username", args.username.as_deref())?.map(str::to_owned);
+
+    let handle = require_handle(handle)?;
+    let service = require_credentials(credentials)?;
+
+    let tab = handle.tab_state(tab_id).await?;
+    let resolved = service.resolve(&ResolveRequest {
+        tab_url: tab.url,
+        kind: args.kind,
+        domain,
+        username,
+        entry_id,
+    })?;
+
+    let req = TypeRequest {
+        element_id: String::new(),
+        text: resolved.value.expose().to_owned(),
+        clear_first: true,
+    };
+    let _outcome = handle
+        .type_text(tab_id, element_id, args.expected_revision, req)
+        .await?;
+
+    Ok(CallToolResult::structured(json!({
+        "ok": true,
+        "kind": args.kind,
+        "entry_id": resolved.entry_id,
+    })))
 }

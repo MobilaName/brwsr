@@ -14,6 +14,7 @@ browser-core = { path = "../browser-core" }
 browser-domain = { path = "../browser-domain" }
 browser-engine = { path = "../browser-engine" }
 bytes = "1.12.2"
+credentials = { path = "../credentials" }
 getrandom = "0.4.4"
 http = "1.6.0"
 http-body-util = "0.1.5"
@@ -33,6 +34,7 @@ tracing = "0.1.45"
 transcription = { path = "../transcription" }
 
 [dev-dependencies]
+persistence = { path = "../persistence" }
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync", "time"] }

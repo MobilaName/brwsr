@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use crate::error::PersistenceError;
 
 /// Highest schema version known to this build of `persistence`.
-pub const LATEST_SCHEMA_VERSION: u32 = 3;
+pub const LATEST_SCHEMA_VERSION: u32 = 4;
 
 struct Migration {
     version: u32,
@@ -54,6 +54,23 @@ INSERT OR IGNORE INTO mcp_endpoint (id) VALUES (1);
         version: 3,
         sql: r#"
 UPDATE settings SET mcp_port = 51214 WHERE id = 1 AND mcp_port IS NULL;
+"#,
+    },
+    Migration {
+        version: 4,
+        sql: r#"
+CREATE TABLE IF NOT EXISTS credentials (
+    id TEXT PRIMARY KEY,
+    domain TEXT NOT NULL,
+    allowed_domains TEXT NOT NULL DEFAULT '',
+    label TEXT,
+    username TEXT,
+    has_password INTEGER NOT NULL DEFAULT 0,
+    has_totp INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_credentials_domain ON credentials (domain);
 "#,
     },
 ];
@@ -124,6 +141,7 @@ mod tests {
         assert!(tables.contains(&"settings".to_owned()));
         assert!(tables.contains(&"profiles".to_owned()));
         assert!(tables.contains(&"mcp_endpoint".to_owned()));
+        assert!(tables.contains(&"credentials".to_owned()));
 
         const FORBIDDEN_SUBSTRINGS: &[&str] = &[
             "token",
@@ -153,6 +171,10 @@ mod tests {
                 let lower = col.to_ascii_lowercase();
                 // `mcp_endpoint.token_file` stores a filesystem path only, never a token secret.
                 if table == "mcp_endpoint" && lower == "token_file" {
+                    continue;
+                }
+                // `credentials.has_*` are boolean presence flags; the secrets live in the OS keychain.
+                if table == "credentials" && matches!(lower.as_str(), "has_password" | "has_totp") {
                     continue;
                 }
                 for forbidden in FORBIDDEN_SUBSTRINGS {

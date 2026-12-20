@@ -1,4 +1,4 @@
-//! Opaque identifiers for tabs, elements, and profiles.
+//! Opaque identifiers for tabs, elements, profiles, and credential entries.
 //!
 //! These are the *only* agent-facing handles into the browser. They are
 //! opaque by construction: they carry no page meaning and no selector
@@ -140,6 +140,12 @@ opaque_id!(
     "prof_"
 );
 
+opaque_id!(
+    /// Opaque identifier for a stored credential entry (no secret content).
+    EntryId,
+    "cred_"
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +154,17 @@ mod tests {
     const TAB_VALID: &str = "tab_0123456789abcdef";
     const EL_VALID: &str = "el_ffffffffffffffff";
     const PROF_VALID: &str = "prof_0000000000000042";
+
+    #[test]
+    fn entry_id_round_trips_cred_prefix_and_rejects_others() {
+        assert_eq!(
+            EntryId::parse("cred_0000000000000042")
+                .expect("valid entry")
+                .as_str(),
+            "cred_0000000000000042"
+        );
+        assert!(EntryId::parse(PROF_VALID).is_err());
+    }
 
     #[test]
     fn parse_accepts_valid_ids_for_all_types() {

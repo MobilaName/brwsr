@@ -12,6 +12,7 @@ browser-core = { path = "../browser-core" }
 browser-domain = { path = "../browser-domain" }
 browser-engine = { path = "../browser-engine" }
 browser-engine-wry = { path = "../browser-engine-wry" }
+credentials = { path = "../credentials" }
 mcp-server = { path = "../mcp-server" }
 persistence = { path = "../persistence" }
 transcription = { path = "../transcription" }

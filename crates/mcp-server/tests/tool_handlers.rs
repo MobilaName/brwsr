@@ -1050,3 +1050,441 @@ async fn browser_resize_enforces_minimum_320x480_and_resizes_window(
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn credential_management_tools_save_list_update_without_leaking_secrets(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use credentials::{CredentialService, MemoryStore};
+    use persistence::Db;
+    use std::sync::Arc;
+
+    let store = Arc::new(MemoryStore::default());
+    let svc = Arc::new(CredentialService::new(Db::open_in_memory()?, store));
+    let mut cfg = McpServerConfig::new(TEST_TOKEN);
+    cfg.credentials = Some(svc);
+
+    let (handle, _actor_join) =
+        EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, MockEngine::new)?;
+    let server = McpServerHandle::bind_with_browser(cfg, handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let saved = mcp
+        .call_tool(
+            "credential_save",
+            json!({
+                "domain": "Example.com",
+                "allowed_domains": ["sso.example.net"],
+                "username": "alice@example.com",
+                "label": "work",
+                "password": "super-secret-password-1",
+                "totp_secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+            }),
+        )
+        .await?;
+    assert_ne!(saved["isError"], true);
+    let entry_id = saved["structuredContent"]["entry_id"]
+        .as_str()
+        .ok_or("missing entry_id")?
+        .to_owned();
+    assert!(!saved.to_string().contains("super-secret-password-1"));
+    assert!(!saved.to_string().contains("GEZDGNBVGY3TQOJQ"));
+
+    let listed = mcp
+        .call_tool("credential_list", json!({ "domain": "example.com" }))
+        .await?;
+    assert_ne!(listed["isError"], true);
+    let entries = listed["structuredContent"]["credentials"]
+        .as_array()
+        .ok_or("missing credentials array")?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["entry_id"], entry_id);
+    assert_eq!(entries[0]["domain"], "example.com");
+    assert_eq!(entries[0]["allowed_domains"], json!(["sso.example.net"]));
+    assert_eq!(entries[0]["username"], "alice@example.com");
+    assert_eq!(entries[0]["label"], "work");
+    assert_eq!(entries[0]["has_password"], true);
+    assert_eq!(entries[0]["has_totp"], true);
+    assert!(!listed.to_string().contains("super-secret-password-1"));
+    assert!(!listed.to_string().contains("GEZDGNBVGY3TQOJQ"));
+
+    let updated = mcp
+        .call_tool(
+            "credential_update",
+            json!({
+                "entry_id": entry_id,
+                "label": "personal",
+                "generate_password": true
+            }),
+        )
+        .await?;
+    assert_ne!(updated["isError"], true);
+    assert_eq!(updated["structuredContent"]["ok"], true);
+    assert_eq!(updated["structuredContent"]["entry_id"], entry_id);
+
+    let listed_after = mcp.call_tool("credential_list", json!({})).await?;
+    assert_eq!(
+        listed_after["structuredContent"]["credentials"][0]["label"],
+        "personal"
+    );
+
+    // Unknown field is rejected.
+    let bad = mcp
+        .call_tool(
+            "credential_save",
+            json!({ "domain": "example.com", "unknown": 1 }),
+        )
+        .await?;
+    assert_eq!(bad["isError"], true);
+    assert_eq!(bad["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // credential_delete is not exposed over MCP.
+    let del_req = json!({
+        "jsonrpc": "2.0",
+        "id": 999,
+        "method": "tools/call",
+        "params": { "name": "credential_delete", "arguments": { "entry_id": entry_id } }
+    });
+    let (_, _, del_body) = post_mcp(
+        &mcp.client,
+        &mcp.endpoint,
+        &mcp.origin,
+        mcp.session_id.as_deref(),
+        &del_req,
+    )
+    .await?;
+    assert_eq!(del_body.ok_or("missing body")?["error"]["code"], -32602);
+
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn credential_fill_types_username_password_otp_and_enforces_origin_and_revision(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use credentials::{CredentialService, MemoryStore};
+    use persistence::Db;
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingMockEngine {
+        inner: MockEngine,
+        typed: Arc<Mutex<Vec<TypeRequest>>>,
+    }
+    impl BrowserEngine for RecordingMockEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> EngineInfo {
+            self.inner.engine_info()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.inner.create_tab(initial_url)?;
+            self.inner
+                .set_tab_snapshot(state.tab_id, sample_raw_snapshot())?;
+            self.inner.tab_state(state.tab_id)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            let out = self.inner.navigate(tab_id, url)?;
+            self.inner.set_tab_snapshot(tab_id, sample_raw_snapshot())?;
+            Ok(out)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.click(tab_id, element_id)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.typed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(request.clone());
+            self.inner.type_text(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+    }
+
+    let typed = Arc::new(Mutex::new(Vec::new()));
+    let typed_clone = Arc::clone(&typed);
+    let store = Arc::new(MemoryStore::default());
+    let svc = Arc::new(CredentialService::new(Db::open_in_memory()?, store));
+    let mut cfg = McpServerConfig::new(TEST_TOKEN);
+    cfg.credentials = Some(svc);
+
+    let (handle, _actor_join) =
+        EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, move || {
+            RecordingMockEngine {
+                inner: MockEngine::new(),
+                typed: typed_clone,
+            }
+        })?;
+    let server = McpServerHandle::bind_with_browser(cfg, handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let saved = mcp
+        .call_tool(
+            "credential_save",
+            json!({
+                "domain": "example.com",
+                "allowed_domains": ["sso.example.net"],
+                "username": "alice@example.com",
+                "password": "my-secret-password",
+                "totp_secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+            }),
+        )
+        .await?;
+    let entry_id = saved["structuredContent"]["entry_id"]
+        .as_str()
+        .ok_or("missing entry_id")?
+        .to_owned();
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://login.example.com/" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing rev")?;
+    let elem_id = snap["structuredContent"]["elements"][1]["element_id"]
+        .as_str()
+        .ok_or("missing input element_id")?
+        .to_owned();
+
+    // Fill username, password, otp.
+    for kind in ["username", "password", "otp"] {
+        let res = mcp
+            .call_tool(
+                "credential_fill",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": elem_id,
+                    "expected_revision": rev,
+                    "kind": kind,
+                }),
+            )
+            .await?;
+        assert_ne!(res["isError"], true, "fill {kind} failed: {res}");
+        assert_eq!(
+            res["structuredContent"],
+            json!({ "ok": true, "kind": kind, "entry_id": entry_id })
+        );
+        assert!(!res.to_string().contains("my-secret-password"));
+    }
+
+    {
+        let calls = typed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(calls.len(), 3);
+        assert!(calls.iter().all(|c| c.clear_first));
+        assert_eq!(calls[0].text, "alice@example.com");
+        assert_eq!(calls[1].text, "my-secret-password");
+        assert_eq!(calls[2].text.len(), 6);
+        assert!(calls[2].text.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    // Stale revision rejected.
+    let stale = mcp
+        .call_tool(
+            "credential_fill",
+            json!({
+                "tab_id": tab_id,
+                "element_id": elem_id,
+                "expected_revision": rev + 99,
+                "kind": "password",
+            }),
+        )
+        .await?;
+    assert_eq!(stale["isError"], true);
+    assert_eq!(stale["structuredContent"]["code"], "STALE_ELEMENT");
+
+    // Unknown field rejected.
+    let extra = mcp
+        .call_tool(
+            "credential_fill",
+            json!({
+                "tab_id": tab_id,
+                "element_id": elem_id,
+                "expected_revision": rev,
+                "kind": "password",
+                "extra": 1
+            }),
+        )
+        .await?;
+    assert_eq!(extra["isError"], true);
+    assert_eq!(extra["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // HTTP rejected.
+    let http_tab = mcp
+        .call_tool("tabs_open", json!({ "url": "http://example.com/" }))
+        .await?;
+    let http_tid = http_tab["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing http tab_id")?;
+    let http_snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": http_tid }))
+        .await?;
+    let http_rev = http_snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing http rev")?;
+    let http_elem = http_snap["structuredContent"]["elements"][1]["element_id"]
+        .as_str()
+        .ok_or("missing http elem")?;
+    let http_err = mcp
+        .call_tool(
+            "credential_fill",
+            json!({
+                "tab_id": http_tid,
+                "element_id": http_elem,
+                "expected_revision": http_rev,
+                "kind": "password",
+            }),
+        )
+        .await?;
+    assert_eq!(http_err["isError"], true);
+    assert_eq!(http_err["structuredContent"]["code"], "PERMISSION_DENIED");
+
+    // Domain override mismatch rejected.
+    let evil_tab = mcp
+        .call_tool("tabs_open", json!({ "url": "https://evil.io/" }))
+        .await?;
+    let evil_tid = evil_tab["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing evil tab_id")?;
+    let evil_snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": evil_tid }))
+        .await?;
+    let evil_rev = evil_snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing evil rev")?;
+    let evil_elem = evil_snap["structuredContent"]["elements"][1]["element_id"]
+        .as_str()
+        .ok_or("missing evil elem")?;
+    let mismatch = mcp
+        .call_tool(
+            "credential_fill",
+            json!({
+                "tab_id": evil_tid,
+                "element_id": evil_elem,
+                "expected_revision": evil_rev,
+                "kind": "password",
+                "domain": "example.com"
+            }),
+        )
+        .await?;
+    assert_eq!(mismatch["isError"], true);
+    assert_eq!(mismatch["structuredContent"]["code"], "PERMISSION_DENIED");
+
+    // Ambiguity error when >1 matching entry without selector.
+    mcp.call_tool(
+        "credential_save",
+        json!({
+            "domain": "example.com",
+            "username": "bob@example.com",
+            "password": "bob-secret-password"
+        }),
+    )
+    .await?;
+    let ambig = mcp
+        .call_tool(
+            "credential_fill",
+            json!({
+                "tab_id": tab_id,
+                "element_id": elem_id,
+                "expected_revision": rev,
+                "kind": "password",
+            }),
+        )
+        .await?;
+    assert_eq!(ambig["isError"], true);
+    assert_eq!(ambig["structuredContent"]["code"], "INVALID_ARGUMENT");
+    let msg = ambig["structuredContent"]["message"].as_str().unwrap_or("");
+    assert!(msg.contains("alice@example.com") && msg.contains("bob@example.com"));
+    assert!(!msg.contains("my-secret-password") && !msg.contains("bob-secret-password"));
+
+    server.shutdown().await;
+    Ok(())
+}

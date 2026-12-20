@@ -20,6 +20,7 @@ fn main() -> ExitCode {
                 let _ = handle
                     .set_whisper_status(runtime.initial_whisper_status())
                     .await;
+                let _ = handle.set_credentials_service(runtime.credentials()).await;
 
                 let mut download_rx = handle.take_download_requests();
                 let mut downloader = WhisperDownloadCoordinator::new(runtime.whisper_model_path());

@@ -82,6 +82,7 @@ brwsr/
 │   ├── page-bridge/          # injected JS and bridge protocol
 │   ├── snapshot/             # DOM/a11y extraction, masking, and element registry
 │   ├── mcp-server/           # MCP tools and Streamable HTTP transport (rmcp + axum)
+│   ├── credentials/          # credential vault primitives: keychain store, TOTP, password generator, domain match
 │   ├── transcription/        # OS-level audio capture & local whisper.cpp transcription
 │   ├── persistence/          # SQLite repositories (rusqlite)
 │   └── app/                  # desktop entry point, lifecycle, and shell UI

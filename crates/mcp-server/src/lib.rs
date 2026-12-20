@@ -20,6 +20,7 @@ use axum::middleware as axum_middleware;
 use axum::Router;
 use browser_core::BrowserHandle;
 use browser_domain::{BrowserError, RequestLimits, UrlPolicy};
+use credentials::CredentialService;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, GetSkillRequestParams, GetSkillResult, Implementation,
@@ -93,6 +94,8 @@ pub struct McpServerConfig {
     pub expensive_op_rate_limit: RateLimitConfig,
     /// URL policy applied to `tabs_open` and `page_navigate`.
     pub url_policy: UrlPolicy,
+    /// Optional credential vault service for `credential_*` tools.
+    pub credentials: Option<Arc<CredentialService>>,
 }
 
 impl std::fmt::Debug for McpServerConfig {
@@ -108,6 +111,10 @@ impl std::fmt::Debug for McpServerConfig {
             .field("max_response_bytes", &self.max_response_bytes)
             .field("expensive_op_rate_limit", &self.expensive_op_rate_limit)
             .field("url_policy", &self.url_policy)
+            .field(
+                "credentials",
+                &self.credentials.as_ref().map(|_| "CredentialService"),
+            )
             .finish()
     }
 }
@@ -125,6 +132,7 @@ impl McpServerConfig {
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             expensive_op_rate_limit: RateLimitConfig::default(),
             url_policy: UrlPolicy::default(),
+            credentials: None,
         }
     }
 
@@ -140,6 +148,7 @@ impl McpServerConfig {
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             expensive_op_rate_limit: RateLimitConfig::default(),
             url_policy: UrlPolicy::default(),
+            credentials: None,
         }
     }
 }
@@ -319,9 +328,11 @@ fn build_mcp_router(
     let mut http_config = StreamableHttpServerConfig::default();
     http_config.cancellation_token = cancellation_token;
 
+    let credentials = config.credentials.clone();
     let handler = BrowserMcpHandler {
         browser,
         transcription,
+        credentials,
         url_policy: config.url_policy,
     };
     let session_manager = Arc::new(LocalSessionManager::default());
@@ -350,6 +361,7 @@ fn build_mcp_router(
 struct BrowserMcpHandler {
     browser: Option<BrowserHandle>,
     transcription: Option<TranscriptionHandle>,
+    credentials: Option<Arc<CredentialService>>,
     url_policy: UrlPolicy,
 }
 
@@ -381,6 +393,7 @@ impl ServerHandler for BrowserMcpHandler {
         handlers::dispatch_call_tool(
             self.browser.as_ref(),
             self.transcription.as_ref(),
+            self.credentials.as_deref(),
             self.url_policy,
             request,
         )

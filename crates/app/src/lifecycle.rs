@@ -15,6 +15,7 @@
 //! 4. Close the engine thread, profile lock, and SQLite connection.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,7 @@ use browser_core::{
 };
 use browser_domain::BrowserError;
 use browser_engine::BrowserEngine;
+use credentials::{CredentialService, KeyringStore, MemoryStore, SecretStore};
 use mcp_server::{
     ConnectionManifest, ManifestError, ManifestHandle, McpServerConfig, McpServerError,
     McpServerHandle, TokenStore,
@@ -109,6 +111,7 @@ pub struct AppRuntime {
     engine_thread: Option<JoinHandle<()>>,
     whisper_model_path: PathBuf,
     transcription: Option<TranscriptionHandle>,
+    credentials: Arc<CredentialService>,
     mcp_server: Option<McpServerHandle>,
     mcp_status: McpStatus,
 }
@@ -123,7 +126,14 @@ impl AppRuntime {
     {
         let (browser, engine_thread) =
             EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, make_engine)?;
-        Self::boot_internal(config, browser, Some(engine_thread), None).await
+        Self::boot_internal(
+            config,
+            browser,
+            Some(engine_thread),
+            None,
+            Arc::new(MemoryStore::default()),
+        )
+        .await
     }
 
     /// Boots the application in headless-core mode with a caller-supplied [`TranscriptionHandle`].
@@ -138,7 +148,14 @@ impl AppRuntime {
     {
         let (browser, engine_thread) =
             EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, make_engine)?;
-        Self::boot_internal(config, browser, Some(engine_thread), Some(transcription)).await
+        Self::boot_internal(
+            config,
+            browser,
+            Some(engine_thread),
+            Some(transcription),
+            Arc::new(MemoryStore::default()),
+        )
+        .await
     }
 
     /// Boots the application using an already-running [`BrowserHandle`] (e.g. from the desktop shell).
@@ -146,7 +163,7 @@ impl AppRuntime {
         config: AppConfig,
         browser: BrowserHandle,
     ) -> Result<Self, AppError> {
-        Self::boot_internal(config, browser, None, None).await
+        Self::boot_internal(config, browser, None, None, Arc::new(KeyringStore)).await
     }
 
     async fn boot_internal(
@@ -154,6 +171,7 @@ impl AppRuntime {
         browser: BrowserHandle,
         engine_thread: Option<JoinHandle<()>>,
         transcription_override: Option<TranscriptionHandle>,
+        secret_store: Arc<dyn SecretStore>,
     ) -> Result<Self, AppError> {
         std::fs::create_dir_all(&config.app_data_dir)?;
 
@@ -185,9 +203,18 @@ impl AppRuntime {
             }
         };
 
+        // 2c. Initialize credential vault service (own SQLite connection + OS keychain or test store).
+        let credentials = Arc::new(CredentialService::new(Db::open(&db_path)?, secret_store));
+
         // 3-6. Bind MCP listener on 127.0.0.1, publish manifest, report status.
         let (mcp_server, mcp_status) = if settings.mcp_enabled {
-            let mut server = bind_mcp_server(&settings, &browser, Some(&transcription)).await?;
+            let mut server = bind_mcp_server(
+                &settings,
+                &browser,
+                Some(&transcription),
+                Some(Arc::clone(&credentials)),
+            )
+            .await?;
             let status = publish_mcp_manifest(&config.app_data_dir, &mut server)?;
             (Some(server), status)
         } else {
@@ -206,6 +233,7 @@ impl AppRuntime {
             engine_thread,
             whisper_model_path,
             transcription: Some(transcription),
+            credentials,
             mcp_server,
             mcp_status,
         })
@@ -233,6 +261,12 @@ impl AppRuntime {
     #[must_use]
     pub fn transcription(&self) -> Option<&TranscriptionHandle> {
         self.transcription.as_ref()
+    }
+
+    /// Returns a handle to the [`CredentialService`].
+    #[must_use]
+    pub fn credentials(&self) -> Arc<CredentialService> {
+        Arc::clone(&self.credentials)
     }
 
     /// Returns the resolved filesystem path for the pinned Whisper model.
@@ -287,8 +321,13 @@ impl AppRuntime {
                 .ok_or_else(|| BrowserError::EngineError {
                     detail: "browser core is not running".to_owned(),
                 })?;
-            let mut new_server =
-                bind_mcp_server(&new_settings, browser, self.transcription.as_ref()).await?;
+            let mut new_server = bind_mcp_server(
+                &new_settings,
+                browser,
+                self.transcription.as_ref(),
+                Some(Arc::clone(&self.credentials)),
+            )
+            .await?;
             self.profile_manager.db().settings().save(&new_settings)?;
             self.stop_mcp_server().await;
             let status = publish_mcp_manifest(&self.config.app_data_dir, &mut new_server)?;
@@ -401,9 +440,11 @@ async fn bind_mcp_server(
     settings: &Settings,
     browser: &BrowserHandle,
     transcription: Option<&TranscriptionHandle>,
+    credentials: Option<Arc<CredentialService>>,
 ) -> Result<McpServerHandle, AppError> {
     let mut mcp_config = McpServerConfig::without_auth();
     mcp_config.port = settings.mcp_port.unwrap_or(0);
+    mcp_config.credentials = credentials;
 
     Ok(McpServerHandle::bind_with_services(
         mcp_config,

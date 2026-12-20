@@ -1,6 +1,6 @@
 //! Typed errors for the persistence layer.
 
-use browser_domain::ProfileId;
+use browser_domain::{EntryId, ProfileId};
 
 /// Errors returned by SQLite database setup, migrations, and repositories.
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +52,22 @@ pub enum PersistenceError {
     ProfileNotFound {
         /// Missing profile identifier.
         id: ProfileId,
+    },
+
+    /// A credential field failed validation before persistence or after reading.
+    #[error("invalid credential '{field}': {reason}")]
+    InvalidCredential {
+        /// Credential field name.
+        field: &'static str,
+        /// Validation failure reason.
+        reason: String,
+    },
+
+    /// Referenced a credential entry that does not exist in persistence.
+    #[error("credential '{id}' not found")]
+    CredentialNotFound {
+        /// Missing entry identifier.
+        id: EntryId,
     },
 
     /// A profile field failed validation before persistence or after reading.

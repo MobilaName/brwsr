@@ -6,6 +6,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod credentials;
 pub mod db;
 pub mod error;
 pub mod mcp_endpoint;
@@ -13,6 +14,7 @@ pub mod migrations;
 pub mod profiles;
 pub mod settings;
 
+pub use credentials::{Credential, CredentialUpdate, CredentialsRepo, NewCredential};
 pub use db::Db;
 pub use error::PersistenceError;
 pub use mcp_endpoint::{McpEndpointMetadata, McpEndpointRepo, PortPolicy};

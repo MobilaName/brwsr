@@ -1,4 +1,4 @@
-//! Canonical registry of the 18 MVP MCP tools and their JSON input schemas.
+//! Canonical registry of the MCP tools and their JSON input schemas.
 //!
 //! Tool names, parameters, and bounds are kept in lockstep with `MCP_SPEC.md` §4
 //! and the committed golden schema fixture. Future tools listed in `MCP_SPEC.md`
@@ -8,6 +8,10 @@ use std::sync::Arc;
 
 use browser_domain::SnapshotLimits;
 use browser_engine::{MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+use credentials::service::{
+    MAX_ALLOWED_DOMAINS, MAX_DOMAIN_LEN, MAX_LABEL_LEN, MAX_PASSWORD_LEN, MAX_TOTP_SECRET_LEN,
+    MAX_USERNAME_LEN,
+};
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use transcription::{DEFAULT_READ_LIMIT, MAX_READ_LIMIT};
@@ -317,6 +321,166 @@ pub fn mvp_tools() -> Vec<Tool> {
                 &[],
             ),
         ),
+        tool(
+            "credential_list",
+            "List stored credential metadata (never returns passwords or TOTP secrets).",
+            object_schema(
+                vec![(
+                    "domain",
+                    bounded_string_prop(
+                        "Optional primary domain filter.",
+                        Some(1),
+                        MAX_DOMAIN_LEN,
+                    ),
+                )],
+                &[],
+            ),
+        ),
+        tool(
+            "credential_save",
+            "Save a new credential entry in the vault (secrets stored in OS keychain, never returned).",
+            object_schema(
+                vec![
+                    (
+                        "domain",
+                        bounded_string_prop("Primary domain host name.", Some(1), MAX_DOMAIN_LEN),
+                    ),
+                    (
+                        "allowed_domains",
+                        json!({
+                            "type": "array",
+                            "maxItems": MAX_ALLOWED_DOMAINS,
+                            "items": bounded_string_prop("Allowed domain alias.", Some(1), MAX_DOMAIN_LEN),
+                            "description": "Optional extra domains where this credential may be filled.",
+                        }),
+                    ),
+                    (
+                        "username",
+                        bounded_string_prop("Optional username or email.", None, MAX_USERNAME_LEN),
+                    ),
+                    (
+                        "label",
+                        bounded_string_prop("Optional human-readable label.", None, MAX_LABEL_LEN),
+                    ),
+                    (
+                        "password",
+                        bounded_string_prop(
+                            "Password to store (mutually exclusive with generate_password).",
+                            Some(1),
+                            MAX_PASSWORD_LEN,
+                        ),
+                    ),
+                    (
+                        "generate_password",
+                        bool_prop("Generate and store a random password.", false),
+                    ),
+                    (
+                        "totp_secret",
+                        bounded_string_prop(
+                            "Optional base32 TOTP shared secret.",
+                            Some(1),
+                            MAX_TOTP_SECRET_LEN,
+                        ),
+                    ),
+                ],
+                &["domain"],
+            ),
+        ),
+        tool(
+            "credential_update",
+            "Update mutable fields of an existing credential entry (domain and allowed_domains are immutable).",
+            object_schema(
+                vec![
+                    (
+                        "entry_id",
+                        non_empty_string_prop("Opaque credential entry identifier."),
+                    ),
+                    (
+                        "username",
+                        bounded_string_prop("New username or empty string to clear.", None, MAX_USERNAME_LEN),
+                    ),
+                    (
+                        "label",
+                        bounded_string_prop("New label or empty string to clear.", None, MAX_LABEL_LEN),
+                    ),
+                    (
+                        "password",
+                        bounded_string_prop(
+                            "New password (mutually exclusive with generate_password).",
+                            Some(1),
+                            MAX_PASSWORD_LEN,
+                        ),
+                    ),
+                    (
+                        "generate_password",
+                        bool_prop("Replace password with a newly generated one.", false),
+                    ),
+                    (
+                        "totp_secret",
+                        bounded_string_prop(
+                            "New base32 TOTP shared secret.",
+                            Some(1),
+                            MAX_TOTP_SECRET_LEN,
+                        ),
+                    ),
+                ],
+                &["entry_id"],
+            ),
+        ),
+        tool(
+            "credential_fill",
+            "Resolve a credential field (username, password, or TOTP code) for the tab's HTTPS origin and type it into the target element without exposing the secret.",
+            object_schema(
+                vec![
+                    (
+                        "tab_id",
+                        non_empty_string_prop("Opaque identifier of the target tab."),
+                    ),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Opaque element identifier from the latest snapshot."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "kind",
+                        enum_prop(
+                            "Which credential field to fill.",
+                            &["username", "password", "otp"],
+                            None,
+                        ),
+                    ),
+                    (
+                        "domain",
+                        bounded_string_prop(
+                            "Optional primary domain override (tab host must be in allowed_domains).",
+                            Some(1),
+                            MAX_DOMAIN_LEN,
+                        ),
+                    ),
+                    (
+                        "username",
+                        bounded_string_prop(
+                            "Optional username selector when multiple entries match.",
+                            Some(1),
+                            MAX_USERNAME_LEN,
+                        ),
+                    ),
+                    (
+                        "entry_id",
+                        non_empty_string_prop("Optional entry_id selector when multiple entries match."),
+                    ),
+                ],
+                &["tab_id", "element_id", "expected_revision", "kind"],
+            ),
+        ),
     ]
 }
 
@@ -368,6 +532,20 @@ fn non_empty_string_prop(description: &str) -> Value {
         "minLength": 1,
         "description": description,
     })
+}
+
+fn bounded_string_prop(description: &str, min_length: Option<usize>, max_length: usize) -> Value {
+    let mut obj = Map::new();
+    obj.insert("type".to_owned(), Value::String("string".to_owned()));
+    if let Some(min) = min_length {
+        obj.insert("minLength".to_owned(), Value::from(min));
+    }
+    obj.insert("maxLength".to_owned(), Value::from(max_length));
+    obj.insert(
+        "description".to_owned(),
+        Value::String(description.to_owned()),
+    );
+    Value::Object(obj)
 }
 
 fn bool_prop(description: &str, default: bool) -> Value {

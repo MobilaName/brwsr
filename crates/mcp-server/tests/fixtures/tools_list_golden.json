@@ -438,5 +438,180 @@
       },
       "type": "object"
     }
+  },
+  {
+    "name": "credential_list",
+    "description": "List stored credential metadata (never returns passwords or TOTP secrets).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "description": "Optional primary domain filter.",
+          "maxLength": 253,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "credential_save",
+    "description": "Save a new credential entry in the vault (secrets stored in OS keychain, never returned).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_domains": {
+          "description": "Optional extra domains where this credential may be filled.",
+          "items": {
+            "description": "Allowed domain alias.",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "domain": {
+          "description": "Primary domain host name.",
+          "maxLength": 253,
+          "minLength": 1,
+          "type": "string"
+        },
+        "generate_password": {
+          "default": false,
+          "description": "Generate and store a random password.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "Optional human-readable label.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "password": {
+          "description": "Password to store (mutually exclusive with generate_password).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "totp_secret": {
+          "description": "Optional base32 TOTP shared secret.",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "username": {
+          "description": "Optional username or email.",
+          "maxLength": 254,
+          "type": "string"
+        }
+      },
+      "required": [
+        "domain"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "credential_update",
+    "description": "Update mutable fields of an existing credential entry (domain and allowed_domains are immutable).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {
+          "description": "Opaque credential entry identifier.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "generate_password": {
+          "default": false,
+          "description": "Replace password with a newly generated one.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "New label or empty string to clear.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "password": {
+          "description": "New password (mutually exclusive with generate_password).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "totp_secret": {
+          "description": "New base32 TOTP shared secret.",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "username": {
+          "description": "New username or empty string to clear.",
+          "maxLength": 254,
+          "type": "string"
+        }
+      },
+      "required": [
+        "entry_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "credential_fill",
+    "description": "Resolve a credential field (username, password, or TOTP code) for the tab's HTTPS origin and type it into the target element without exposing the secret.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "description": "Optional primary domain override (tab host must be in allowed_domains).",
+          "maxLength": 253,
+          "minLength": 1,
+          "type": "string"
+        },
+        "element_id": {
+          "description": "Opaque element identifier from the latest snapshot.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "entry_id": {
+          "description": "Optional entry_id selector when multiple entries match.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "Which credential field to fill.",
+          "enum": [
+            "username",
+            "password",
+            "otp"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "username": {
+          "description": "Optional username selector when multiple entries match.",
+          "maxLength": 254,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "element_id",
+        "expected_revision",
+        "kind"
+      ],
+      "type": "object"
+    }
   }
 ]

@@ -6,6 +6,7 @@ members = [
     "crates/browser-domain",
     "crates/browser-engine",
     "crates/browser-engine-wry",
+    "crates/credentials",
     "crates/mcp-server",
     "crates/page-bridge",
     "crates/persistence",
