@@ -103,7 +103,24 @@ jobs:
             choco install llvm -y
           }
           if (Test-Path "C:\Program Files\LLVM\bin") {
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
             "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          if ("${{ matrix.target }}" -eq "aarch64-pc-windows-msvc") {
+            if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+              choco install ninja -y
+            }
+            @(
+              "CMAKE_GENERATOR=Ninja"
+              "CMAKE_C_COMPILER=clang-cl"
+              "CMAKE_CXX_COMPILER=clang-cl"
+              "CMAKE_C_COMPILER_TARGET=aarch64-pc-windows-msvc"
+              "CMAKE_CXX_COMPILER_TARGET=aarch64-pc-windows-msvc"
+              "CC_aarch64_pc_windows_msvc=clang-cl"
+              "CXX_aarch64_pc_windows_msvc=clang-cl"
+              "CFLAGS_aarch64_pc_windows_msvc=--target=aarch64-pc-windows-msvc"
+              "CXXFLAGS_aarch64_pc_windows_msvc=--target=aarch64-pc-windows-msvc"
+            ) | Out-File -FilePath $env:GITHUB_ENV -Append
           }
 
       - name: Install Rust stable (per rust-toolchain.toml)
