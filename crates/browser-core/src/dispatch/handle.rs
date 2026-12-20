@@ -309,15 +309,26 @@ impl BrowserHandle {
         P: FnOnce(&TabState) -> (String, bool),
     {
         self.run_on_tab(tab_id, || async {
+            if !self.registry.lock().await.tabs.contains_key(&tab_id) {
+                return Err(BrowserError::TabNotFound { tab_id });
+            }
+
+            if let Ok(EngineReply::TabState(engine_state)) = self
+                .send_and_wait("tab_state", EngineCommand::TabState { tab_id })
+                .await
+            {
+                self.registry
+                    .lock()
+                    .await
+                    .sync_tab_from_engine(&engine_state);
+            }
+
             let next_revision = {
                 let mut registry = self.registry.lock().await;
                 let entry = registry
                     .tabs
                     .get_mut(&tab_id)
                     .ok_or(BrowserError::TabNotFound { tab_id })?;
-                if entry.state.loading {
-                    return Err(BrowserError::NavigationInProgress { tab_id });
-                }
                 let (target_url, will_navigate) = prepare(&entry.state);
                 if !will_navigate {
                     return Ok(NavigationOutcome {
@@ -692,12 +703,35 @@ impl BrowserHandle {
 
     /// Returns the current state of `tab_id`.
     pub async fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
-        self.registry.lock().await.snapshot(tab_id)
+        if !self.registry.lock().await.tabs.contains_key(&tab_id) {
+            return Err(BrowserError::TabNotFound { tab_id });
+        }
+        match self
+            .send_and_wait("tab_state", EngineCommand::TabState { tab_id })
+            .await?
+        {
+            EngineReply::TabState(engine_state) => {
+                let mut registry = self.registry.lock().await;
+                registry.sync_tab_from_engine(&engine_state);
+                registry.snapshot(tab_id)
+            }
+            _ => Err(unexpected_reply("tab_state")),
+        }
     }
 
     /// Lists all open tabs in creation order.
     pub async fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
-        Ok(self.registry.lock().await.list())
+        match self
+            .send_and_wait("list_tabs", EngineCommand::ListTabs)
+            .await?
+        {
+            EngineReply::TabList(engine_tabs) => {
+                let mut registry = self.registry.lock().await;
+                registry.sync_from_engine(&engine_tabs);
+                Ok(registry.list())
+            }
+            _ => Err(unexpected_reply("list_tabs")),
+        }
     }
 
     /// Executes an async operation serialized on `tab_id`'s per-tab command queue.

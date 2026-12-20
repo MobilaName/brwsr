@@ -107,6 +107,27 @@ impl TabRegistry {
         }
         Ok(entry.queue.gate)
     }
+
+    pub(crate) fn sync_tab_from_engine(&mut self, engine_state: &TabState) {
+        let Some(entry) = self.tabs.get_mut(&engine_state.tab_id) else {
+            return;
+        };
+        if engine_state.revision > entry.state.revision {
+            self.elements
+                .invalidate_tab(engine_state.tab_id, engine_state.revision);
+        }
+        if engine_state.revision >= entry.state.revision {
+            let active = entry.state.active;
+            entry.state = engine_state.clone();
+            entry.state.active = active;
+        }
+    }
+
+    pub(crate) fn sync_from_engine(&mut self, engine_tabs: &[TabState]) {
+        for engine_state in engine_tabs {
+            self.sync_tab_from_engine(engine_state);
+        }
+    }
 }
 
 /// Coordinates tab lifecycle, navigation revisions, and per-tab serialized commands.
@@ -281,13 +302,16 @@ impl<E: BrowserEngine> TabManager<E> {
         F: FnOnce(&mut E) -> Result<NavigationOutcome, BrowserError>,
     {
         self.run_serialized(tab_id, |engine, registry| {
+            if !registry.tabs.contains_key(&tab_id) {
+                return Err(BrowserError::TabNotFound { tab_id });
+            }
+            if let Ok(engine_state) = engine.tab_state(tab_id) {
+                registry.sync_tab_from_engine(&engine_state);
+            }
             let entry = registry
                 .tabs
                 .get_mut(&tab_id)
                 .ok_or(BrowserError::TabNotFound { tab_id })?;
-            if entry.state.loading {
-                return Err(BrowserError::NavigationInProgress { tab_id });
-            }
             let (target_url, will_navigate) = prepare(&entry.state);
             if !will_navigate {
                 return Ok(NavigationOutcome {
@@ -428,12 +452,21 @@ impl<E: BrowserEngine> TabManager<E> {
 
     /// Returns the current state of `tab_id`.
     pub async fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
-        self.registry.lock().await.snapshot(tab_id)
+        if !self.registry.lock().await.tabs.contains_key(&tab_id) {
+            return Err(BrowserError::TabNotFound { tab_id });
+        }
+        let engine_state = self.engine.lock().await.tab_state(tab_id)?;
+        let mut registry = self.registry.lock().await;
+        registry.sync_tab_from_engine(&engine_state);
+        registry.snapshot(tab_id)
     }
 
     /// Lists all open tabs in creation order.
     pub async fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
-        Ok(self.registry.lock().await.list())
+        let engine_tabs = self.engine.lock().await.list_tabs()?;
+        let mut registry = self.registry.lock().await;
+        registry.sync_from_engine(&engine_tabs);
+        Ok(registry.list())
     }
 
     /// Executes an async operation serialized on `tab_id`'s per-tab command queue.

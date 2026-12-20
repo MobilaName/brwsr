@@ -28,6 +28,8 @@ fn spawn_test_server() -> (String, Arc<AtomicBool>) {
                     let req = String::from_utf8_lossy(&buf[..n]);
                     let body = if req.contains("GET /two") {
                         "<!doctype html><html><head><title>Page Two</title></head><body><h1>Two</h1></body></html>"
+                    } else if req.contains("GET /link") {
+                        "<!doctype html><html><head><title>Link Source</title></head><body><a id=\"go\" href=\"/two\">Go</a><script>if (!sessionStorage.getItem('clicked')) { sessionStorage.setItem('clicked', '1'); setTimeout(() => document.getElementById('go').click(), 100); }</script></body></html>"
                     } else {
                         "<!doctype html><html><head><title>Page One</title></head><body><h1>One</h1></body></html>"
                     };
@@ -86,6 +88,7 @@ fn main() {
 
     let url_one = format!("{base_url}/one");
     let url_two = format!("{base_url}/two");
+    let url_link = format!("{base_url}/link");
 
     let result = run_desktop_shell(config, move |shell| async move {
         let mut rx = shell.subscribe_state();
@@ -134,6 +137,31 @@ fn main() {
             .send_action(ShellAction::Reload)
             .await
             .expect("reload");
+        let _ = wait_for_state(&mut rx, |s| s.address_url == url_two && !s.loading).await;
+
+        shell
+            .send_action(ShellAction::Navigate {
+                url: url_link.clone(),
+            })
+            .await
+            .expect("navigate link source");
+        let _ = wait_for_state(&mut rx, |s| s.address_url == url_link).await;
+        let after_link = wait_for_state(&mut rx, |s| s.address_url == url_two && !s.loading).await;
+        assert!(after_link.can_go_back);
+        assert_eq!(after_link.tabs[0].url, url_two);
+
+        shell
+            .send_action(ShellAction::GoBack)
+            .await
+            .expect("back from link");
+        let after_link_back =
+            wait_for_state(&mut rx, |s| s.address_url == url_link && !s.loading).await;
+        assert!(after_link_back.can_go_forward);
+
+        shell
+            .send_action(ShellAction::GoForward)
+            .await
+            .expect("forward after link");
         let _ = wait_for_state(&mut rx, |s| s.address_url == url_two && !s.loading).await;
 
         shell

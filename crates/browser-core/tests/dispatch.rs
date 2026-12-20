@@ -618,3 +618,182 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");
 }
+
+#[tokio::test]
+async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_history() {
+    struct LinkClickEngine {
+        inner: MockEngine,
+    }
+
+    impl BrowserEngine for LinkClickEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> EngineInfo {
+            self.inner.engine_info()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.inner.create_tab(initial_url)?;
+            let _ = self.inner.set_tab_snapshot(
+                state.tab_id,
+                RawSnapshot {
+                    url: state.url.clone(),
+                    title: state.title.clone(),
+                    elements: vec![RawBridgeElement {
+                        bridge_id: "b1".to_owned(),
+                        role: "link".to_owned(),
+                        name: Some("Next".to_owned()),
+                        text: Some("Next".to_owned()),
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                    }],
+                    truncated: false,
+                    warnings: Vec::new(),
+                },
+            );
+            Ok(state)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            let mut outcome = self.inner.click(tab_id, element_id)?;
+            self.inner.navigate(tab_id, "https://example.com/clicked")?;
+            outcome.navigation_observed = true;
+            Ok(outcome)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+    }
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, || LinkClickEngine {
+        inner: MockEngine::new(),
+    })
+    .expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com/start"))
+        .await
+        .expect("create tab");
+    let snap = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 50,
+                max_text_len: 100,
+                max_depth: 8,
+            },
+        )
+        .await
+        .expect("snapshot");
+    let element_id = snap.elements[0].element_id;
+
+    handle
+        .click(tab.tab_id, element_id, snap.document_revision)
+        .await
+        .expect("click");
+
+    let state = handle.tab_state(tab.tab_id).await.expect("tab_state");
+    assert_eq!(state.url, "https://example.com/clicked");
+    assert!(state.can_go_back);
+
+    let tabs = handle.list_tabs().await.expect("list_tabs");
+    assert_eq!(tabs[0].url, "https://example.com/clicked");
+    assert!(tabs[0].can_go_back);
+
+    let back = handle.go_back(tab.tab_id).await.expect("go_back");
+    assert!(back.navigated);
+    assert_eq!(back.url, "https://example.com/start");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}

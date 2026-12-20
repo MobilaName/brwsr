@@ -43,6 +43,7 @@ struct WryTab {
     title: String,
     loading: bool,
     programmatic_nav_pending: bool,
+    nav_url_recorded: bool,
     revision: DocumentRevision,
     history: Vec<String>,
     history_index: usize,
@@ -263,16 +264,38 @@ impl WryBackend {
                 tab.loading = true;
                 if tab.programmatic_nav_pending {
                     tab.programmatic_nav_pending = false;
+                    tab.nav_url_recorded = true;
                 } else {
                     tab.revision = tab.revision.next();
+                    if !url.is_empty() && tab.current_url() != url {
+                        tab.history.truncate(tab.history_index + 1);
+                        tab.history.push(url.clone());
+                        tab.history_index = tab.history.len() - 1;
+                        tab.title = url;
+                        tab.nav_url_recorded = true;
+                    } else {
+                        tab.nav_url_recorded = false;
+                    }
                 }
             }
             LoadStage::Finished => {
                 tab.loading = false;
                 tab.programmatic_nav_pending = false;
-                if !url.is_empty() && tab.current_url() == url {
+                if !url.is_empty() {
+                    if tab.current_url() != url {
+                        if tab.nav_url_recorded {
+                            if let Some(slot) = tab.history.get_mut(tab.history_index) {
+                                *slot = url.clone();
+                            }
+                        } else {
+                            tab.history.truncate(tab.history_index + 1);
+                            tab.history.push(url.clone());
+                            tab.history_index = tab.history.len() - 1;
+                        }
+                    }
                     tab.title = url;
                 }
+                tab.nav_url_recorded = false;
                 bridge::sync_bridge_revision(&tab.webview, tab.revision);
             }
         }
@@ -353,6 +376,7 @@ impl WryBackend {
             title: url.clone(),
             loading: false,
             programmatic_nav_pending: is_initial_nav,
+            nav_url_recorded: true,
             revision: DocumentRevision::FIRST,
             history: vec![url],
             history_index: 0,
@@ -365,9 +389,11 @@ impl WryBackend {
     }
 
     fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
-        if self.tabs.remove(&tab_id).is_none() {
+        let Some(tab) = self.tabs.remove(&tab_id) else {
             return Err(BrowserError::TabNotFound { tab_id });
-        }
+        };
+        let _ = tab.webview.set_visible(false);
+        drop(tab);
         self.cancel_waits_for_tab(tab_id);
         self.tab_order.retain(|id| *id != tab_id);
         if self.active_tab == Some(tab_id) {
@@ -417,6 +443,7 @@ impl WryBackend {
         tab.history_index = tab.history.len() - 1;
         tab.loading = true;
         tab.programmatic_nav_pending = true;
+        tab.nav_url_recorded = true;
         tab.revision = tab.revision.next();
         tab.title = url.to_owned();
 
@@ -437,6 +464,7 @@ impl WryBackend {
             })?;
         tab.loading = true;
         tab.programmatic_nav_pending = true;
+        tab.nav_url_recorded = true;
         tab.revision = tab.revision.next();
         Ok(NavigationOutcome {
             url: tab.current_url().to_owned(),
@@ -472,6 +500,7 @@ impl WryBackend {
         tab.history_index = idx;
         tab.loading = true;
         tab.programmatic_nav_pending = true;
+        tab.nav_url_recorded = true;
         tab.revision = tab.revision.next();
         tab.title = target_url.clone();
 
