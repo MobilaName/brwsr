@@ -11,6 +11,7 @@ use crate::mcp_endpoint::McpEndpointRepo;
 use crate::migrations::{apply_migrations, read_user_version};
 use crate::profiles::ProfilesRepo;
 use crate::settings::SettingsRepo;
+use crate::transcription::TranscriptionRepo;
 
 /// Owns a configured SQLite connection with schema migrations applied.
 #[derive(Debug)]
@@ -65,6 +66,11 @@ impl Db {
     /// Returns a repository handle for credential metadata (never secrets).
     pub fn credentials(&self) -> CredentialsRepo<'_> {
         CredentialsRepo::new(&self.conn)
+    }
+
+    /// Returns a repository handle for audio transcription sessions and segments.
+    pub fn transcription(&self) -> TranscriptionRepo<'_> {
+        TranscriptionRepo::new(&self.conn)
     }
 }
 

@@ -13,6 +13,7 @@ pub mod mcp_endpoint;
 pub mod migrations;
 pub mod profiles;
 pub mod settings;
+pub mod transcription;
 
 pub use credentials::{Credential, CredentialUpdate, CredentialsRepo, NewCredential};
 pub use db::Db;
@@ -21,3 +22,7 @@ pub use mcp_endpoint::{McpEndpointMetadata, McpEndpointRepo, PortPolicy};
 pub use migrations::LATEST_SCHEMA_VERSION;
 pub use profiles::{NewProfile, Profile, ProfilesRepo};
 pub use settings::{Settings, SettingsRepo};
+pub use transcription::{
+    NewTranscriptionSegment, NewTranscriptionSession, TranscriptionRepo, TranscriptionSegment,
+    TranscriptionSegmentPage, TranscriptionSegmentQuery, TranscriptionSession,
+};

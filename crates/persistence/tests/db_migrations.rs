@@ -11,7 +11,7 @@ fn open_creates_database_and_applies_migrations_to_latest_version() {
     let db = Db::open(&db_path).unwrap();
 
     assert!(db_path.exists());
-    assert_eq!(db.schema_version().unwrap(), 4);
+    assert_eq!(db.schema_version().unwrap(), 5);
     assert_eq!(db.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
 }
 
