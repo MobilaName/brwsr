@@ -277,7 +277,7 @@ pub fn mvp_tools() -> Vec<Tool> {
         ),
         tool(
             "transcription_read",
-            "Read buffered transcript segments for a session with incremental sequence pagination.",
+            "Read transcript segments for a session with optional time-range, keyword, and format filters.",
             object_schema(
                 vec![
                     (
@@ -293,6 +293,38 @@ pub fn mvp_tools() -> Vec<Tool> {
                             0,
                             None,
                             None,
+                        ),
+                    ),
+                    (
+                        "start_ms",
+                        int_prop(
+                            "Only return segments overlapping [start_ms, ..) (end_ms >= start_ms).",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "end_ms",
+                        int_prop(
+                            "Only return segments overlapping (.., end_ms] (start_ms <= end_ms).",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "query",
+                        non_empty_string_prop(
+                            "Optional case-insensitive substring filter on segment text.",
+                        ),
+                    ),
+                    (
+                        "format",
+                        enum_prop(
+                            "Output format.",
+                            &["segments", "text"],
+                            Some("segments"),
                         ),
                     ),
                     (
@@ -319,6 +351,19 @@ pub fn mvp_tools() -> Vec<Tool> {
                     ),
                 )],
                 &[],
+            ),
+        ),
+        tool(
+            "transcription_delete",
+            "Delete a stopped or past transcription session and all of its persisted segments.",
+            object_schema(
+                vec![(
+                    "session_id",
+                    non_empty_string_prop(
+                        "Transcription session identifier to delete.",
+                    ),
+                )],
+                &["session_id"],
             ),
         ),
         tool(
