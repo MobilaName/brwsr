@@ -34,10 +34,11 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
    - Prefer `page_snapshot` over `page_screenshot` unless you specifically need visual verification (layout, images, charts). `page_snapshot` and `page_screenshot` share a `20 req/s` rate limit and may return `RESOURCE_LIMIT` if polled tightly.
 
 5. **Audio Transcription (when needed)**
-   - `transcription_status` -> check `state` (`"idle" | "running" | "stopping"`) and `model_ready`.
+   - `transcription_status` -> check `state` (`"idle" | "running" | "stopping"`), `model_ready`, and `recent_sessions` (for persisted past `session_id`s).
    - `transcription_start` (`source`: `"system" | "microphone" | "both"`, optional `language`, optional `tab_id`) -> returns `session_id`.
    - Poll incrementally with `transcription_read` (`session_id`, `since_seq`, `limit: 1..=500`), advancing `since_seq = next_seq` while `has_more` is true.
-   - Finish with `transcription_stop` (`session_id`).
+   - Query past or active sessions with optional `start_ms`, `end_ms`, `query` (case-insensitive substring), and `format: "segments" | "text"` (compact `[HH:MM:SS] (source) text` output).
+   - Finish with `transcription_stop` (`session_id`), and delete sensitive/unwanted stopped sessions with `transcription_delete` (`session_id`).
 
 6. **Credential Vault (blind autofill on HTTPS)**
    - Call `credential_list` (`domain?`) to inspect non-secret metadata (`entry_id`, `domain`, `allowed_domains`, `username`, `label`, `has_password`, `has_totp`).
