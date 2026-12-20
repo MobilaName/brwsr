@@ -151,6 +151,20 @@ fn main() {
         let one_tab = wait_for_state(&mut rx, |s| s.tabs.len() == 1).await;
         assert_eq!(one_tab.active_tab, Some(first_tab));
 
+        shell
+            .send_action(ShellAction::SetCredentialsPanel { open: true })
+            .await
+            .expect("open_credentials_panel");
+        let creds_opened = wait_for_state(&mut rx, |s| s.credentials_open).await;
+        assert!(creds_opened.credentials_open);
+
+        shell
+            .send_action(ShellAction::SetCredentialsPanel { open: false })
+            .await
+            .expect("close_credentials_panel");
+        let creds_closed = wait_for_state(&mut rx, |s| !s.credentials_open).await;
+        assert!(!creds_closed.credentials_open);
+
         shell.shutdown().await.expect("shutdown");
     });
 

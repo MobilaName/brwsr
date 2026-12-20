@@ -38,6 +38,9 @@ pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
 /// default, so this is currently a no-op.
 pub(crate) fn configure_webview(_webview: &WebView) {}
 
+/// Brings a child `WebView` to the front of its container (unverified stub on Windows).
+pub(crate) fn bring_webview_to_front(_webview: &WebView) {}
+
 /// Captures a screenshot from a Windows `WebView2` `WebView`.
 ///
 /// Unverified and not yet implemented for `WebView2`; returns

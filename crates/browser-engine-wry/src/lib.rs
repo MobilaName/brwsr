@@ -329,3 +329,11 @@ where
         detail: "worker thread panicked".to_owned(),
     })
 }
+
+/// Brings a child `WebView` to the front of its sibling views in the host window.
+///
+/// Must be called on the event-loop thread. Currently implemented on macOS
+/// (`NSView` subview ordering); a no-op on other platforms.
+pub fn bring_webview_to_front(webview: &wry::WebView) {
+    platform::bring_webview_to_front(webview);
+}
