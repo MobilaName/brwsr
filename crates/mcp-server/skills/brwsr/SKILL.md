@@ -46,6 +46,7 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
 
 ## Rules & Pitfalls
 
+- **Dismiss popups and cookie banners immediately:** Whenever a cookie-consent dialog, modal, or overlay popup appears, close or reject/accept it via `page_click` (then re-snapshot if the DOM changed) before interacting with the underlying page.
 - **Never** fabricate `element_id`s or reuse them across navigations.
 - **Never** expect password values or hidden fields in `page_snapshot`—they are intentionally omitted/masked.
 - **Handle structured errors** (`TAB_NOT_FOUND`, `STALE_ELEMENT`, `NAVIGATION_IN_PROGRESS`, `TIMEOUT`, `RESOURCE_LIMIT`, `PERMISSION_DENIED`) by waiting or re-snapshotting rather than blind retries.
