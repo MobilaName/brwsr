@@ -26,7 +26,8 @@ pub use capture::{
 };
 pub use download::{download_model, download_model_from_url, DownloadError, DownloadProgress};
 pub use handle::{
-    TranscriptionHandle, TranscriptionReadResult, DEFAULT_READ_LIMIT, MAX_READ_LIMIT,
+    TranscriptFormat, TranscriptionHandle, TranscriptionReadQuery, TranscriptionReadResult,
+    DEFAULT_READ_LIMIT, MAX_READ_LIMIT,
 };
 pub use model::{
     is_model_ready, resolve_model_path, resolve_model_path_with_env, MODEL_ENV_VAR, MODEL_FILENAME,
@@ -77,6 +78,37 @@ pub enum TranscriptionSessionState {
     Stopping,
 }
 
+impl fmt::Display for TranscriptionSessionState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Idle => f.write_str("idle"),
+            Self::Running => f.write_str("running"),
+            Self::Stopping => f.write_str("stopping"),
+        }
+    }
+}
+
+/// Summary metadata for a persisted transcription session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptionSessionSummary {
+    /// Opaque session identifier (e.g. `tx-1`).
+    pub session_id: String,
+    /// Lifecycle state of the session.
+    pub state: TranscriptionSessionState,
+    /// Audio source used for this session.
+    pub source: AudioSource,
+    /// Optional BCP-47 / ISO-639-1 language hint.
+    pub language: Option<String>,
+    /// Optional browser tab associated with the session.
+    pub tab_id: Option<TabId>,
+    /// Session start timestamp (Unix seconds).
+    pub started_at: i64,
+    /// Session stop timestamp (Unix seconds), if stopped.
+    pub stopped_at: Option<i64>,
+    /// Total PCM samples dropped due to ring-buffer overflow.
+    pub dropped_samples: u64,
+}
+
 /// A single transcribed speech segment produced by a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptSegment {
@@ -113,6 +145,9 @@ pub struct TranscriptionStatus {
     pub segments_buffered: usize,
     /// Total PCM samples dropped due to ring-buffer overflow.
     pub dropped_samples: u64,
+    /// Recent persisted transcription sessions (newest first).
+    #[serde(default)]
+    pub recent_sessions: Vec<TranscriptionSessionSummary>,
 }
 
 #[cfg(test)]
@@ -165,6 +200,7 @@ mod tests {
             model_ready: false,
             segments_buffered: 0,
             dropped_samples: 0,
+            recent_sessions: Vec::new(),
         };
         let status_json = serde_json::to_string(&status).unwrap();
         let decoded_status: TranscriptionStatus = serde_json::from_str(&status_json).unwrap();
