@@ -120,7 +120,7 @@ jobs:
               "CC_aarch64_pc_windows_msvc=clang-cl"
               "CXX_aarch64_pc_windows_msvc=clang-cl"
               "CFLAGS_aarch64_pc_windows_msvc=--target=aarch64-pc-windows-msvc"
-              "CXXFLAGS_aarch64_pc_windows_msvc=--target=aarch64-pc-windows-msvc"
+              "CXXFLAGS_aarch64_pc_windows_msvc=/EHsc --target=aarch64-pc-windows-msvc"
             ) | Out-File -FilePath $env:GITHUB_ENV -Append
           }
 
