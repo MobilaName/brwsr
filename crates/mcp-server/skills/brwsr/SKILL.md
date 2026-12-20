@@ -1,6 +1,6 @@
 ---
 name: brwsr
-description: Control the local Brwsr desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, and audio transcription.
+description: Control the local Brwsr desktop app via its Streamable HTTP MCP server for web navigation, accessibility-snapshot-based interaction, screenshots, credential-vault autofill, and audio transcription.
 ---
 
 # Brwsr Skill
