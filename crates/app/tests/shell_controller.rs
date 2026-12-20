@@ -315,15 +315,16 @@ async fn shell_controller_handles_tab_cycling_numeric_switching_and_close_active
         .await;
     assert!(state.last_error.is_some());
 
-    // CloseActiveTab closes t3, then remaining tabs, and is a no-op when 0 tabs remain.
+    // CloseActiveTab closes t3, then remaining tabs, and opens a new empty tab when the last closes.
     let state = controller.handle_action(ShellAction::CloseActiveTab).await;
     assert_eq!(state.tabs.len(), 2);
     let state = controller.handle_action(ShellAction::CloseActiveTab).await;
     assert_eq!(state.tabs.len(), 1);
+    let last_id = state.active_tab.expect("last tab active");
     let state = controller.handle_action(ShellAction::CloseActiveTab).await;
-    assert!(state.tabs.is_empty());
-    let state = controller.handle_action(ShellAction::CloseActiveTab).await;
-    assert!(state.tabs.is_empty());
+    assert_eq!(state.tabs.len(), 1);
+    assert_ne!(state.active_tab, Some(last_id));
+    assert_eq!(state.address_url, "about:blank");
     assert!(state.last_error.is_none());
 
     drop(controller);
@@ -411,4 +412,67 @@ async fn shell_controller_manages_credentials_with_write_only_secrets() {
     drop(controller);
     drop(handle);
     let _ = actor_thread.join();
+}
+
+#[tokio::test]
+async fn closing_last_tab_opens_new_empty_tab_and_tab_events_sync_state() {
+    use browser_core::BrowserEvent;
+    use browser_domain::{DocumentRevision, TabId};
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+    let mut controller = ShellController::new(handle.clone(), McpStatus::Starting);
+
+    let state = controller.handle_action(ShellAction::NewTab).await;
+    assert_eq!(state.tabs.len(), 1);
+    let first_tab = state.active_tab.expect("first tab active");
+
+    // Closing the last tab via CloseTab creates a fresh about:blank tab.
+    let state = controller
+        .handle_action(ShellAction::CloseTab { tab_id: first_tab })
+        .await;
+    assert_eq!(state.tabs.len(), 1);
+    let replacement_tab = state.active_tab.expect("replacement tab active");
+    assert_ne!(replacement_tab, first_tab);
+    assert_eq!(state.address_url, "about:blank");
+
+    // Closing the last tab via CloseActiveTab also creates a fresh about:blank tab.
+    let state = controller.handle_action(ShellAction::CloseActiveTab).await;
+    assert_eq!(state.tabs.len(), 1);
+    let third_tab = state.active_tab.expect("third tab active");
+    assert_ne!(third_tab, replacement_tab);
+    assert_eq!(state.address_url, "about:blank");
+
+    // Synchronous apply_browser_event handles TabCreated, TabFocused, and TabClosed.
+    let extra_tab = TabId::generate(&mut browser_domain::OsRandom);
+    assert!(controller.apply_browser_event(&BrowserEvent::TabCreated {
+        tab_id: extra_tab,
+        url: "https://example.com".to_owned(),
+        revision: DocumentRevision::FIRST,
+    }));
+    assert_eq!(controller.state().tabs.len(), 2);
+    assert_eq!(controller.state().active_tab, Some(extra_tab));
+    assert_eq!(controller.state().address_url, "https://example.com");
+
+    assert!(controller.apply_browser_event(&BrowserEvent::TabFocused { tab_id: third_tab }));
+    assert_eq!(controller.state().active_tab, Some(third_tab));
+    assert_eq!(controller.state().address_url, "about:blank");
+
+    assert!(controller.apply_browser_event(&BrowserEvent::TabClosed { tab_id: extra_tab }));
+    assert_eq!(controller.state().tabs.len(), 1);
+    assert_eq!(controller.state().active_tab, Some(third_tab));
+
+    drop(controller);
+    drop(handle);
+    let _ = actor_thread.join();
+}
+
+#[test]
+fn chrome_html_renders_8bit_about_blank_start_page_with_mcp_info() {
+    let html = include_str!("../assets/chrome.html");
+    assert!(html.contains("start-page"));
+    assert!(html.contains("pixel-logo"));
+    assert!(html.contains("start-mcp-endpoint"));
+    assert!(html.contains("start-copy-mcp"));
+    assert!(html.contains("start-open"));
+    assert!(html.contains(r#"lastAddressUrl === "about:blank""#));
 }

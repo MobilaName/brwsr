@@ -77,13 +77,8 @@ pub(crate) fn bring_webview_to_front(webview: &WebView) {
     unsafe {
         let superview: *mut AnyObject = msg_send![&*wk, superview];
         if !superview.is_null() {
-            // NSWindowOrderingMode::NSWindowAbove == 1
-            let _: () = msg_send![
-                superview,
-                addSubview: &*wk,
-                positioned: 1isize,
-                relativeTo: std::ptr::null::<AnyObject>()
-            ];
+            let _: () = msg_send![&*wk, removeFromSuperviewWithoutNeedingDisplay];
+            let _: () = msg_send![superview, addSubview: &*wk];
         }
     }
 }

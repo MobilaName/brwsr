@@ -421,9 +421,63 @@ impl ShellController {
                 }
                 true
             }
-            BrowserEvent::TabCreated { .. }
-            | BrowserEvent::TabClosed { .. }
-            | BrowserEvent::TabFocused { .. } => false,
+            BrowserEvent::TabCreated { tab_id, url, .. } => {
+                if !self.state.tabs.iter().any(|t| t.tab_id == *tab_id) {
+                    for tab in &mut self.state.tabs {
+                        tab.active = false;
+                    }
+                    let title = display_title("", url);
+                    self.state.tabs.push(ShellTab {
+                        tab_id: *tab_id,
+                        title: title.clone(),
+                        url: url.clone(),
+                        loading: false,
+                        active: true,
+                    });
+                    self.state.active_tab = Some(*tab_id);
+                    self.state.address_url = url.clone();
+                    self.state.title = title;
+                    self.state.loading = false;
+                    self.state.can_go_back = false;
+                    self.state.can_go_forward = false;
+                }
+                true
+            }
+            BrowserEvent::TabClosed { tab_id } => {
+                let prev_len = self.state.tabs.len();
+                self.state.tabs.retain(|t| t.tab_id != *tab_id);
+                if self.state.active_tab == Some(*tab_id) {
+                    let next_active = self.state.tabs.last().map(|t| t.tab_id);
+                    self.state.active_tab = next_active;
+                    for tab in &mut self.state.tabs {
+                        tab.active = Some(tab.tab_id) == next_active;
+                    }
+                    if let Some(active) = self.state.tabs.last() {
+                        self.state.address_url = active.url.clone();
+                        self.state.title = active.title.clone();
+                        self.state.loading = active.loading;
+                    } else {
+                        self.state.address_url.clear();
+                        self.state.title = "Brwsr".to_owned();
+                        self.state.loading = false;
+                        self.state.can_go_back = false;
+                        self.state.can_go_forward = false;
+                    }
+                }
+                self.state.tabs.len() != prev_len
+            }
+            BrowserEvent::TabFocused { tab_id } => {
+                self.state.active_tab = Some(*tab_id);
+                for tab in &mut self.state.tabs {
+                    tab.active = tab.tab_id == *tab_id;
+                }
+                if let Some(active) = self.state.tabs.iter().find(|t| t.tab_id == *tab_id) {
+                    self.state.address_url = active.url.clone();
+                    self.state.title = active.title.clone();
+                    self.state.loading = active.loading;
+                }
+                true
+            }
         }
     }
 
@@ -437,14 +491,34 @@ impl ShellController {
         self.state.clone()
     }
 
+    /// Opens a new empty tab when all tabs have been closed.
+    pub async fn ensure_non_empty_tabs(&mut self) -> ShellState {
+        if self.state.tabs.is_empty() {
+            if let Err(err) = self.handle.create_tab(None).await {
+                self.state.last_error = Some(err.to_string());
+                return self.state.clone();
+            }
+            return self.sync_from_core().await;
+        }
+        self.state.clone()
+    }
+
     /// Executes a [`ShellAction`] exclusively via [`BrowserHandle`] and returns the new state.
     pub async fn handle_action(&mut self, action: ShellAction) -> ShellState {
         self.state.last_error = None;
+        let is_close = matches!(
+            action,
+            ShellAction::CloseTab { .. } | ShellAction::CloseActiveTab
+        );
         let result = self.dispatch_action(action).await;
         if let Err(err) = result {
             self.state.last_error = Some(err.to_string());
         }
-        self.sync_from_core().await
+        let state = self.sync_from_core().await;
+        if is_close && state.tabs.is_empty() {
+            return self.ensure_non_empty_tabs().await;
+        }
+        state
     }
 
     async fn dispatch_action(&mut self, action: ShellAction) -> Result<(), BrowserError> {

@@ -33,6 +33,10 @@
     background: var(--bg);
     user-select: none;
   }
+  body.start-open {
+    height: 100vh;
+    background: #111622;
+  }
   body.creds-open {
     height: 100vh;
     background: rgba(28, 32, 38, 0.35);
@@ -260,6 +264,161 @@
     background: #ffffff; cursor: pointer; font-size: 11px; font-weight: 500;
   }
   .btn-primary { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+  .start-page {
+    display: none;
+    height: calc(100vh - 76px);
+    overflow-y: auto;
+    padding: 36px 24px;
+    background-color: #111622;
+    background-image:
+      linear-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: #e2e8f0;
+    font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    user-select: text;
+  }
+  body.start-open:not(.creds-open) .start-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .start-wrap {
+    width: min(720px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .start-hero {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 18px 20px;
+    background: #182032;
+    border: 2px solid #334155;
+    box-shadow: 5px 5px 0 #090d16;
+  }
+  .pixel-logo {
+    width: 64px;
+    height: 64px;
+    flex-shrink: 0;
+    image-rendering: pixelated;
+  }
+  .start-title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    color: #38bdf8;
+    line-height: 1.2;
+  }
+  .start-subtitle {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #94a3b8;
+  }
+  .start-card {
+    padding: 16px 18px;
+    background: #182032;
+    border: 2px solid #334155;
+    box-shadow: 5px 5px 0 #090d16;
+  }
+  .start-card-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .start-card-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: #94a3b8;
+  }
+  .start-badge {
+    padding: 2px 8px;
+    border: 1px solid #475569;
+    background: #0f172a;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #cbd5e1;
+  }
+  .start-badge.ready { border-color: #22c55e; color: #4ade80; }
+  .start-badge.starting { border-color: #eab308; color: #facc15; }
+  .start-badge.error { border-color: #ef4444; color: #f87171; }
+  .mcp-endpoint-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mcp-endpoint-box {
+    flex: 1;
+    padding: 9px 12px;
+    background: #0b101b;
+    border: 1px solid #334155;
+    color: #f8fafc;
+    font-size: 13px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .pixel-btn {
+    padding: 8px 12px;
+    border: 2px solid #38bdf8;
+    background: #0f172a;
+    color: #38bdf8;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .pixel-btn:hover:not(:disabled) {
+    background: #38bdf8;
+    color: #0b101b;
+  }
+  .pixel-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .start-meta {
+    margin-top: 9px;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .start-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 620px) {
+    .start-grid { grid-template-columns: 1fr; }
+  }
+  .info-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .info-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .info-key { color: #94a3b8; }
+  .info-val { color: #f1f5f9; font-weight: 600; }
+  .kbd {
+    padding: 1px 5px;
+    background: #0b101b;
+    border: 1px solid #475569;
+    color: #38bdf8;
+    font-size: 11px;
+  }
 </style>
 </head>
 <body>
@@ -308,6 +467,87 @@
       </div>
     </form>
   </div>
+  <main class="start-page" id="start-page">
+    <div class="start-wrap">
+      <section class="start-hero">
+        <svg class="pixel-logo" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" aria-label="Brwsr 8-bit logo">
+          <rect x="1" y="1" width="14" height="14" fill="#0b101b"/>
+          <rect x="1" y="1" width="14" height="1" fill="#38bdf8"/>
+          <rect x="1" y="14" width="14" height="1" fill="#38bdf8"/>
+          <rect x="1" y="1" width="1" height="14" fill="#38bdf8"/>
+          <rect x="14" y="1" width="1" height="14" fill="#38bdf8"/>
+          <rect x="2" y="2" width="12" height="2" fill="#1e293b"/>
+          <rect x="3" y="2" width="1" height="1" fill="#f87171"/>
+          <rect x="5" y="2" width="1" height="1" fill="#facc15"/>
+          <rect x="7" y="2" width="1" height="1" fill="#4ade80"/>
+          <rect x="4" y="6" width="8" height="6" fill="#0ea5e9"/>
+          <rect x="5" y="7" width="6" height="4" fill="#0b101b"/>
+          <rect x="6" y="8" width="2" height="2" fill="#38bdf8"/>
+          <rect x="9" y="8" width="1" height="2" fill="#facc15"/>
+          <rect x="3" y="8" width="1" height="2" fill="#38bdf8"/>
+          <rect x="12" y="8" width="1" height="2" fill="#38bdf8"/>
+        </svg>
+        <div>
+          <div class="start-title">BRWSR</div>
+          <div class="start-subtitle">8-bit control deck &middot; Native WebView + Local MCP</div>
+        </div>
+      </section>
+
+      <section class="start-card">
+        <div class="start-card-hdr">
+          <span class="start-card-title">MCP Streamable HTTP Endpoint</span>
+          <span class="start-badge" id="start-mcp-badge">STOPPED</span>
+        </div>
+        <div class="mcp-endpoint-row">
+          <code class="mcp-endpoint-box" id="start-mcp-endpoint">MCP server stopped</code>
+          <button type="button" class="pixel-btn" id="start-copy-mcp" disabled>Copy</button>
+        </div>
+        <div class="start-meta" id="start-mcp-meta">Transport: Streamable HTTP &middot; Bind: 127.0.0.1 (Loopback)</div>
+      </section>
+
+      <div class="start-grid">
+        <section class="start-card">
+          <div class="start-card-hdr">
+            <span class="start-card-title">Runtime Status</span>
+          </div>
+          <div class="info-list">
+            <div class="info-row">
+              <span class="info-key">Open Tabs</span>
+              <span class="info-val" id="start-tab-count">0</span>
+            </div>
+            <div class="info-row">
+              <span class="info-key">Whisper STT</span>
+              <span class="info-val" id="start-whisper-status">Missing</span>
+            </div>
+            <div class="info-row">
+              <span class="info-key">Page</span>
+              <span class="info-val">about:blank</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="start-card">
+          <div class="start-card-hdr">
+            <span class="start-card-title">Shortcuts</span>
+          </div>
+          <div class="info-list">
+            <div class="info-row">
+              <span class="info-key">Address Bar</span>
+              <span class="kbd">&#8984;L</span>
+            </div>
+            <div class="info-row">
+              <span class="info-key">New / Close Tab</span>
+              <span><span class="kbd">&#8984;T</span> <span class="kbd">&#8984;W</span></span>
+            </div>
+            <div class="info-row">
+              <span class="info-key">Reload / History</span>
+              <span><span class="kbd">&#8984;R</span> <span class="kbd">&#8984;[</span> <span class="kbd">&#8984;]</span></span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
   <script>
     (() => {
       const post = (payload) => {
@@ -343,9 +583,34 @@
       const credTotp = document.getElementById("cred-totp");
       const credGenPw = document.getElementById("cred-gen-pw");
       const credCancelBtn = document.getElementById("cred-cancel-btn");
+      const startMcpBadge = document.getElementById("start-mcp-badge");
+      const startMcpEndpoint = document.getElementById("start-mcp-endpoint");
+      const startMcpMeta = document.getElementById("start-mcp-meta");
+      const startCopyMcp = document.getElementById("start-copy-mcp");
+      const startTabCount = document.getElementById("start-tab-count");
+      const startWhisperStatus = document.getElementById("start-whisper-status");
       let credsOpen = false;
       let editingEntryId = null;
       let lastAddressUrl = "";
+      let currentMcpEndpoint = "";
+
+      startCopyMcp.addEventListener("click", async () => {
+        if (!currentMcpEndpoint) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(currentMcpEndpoint);
+          } else {
+            const tmp = document.createElement("textarea");
+            tmp.value = currentMcpEndpoint;
+            document.body.appendChild(tmp);
+            tmp.select();
+            document.execCommand("copy");
+            document.body.removeChild(tmp);
+          }
+          startCopyMcp.textContent = "Copied!";
+          setTimeout(() => { startCopyMcp.textContent = "Copy"; }, 1400);
+        } catch (_) {}
+      });
 
       function resetCredForm() {
         editingEntryId = null;
@@ -522,18 +787,39 @@
 
         const mcp = state.mcp_status || { state: "stopped" };
         mcpPill.className = "mcp-pill " + mcp.state;
+        startMcpBadge.className = "start-badge " + mcp.state;
         if (mcp.state === "ready") {
           mcpLabel.textContent = "MCP: Ready";
           mcpPill.title = mcp.endpoint || "MCP Ready";
+          currentMcpEndpoint = mcp.endpoint || "";
+          startMcpBadge.textContent = "READY";
+          startMcpEndpoint.textContent = currentMcpEndpoint || "Ready";
+          startCopyMcp.disabled = !currentMcpEndpoint;
+          startMcpMeta.textContent = "Transport: Streamable HTTP \u00b7 Bind: 127.0.0.1 (Loopback)";
         } else if (mcp.state === "starting") {
           mcpLabel.textContent = "MCP: Starting";
           mcpPill.title = "MCP server starting";
+          currentMcpEndpoint = "";
+          startMcpBadge.textContent = "STARTING";
+          startMcpEndpoint.textContent = "Starting local MCP server...";
+          startCopyMcp.disabled = true;
+          startMcpMeta.textContent = "Transport: Streamable HTTP \u00b7 Bind: 127.0.0.1 (Loopback)";
         } else if (mcp.state === "error") {
           mcpLabel.textContent = "MCP: Error";
           mcpPill.title = mcp.message || "MCP error";
+          currentMcpEndpoint = "";
+          startMcpBadge.textContent = "ERROR";
+          startMcpEndpoint.textContent = mcp.message || "MCP server error";
+          startCopyMcp.disabled = true;
+          startMcpMeta.textContent = "Check logs or settings for details.";
         } else {
           mcpLabel.textContent = "MCP: Stopped";
           mcpPill.title = "MCP server stopped";
+          currentMcpEndpoint = "";
+          startMcpBadge.textContent = "STOPPED";
+          startMcpEndpoint.textContent = "MCP server stopped";
+          startCopyMcp.disabled = true;
+          startMcpMeta.textContent = "Enable MCP in settings to expose local browser tools.";
         }
 
         const whisper = state.whisper_status || { state: "missing" };
@@ -544,23 +830,30 @@
         if (whisper.state === "ready") {
           whisperLabel.textContent = "Whisper: Ready";
           whisperPill.title = "Whisper model ready";
+          startWhisperStatus.textContent = "Ready";
         } else if (whisper.state === "downloading") {
           const total = whisper.total_bytes;
           const downloaded = whisper.downloaded_bytes || 0;
           if (typeof total === "number" && total > 0) {
             const pct = Math.min(100, Math.floor((downloaded * 100) / total));
             whisperLabel.textContent = "Whisper: " + pct + "%";
+            startWhisperStatus.textContent = "Downloading " + pct + "%";
           } else {
             whisperLabel.textContent = "Whisper: Downloading...";
+            startWhisperStatus.textContent = "Downloading...";
           }
           whisperPill.title = "Downloading Whisper model";
         } else if (whisper.state === "error") {
           whisperLabel.textContent = "Whisper: Error";
           whisperPill.title = whisper.message || "Whisper model error";
+          startWhisperStatus.textContent = "Error";
         } else {
           whisperLabel.textContent = "Whisper: Missing";
           whisperPill.title = "Whisper model not downloaded";
+          startWhisperStatus.textContent = "Missing";
         }
+
+        startTabCount.textContent = String((state.tabs || []).length);
 
         if (state.last_error) {
           addressInput.title = state.last_error;
@@ -569,6 +862,8 @@
         }
 
         credsOpen = Boolean(state.credentials_open);
+        const startOpen = lastAddressUrl === "about:blank" && !credsOpen;
+        document.body.classList.toggle("start-open", startOpen);
         document.body.classList.toggle("creds-open", credsOpen);
         credsPanel.classList.toggle("open", credsOpen);
         credsErr.textContent = credsOpen && state.last_error ? state.last_error : "";

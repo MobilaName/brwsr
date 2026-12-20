@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use browser_core::{BrowserHandle, EngineActor, DEFAULT_ENGINE_CHANNEL_CAPACITY};
+use browser_core::{BrowserEvent, BrowserHandle, EngineActor, DEFAULT_ENGINE_CHANNEL_CAPACITY};
 use browser_domain::BrowserError;
 use browser_engine_wry::{
     run_event_loop_with_shell, ShellHost, ShellShortcut, WryConfig, WryEngine,
@@ -187,6 +187,15 @@ struct ChromeHost {
     shutdown_tx: watch::Sender<bool>,
     window_size: (f64, f64),
     credentials_open: bool,
+    show_start_page: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ChromeOverlayState {
+    #[serde(default)]
+    credentials_open: bool,
+    #[serde(default)]
+    address_url: String,
 }
 
 impl ChromeHost {
@@ -225,12 +234,17 @@ impl ChromeHost {
             shutdown_tx,
             window_size: (size.width, size.height),
             credentials_open: false,
+            show_start_page: false,
         })
+    }
+
+    fn is_expanded(&self) -> bool {
+        self.credentials_open || self.show_start_page
     }
 
     fn update_bounds(&self) {
         let (width, height) = self.window_size;
-        let rect = if self.credentials_open {
+        let rect = if self.is_expanded() {
             Rect {
                 position: LogicalPosition::new(0.0, 0.0).into(),
                 size: LogicalSize::new(width.max(0.0), height.max(CHROME_HEIGHT)).into(),
@@ -239,7 +253,7 @@ impl ChromeHost {
             chrome_rect(width)
         };
         let _ = self.webview.set_bounds(rect);
-        if self.credentials_open {
+        if self.is_expanded() {
             browser_engine_wry::bring_webview_to_front(&self.webview);
         }
     }
@@ -258,9 +272,17 @@ impl ShellHost for ChromeHost {
     }
 
     fn on_shell_message(&mut self, payload: String) {
-        let open = payload.contains("\"credentials_open\":true");
-        if open != self.credentials_open {
-            self.credentials_open = open;
+        let (open, start_page) = match serde_json::from_str::<ChromeOverlayState>(&payload) {
+            Ok(parsed) => (parsed.credentials_open, parsed.address_url == "about:blank"),
+            Err(_) => (
+                payload.contains("\"credentials_open\":true"),
+                payload.contains("\"address_url\":\"about:blank\""),
+            ),
+        };
+        let was_expanded = self.is_expanded();
+        self.credentials_open = open;
+        self.show_start_page = start_page;
+        if self.is_expanded() || was_expanded {
             self.update_bounds();
         }
         let script = format!("window.__updateShellState && window.__updateShellState({payload});");
@@ -510,7 +532,21 @@ where
             }
             maybe_event = events.recv() => {
                 if let Some(event) = maybe_event {
-                    if controller.apply_browser_event(&event) {
+                    let changed = match &event {
+                        BrowserEvent::TabCreated { .. } | BrowserEvent::TabFocused { .. } => {
+                            let _ = controller.sync_from_core().await;
+                            true
+                        }
+                        BrowserEvent::TabClosed { .. } => {
+                            let state = controller.sync_from_core().await;
+                            if state.tabs.is_empty() {
+                                let _ = controller.ensure_non_empty_tabs().await;
+                            }
+                            true
+                        }
+                        _ => controller.apply_browser_event(&event),
+                    };
+                    if changed {
                         emit_state(&notify_shell, &state_tx, controller.state().clone());
                     }
                 }
@@ -664,6 +700,85 @@ mod tests {
                     .wait_for(|s| s.whisper_status == WhisperModelStatus::Ready)
                     .await
                     .expect("state updated to Ready");
+
+                handle.request_shutdown().await.expect("shutdown");
+            },
+        ));
+
+        let result = tokio::time::timeout(Duration::from_secs(2), worker)
+            .await
+            .expect("shell worker exits")
+            .expect("no panic");
+        assert!(result.is_ok());
+
+        actor_thread.join().expect("actor thread joins cleanly");
+    }
+
+    #[tokio::test]
+    async fn external_tab_close_updates_shell_state_and_reopens_empty_tab_when_last() {
+        let (browser, actor_thread) =
+            EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+        let (control_tx, control_rx) = mpsc::channel(SHELL_ACTION_CHANNEL_CAPACITY);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        let worker = tokio::spawn(drive_shell_loop(
+            browser,
+            |_| {},
+            control_tx,
+            control_rx,
+            shutdown_rx,
+            ShellConfig {
+                initial_url: Some("about:blank".to_owned()),
+                ..ShellConfig::default()
+            },
+            Duration::from_secs(2),
+            |handle| async move {
+                let mut state_rx = handle.subscribe_state();
+                let initial = state_rx
+                    .wait_for(|s| s.tabs.len() == 1)
+                    .await
+                    .expect("initial tab")
+                    .clone();
+                let first_id = initial.tabs[0].tab_id;
+
+                // Open a second tab directly via BrowserHandle (as MCP does).
+                let second = handle
+                    .browser()
+                    .create_tab(Some("https://example.com"))
+                    .await
+                    .expect("create second tab");
+                let two_tabs = state_rx
+                    .wait_for(|s| s.tabs.len() == 2)
+                    .await
+                    .expect("shell state updated on TabCreated")
+                    .clone();
+                assert_eq!(two_tabs.active_tab, Some(second.tab_id));
+
+                // Close the second tab externally; shell state must remove it.
+                handle
+                    .browser()
+                    .close_tab(second.tab_id)
+                    .await
+                    .expect("close second tab");
+                let one_tab = state_rx
+                    .wait_for(|s| s.tabs.len() == 1)
+                    .await
+                    .expect("shell state updated on TabClosed")
+                    .clone();
+                assert_eq!(one_tab.tabs[0].tab_id, first_id);
+
+                // Close the last remaining tab externally; shell opens a new empty tab.
+                handle
+                    .browser()
+                    .close_tab(first_id)
+                    .await
+                    .expect("close last tab");
+                let reopened = state_rx
+                    .wait_for(|s| s.tabs.len() == 1 && s.tabs[0].tab_id != first_id)
+                    .await
+                    .expect("shell reopened empty tab after last tab closed")
+                    .clone();
+                assert_eq!(reopened.address_url, "about:blank");
 
                 handle.request_shutdown().await.expect("shutdown");
             },

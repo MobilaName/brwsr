@@ -42,3 +42,7 @@ tracing-subscriber = "0.3.23"
 [[test]]
 name = "wry_contract"
 harness = false
+
+[[test]]
+name = "bring_to_front"
+harness = false
