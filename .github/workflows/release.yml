@@ -1,0 +1,173 @@
+# Release pipeline for Brwsr across macOS (arm64), Linux (x86_64/arm64),
+# and Windows (x86_64/arm64) using Blacksmith GitHub Actions runners.
+#
+# Triggers:
+# - Push of a `v*` tag: builds all targets, uploads artifacts, and publishes a GitHub Release.
+# - Manual `workflow_dispatch`: builds all targets and uploads workflow artifacts for verification.
+#
+# Note: Linux and Windows targets are not verified on a local macOS host (see docs/PLATFORMS.md).
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos
+            runner: blacksmith-6vcpu-macos-latest
+            target: aarch64-apple-darwin
+            bin_name: app
+            archive_ext: tar.gz
+          - name: linux-x86_64
+            os: linux
+            runner: blacksmith-4vcpu-ubuntu-2404
+            target: x86_64-unknown-linux-gnu
+            bin_name: app
+            archive_ext: tar.gz
+          - name: linux-arm64
+            os: linux
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            target: aarch64-unknown-linux-gnu
+            bin_name: app
+            archive_ext: tar.gz
+          - name: windows-x86_64
+            os: windows
+            runner: blacksmith-4vcpu-windows-2025
+            target: x86_64-pc-windows-msvc
+            bin_name: app.exe
+            archive_ext: zip
+            msvc_arch: amd64
+          - name: windows-arm64
+            os: windows
+            runner: blacksmith-4vcpu-windows-2025
+            target: aarch64-pc-windows-msvc
+            bin_name: app.exe
+            archive_ext: zip
+            msvc_arch: amd64_arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux native dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            cmake \
+            clang \
+            libclang-dev \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libasound2-dev \
+            libdbus-1-dev
+
+      - name: Setup MSVC environment (Windows)
+        if: matrix.os == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      - name: Ensure LLVM and CMake on Windows
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y
+          }
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
+            choco install llvm -y
+          }
+          if (Test-Path "C:\Program Files\LLVM\bin") {
+            "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
+      - name: Install Rust stable (per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Print toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Build release binary
+        run: cargo build --release --locked -p app --target ${{ matrix.target }}
+
+      - name: Package artifact (Unix)
+        if: matrix.os != 'windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          ARCHIVE="brwsr-${{ matrix.name }}.${{ matrix.archive_ext }}"
+          tar -czf "dist/${ARCHIVE}" -C "target/${{ matrix.target }}/release" "${{ matrix.bin_name }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          else
+            (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          fi
+
+      - name: Package artifact (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $archive = "brwsr-${{ matrix.name }}.${{ matrix.archive_ext }}"
+          $binPath = "target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
+          Compress-Archive -Path $binPath -DestinationPath "dist/$archive" -Force
+          $hash = (Get-FileHash "dist/$archive" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $archive" | Out-File -FilePath "dist/$archive.sha256" -Encoding ascii -NoNewline
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: brwsr-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
