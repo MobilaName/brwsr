@@ -8,6 +8,7 @@
 # Note: Linux and Windows targets are not verified on a local macOS host (see docs/PLATFORMS.md).
 
 name: release
+run-name: "Release ${{ github.ref_name || 'manual' }}"
 
 on:
   push:
@@ -187,5 +188,6 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: Brwsr ${{ github.ref_name }}
           files: artifacts/*
           generate_release_notes: true
