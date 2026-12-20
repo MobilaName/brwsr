@@ -17,6 +17,8 @@ pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
 
 pub(crate) fn configure_webview(_webview: &WebView) {}
 
+pub(crate) fn bring_webview_to_front(_webview: &WebView) {}
+
 pub(crate) fn capture_screenshot_async(
     _webview: &WebView,
     _options: ScreenshotOptions,

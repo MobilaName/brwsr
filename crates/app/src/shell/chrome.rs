@@ -200,6 +200,7 @@ impl ChromeHost {
         let load_tx = control_tx.clone();
         let webview = WebViewBuilder::new()
             .with_html(CHROME_HTML)
+            .with_transparent(true)
             .with_visible(true)
             .with_bounds(chrome_rect(size.width))
             .with_ipc_handler(move |req| {
@@ -238,6 +239,9 @@ impl ChromeHost {
             chrome_rect(width)
         };
         let _ = self.webview.set_bounds(rect);
+        if self.credentials_open {
+            browser_engine_wry::bring_webview_to_front(&self.webview);
+        }
     }
 }
 

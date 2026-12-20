@@ -413,6 +413,123 @@
         };
     }
 
+    function isNonHtmlDocument(doc) {
+        if (!doc) {
+            return false;
+        }
+        if (typeof doc.contentType === 'string' && doc.contentType.length > 0) {
+            var mime = doc.contentType.split(';')[0].trim().toLowerCase();
+            if (mime) {
+                return mime !== 'text/html' && mime !== 'application/xhtml+xml';
+            }
+        }
+        return Boolean(!doc.body && doc.documentElement && getTagName(doc.documentElement) !== 'HTML');
+    }
+
+    function serializeNodeText(node) {
+        if (!node) {
+            return '';
+        }
+        if (typeof global.XMLSerializer === 'function') {
+            try {
+                return new global.XMLSerializer().serializeToString(node) || '';
+            } catch (_err) {
+                // Fall back to outerHTML / textContent below.
+            }
+        }
+        if (typeof node.outerHTML === 'string') {
+            return node.outerHTML;
+        }
+        return typeof node.textContent === 'string' ? node.textContent : '';
+    }
+
+    function extractNonHtmlSource(doc) {
+        if (typeof doc.getElementById === 'function') {
+            var webkitXml = doc.getElementById('webkit-xml-viewer-source-xml');
+            if (webkitXml) {
+                var xmlRoot = (webkitXml.children && webkitXml.children[0]) || webkitXml;
+                return {
+                    anchor: xmlRoot,
+                    raw: serializeNodeText(xmlRoot)
+                };
+            }
+        }
+        if (doc.documentElement && getTagName(doc.documentElement) !== 'HTML') {
+            return {
+                anchor: doc.documentElement,
+                raw: serializeNodeText(doc.documentElement)
+            };
+        }
+        var container = doc.body || doc.documentElement;
+        if (!container) {
+            return { anchor: null, raw: '' };
+        }
+        if (
+            container.children &&
+            container.children.length === 1 &&
+            getTagName(container.children[0]) === 'PRE'
+        ) {
+            var pre = container.children[0];
+            return {
+                anchor: pre,
+                raw: typeof pre.textContent === 'string' ? pre.textContent : ''
+            };
+        }
+        return {
+            anchor: container,
+            raw: typeof container.textContent === 'string' ? container.textContent : ''
+        };
+    }
+
+    function collectNonHtmlSnapshot(doc, maxElements, maxTextLen) {
+        var source = extractNonHtmlSource(doc);
+        var elements = [];
+        var truncated = false;
+
+        if (source.anchor && source.raw) {
+            var lines = source.raw.replace(/\r\n?/g, '\n').split('\n');
+            for (var i = 0; i < lines.length; i++) {
+                var line = lines[i].replace(/\s+$/, '');
+                if (!line.trim()) {
+                    continue;
+                }
+                while (line.length > 0) {
+                    if (elements.length >= maxElements) {
+                        truncated = true;
+                        break;
+                    }
+                    var chunk = line.slice(0, maxTextLen);
+                    line = line.slice(maxTextLen);
+                    elements.push({
+                        bridge_id: registerElement(source.anchor),
+                        role: 'code',
+                        name: null,
+                        text: chunk,
+                        visible: true,
+                        enabled: false,
+                        checked: null,
+                        selected: null,
+                        sensitive: false,
+                        input_type: null,
+                        value: null
+                    });
+                }
+                if (truncated) {
+                    break;
+                }
+            }
+        }
+
+        return {
+            status: 'snapshot',
+            url: currentUrl(doc),
+            title: String(doc.title || ''),
+            elements: elements,
+            truncated: truncated,
+            warnings: []
+        };
+    }
+
     function collectSnapshot(req) {
         var doc = global.document;
         if (!doc) {
@@ -423,6 +540,10 @@
         var maxTextLen = Math.max(1, Number(req.max_text_len) || 200);
         var maxDepth = Math.max(1, Number(req.max_depth) || 16);
         var includeNonInteractive = Boolean(req.include_non_interactive);
+
+        if (isNonHtmlDocument(doc)) {
+            return collectNonHtmlSnapshot(doc, maxElements, maxTextLen);
+        }
 
         var elements = [];
         var truncated = false;

@@ -47,6 +47,9 @@ pub(crate) fn configure_webview(webview: &WebView) {
     }
 }
 
+/// Brings a child `WebView` to the front of its container (unverified stub on Linux).
+pub(crate) fn bring_webview_to_front(_webview: &WebView) {}
+
 /// Captures a screenshot from a Linux `WebKitGTK` `WebView`.
 ///
 /// Unverified and not yet implemented for `WebKitGTK`; returns
