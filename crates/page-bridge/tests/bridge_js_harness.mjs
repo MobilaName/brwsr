@@ -489,6 +489,122 @@ const afterBumpRaw = bridge.handleRequest({
 emitted.push(afterBumpRaw);
 assert.equal(JSON.parse(afterBumpRaw).payload.result.code, 'element_not_found');
 
+// 9. Non-HTML formats (JSON, YAML, XML)
+sandbox.XMLSerializer = class MockXMLSerializer {
+    serializeToString(node) {
+        return node.outerHTML || node.textContent || '';
+    }
+};
+
+// 9a. JSON wrapped in <pre> with include_non_interactive: false
+const jsonPre = createElement('pre', {}, { textContent: '{\n  "status": "ok",\n  "count": 42\n}' });
+const jsonBody = createElement('body', {}, {});
+jsonBody.appendChild(jsonPre);
+const originalDoc = sandbox.document;
+sandbox.document = {
+    contentType: 'application/json',
+    title: '',
+    URL: 'https://api.example.test/data.json',
+    body: jsonBody,
+    documentElement: createElement('html', {}, {}),
+    getElementById() { return null; },
+};
+bridge.init({ maxRegistrySize: 100 });
+const jsonSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_json_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 50,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+emitted.push(jsonSnapRaw);
+const jsonSnap = JSON.parse(jsonSnapRaw).payload.result;
+assert.equal(jsonSnap.elements.length, 4);
+assert.deepEqual(
+    jsonSnap.elements.map((e) => e.text),
+    ['{', '  "status": "ok",', '  "count": 42', '}']
+);
+assert.ok(jsonSnap.elements.every((e) => e.role === 'code' && e.visible === true && e.enabled === false));
+
+// 9b. YAML wrapped in <pre> with long-line chunking
+const yamlPre = createElement('pre', {}, { textContent: 'service: brwsr\nnotes: ' + 'x'.repeat(25) });
+const yamlBody = createElement('body', {}, {});
+yamlBody.appendChild(yamlPre);
+sandbox.document = {
+    contentType: 'text/yaml; charset=utf-8',
+    title: '',
+    URL: 'https://api.example.test/config.yml',
+    body: yamlBody,
+    documentElement: createElement('html', {}, {}),
+    getElementById() { return null; },
+};
+const yamlSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_yaml_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 50,
+            max_text_len: 20,
+            max_depth: 10,
+        },
+    },
+});
+emitted.push(yamlSnapRaw);
+const yamlSnap = JSON.parse(yamlSnapRaw).payload.result;
+assert.deepEqual(
+    yamlSnap.elements.map((e) => e.text),
+    ['service: brwsr', 'notes: ' + 'x'.repeat(13), 'x'.repeat(12)]
+);
+
+// 9c. XML document with non-HTML documentElement
+const xmlRoot = createElement('catalog', {}, {
+    textContent: 'Rust',
+});
+xmlRoot.outerHTML = '<catalog>\n  <book id="1">Rust</book>\n</catalog>';
+sandbox.document = {
+    contentType: 'application/xml',
+    title: '',
+    URL: 'https://api.example.test/feed.xml',
+    body: null,
+    documentElement: xmlRoot,
+    getElementById() { return null; },
+};
+const xmlSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_xml_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 50,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+emitted.push(xmlSnapRaw);
+const xmlSnap = JSON.parse(xmlSnapRaw).payload.result;
+assert.deepEqual(
+    xmlSnap.elements.map((e) => e.text),
+    ['<catalog>', '  <book id="1">Rust</book>', '</catalog>']
+);
+
+sandbox.document = originalDoc;
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
 }
