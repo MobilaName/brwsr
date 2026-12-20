@@ -61,3 +61,22 @@ Linux needs special attention: WebKitGTK and GTK development/runtime dependencie
 
 - **macOS (Apple Silicon / `arm64`):** MVP implemented and verified on host (`WKWebView`), including `browser-core`, `browser-engine-wry`, `page-bridge`, `snapshot`, `persistence` (`rusqlite`), `mcp-server` (`rmcp` Streamable HTTP on `127.0.0.1`), desktop shell, security suite, performance baselines ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)), and unsigned `.app` bundle packaging ([docs/PACKAGING_MACOS.md](docs/PACKAGING_MACOS.md)).
 - **Windows and Linux:** `#[cfg(target_os)]` platform gating exists in `crates/browser-engine-wry`, but **neither platform has been built or verified on a target host**. Cross-OS verification and packaging are explicitly deferred ([docs/PLATFORMS.md](docs/PLATFORMS.md)).
+
+## Using Brwsr with AI Agents
+
+Add the following instructions to your project's `AGENTS.md` or `CLAUDE.md` so agents know when to use Brwsr and read its MCP skill before calling tools:
+
+````markdown
+## Browser Automation (`brwsr`)
+
+Use the `brwsr` MCP server whenever a task requires interacting with a live web page, verifying UI/rendering in a real browser, handling authenticated flows, capturing screenshots, reading non-HTML endpoints in a browser context, or transcribing browser/system audio.
+
+- **Before calling any `brwsr` tool**, explicitly read the `brwsr` skill resource first:
+  `read_resource(server="brwsr", uri="skill://brwsr/SKILL.md")`
+- Follow its interaction loop strictly:
+  1. Verify `browser_status` and locate/open a tab (`tabs_list` / `tabs_open`).
+  2. Wait for stability with `page_wait` instead of polling.
+  3. Use `page_snapshot` to get `element_id` + `document_revision`, and pass `expected_revision` to `page_click` / `page_type` / `credential_fill`.
+  4. Re-snapshot on navigation, DOM changes, or `STALE_ELEMENT` / `ELEMENT_NOT_FOUND` errors—never fabricate or reuse `element_id`s.
+  5. Prefer `page_snapshot` over `page_screenshot` unless visual layout verification is specifically needed.
+````
