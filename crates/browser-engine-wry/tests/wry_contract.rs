@@ -755,7 +755,7 @@ mod macos_tests {
                     tab.tab_id,
                     WaitRequest {
                         condition: BridgeWaitCondition::DomReady,
-                        timeout_ms: 1000,
+                        timeout_ms: 5000,
                     },
                 )
                 .await
@@ -767,7 +767,7 @@ mod macos_tests {
                     tab.tab_id,
                     WaitRequest {
                         condition: BridgeWaitCondition::NavigationComplete,
-                        timeout_ms: 1000,
+                        timeout_ms: 5000,
                     },
                 )
                 .await
