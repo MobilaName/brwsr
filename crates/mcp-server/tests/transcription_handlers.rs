@@ -152,6 +152,7 @@ async fn unattached_transcription_returns_engine_error() -> Result<(), Box<dyn s
         ("transcription_start", json!({ "source": "system" })),
         ("transcription_read", json!({ "session_id": "tx-1" })),
         ("transcription_stop", json!({})),
+        ("transcription_delete", json!({ "session_id": "tx-1" })),
     ] {
         let res = client.call_tool(tool, args).await?;
         assert_eq!(res["isError"], json!(true), "{tool} should error");
@@ -330,6 +331,238 @@ async fn transcription_lifecycle_and_validation() -> Result<(), Box<dyn std::err
         .await?;
     assert_eq!(stopped["isError"], json!(false));
     assert_eq!(stopped["structuredContent"]["state"], json!("idle"));
+
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn transcription_read_filters_and_compact_text_format(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let model_path = dir.path().join("ggml-large-v3-turbo-q5_0.bin");
+    std::fs::write(&model_path, b"mock-model-bytes")?;
+
+    let capture = MockAudioCapture::new()
+        .with_batch(AudioSource::System, vec![0.5_f32; 160])
+        .with_batch(AudioSource::System, vec![0.5_f32; 160])
+        .with_batch(AudioSource::System, vec![0.5_f32; 160]);
+    let mut transcriber = MockTranscriber::new();
+    transcriber.push_response(Ok(vec![TranscribedChunk {
+        start_ms: 0,
+        end_ms: 500,
+        text: "Alpha meeting notes".to_owned(),
+    }]));
+    transcriber.push_response(Ok(vec![TranscribedChunk {
+        start_ms: 1000,
+        end_ms: 1500,
+        text: "Beta action items".to_owned(),
+    }]));
+    transcriber.push_response(Ok(vec![TranscribedChunk {
+        start_ms: 2000,
+        end_ms: 2500,
+        text: "Alpha follow up".to_owned(),
+    }]));
+
+    let config = WorkerConfig {
+        model_path,
+        chunk_samples: 160,
+        poll_interval: Duration::from_millis(10),
+        ..WorkerConfig::default()
+    };
+    let handle = TranscriptionWorker::spawn(Box::new(capture), Box::new(transcriber), config)?;
+    let server =
+        McpServerHandle::bind_with_services(McpServerConfig::new(TEST_TOKEN), None, Some(handle))
+            .await?;
+    let mut client = McpTestClient::connect(&server).await?;
+
+    let started = client
+        .call_tool("transcription_start", json!({ "source": "system" }))
+        .await?;
+    assert_eq!(started["isError"], json!(false));
+    let session_id = started["structuredContent"]["session_id"]
+        .as_str()
+        .ok_or("missing session_id")?
+        .to_owned();
+
+    // Wait for all 3 segments to be transcribed.
+    for _ in 0..40 {
+        let res = client
+            .call_tool(
+                "transcription_read",
+                json!({ "session_id": session_id, "since_seq": 0, "limit": 10 }),
+            )
+            .await?;
+        if res["structuredContent"]["segments"]
+            .as_array()
+            .is_some_and(|a| a.len() == 3)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+
+    let stopped = client
+        .call_tool("transcription_stop", json!({ "session_id": session_id }))
+        .await?;
+    assert_eq!(stopped["isError"], json!(false));
+
+    // Invalid filter arguments
+    for bad_args in [
+        json!({ "session_id": session_id, "start_ms": 2000, "end_ms": 1000 }),
+        json!({ "session_id": session_id, "query": "" }),
+        json!({ "session_id": session_id, "query": "   " }),
+        json!({ "session_id": session_id, "format": "xml" }),
+    ] {
+        let err = client.call_tool("transcription_read", bad_args).await?;
+        assert_eq!(err["isError"], json!(true));
+        assert_eq!(err["structuredContent"]["code"], json!("INVALID_ARGUMENT"));
+    }
+
+    // Time-range filter on stopped session
+    let range_res = client
+        .call_tool(
+            "transcription_read",
+            json!({
+                "session_id": session_id,
+                "start_ms": 900,
+                "end_ms": 1600
+            }),
+        )
+        .await?;
+    assert_eq!(range_res["isError"], json!(false));
+    let range_segments = range_res["structuredContent"]["segments"]
+        .as_array()
+        .ok_or("missing segments")?;
+    assert_eq!(range_segments.len(), 1);
+    assert_eq!(range_segments[0]["text"], json!("Beta action items"));
+
+    // Case-insensitive keyword search
+    let query_res = client
+        .call_tool(
+            "transcription_read",
+            json!({ "session_id": session_id, "query": "ALPHA" }),
+        )
+        .await?;
+    assert_eq!(query_res["isError"], json!(false));
+    let query_texts: Vec<&str> = query_res["structuredContent"]["segments"]
+        .as_array()
+        .ok_or("missing segments")?
+        .iter()
+        .filter_map(|s| s["text"].as_str())
+        .collect();
+    assert_eq!(query_texts, vec!["Alpha meeting notes", "Alpha follow up"]);
+
+    // Compact text format
+    let text_res = client
+        .call_tool(
+            "transcription_read",
+            json!({
+                "session_id": session_id,
+                "query": "alpha",
+                "format": "text"
+            }),
+        )
+        .await?;
+    assert_eq!(text_res["isError"], json!(false));
+    assert_eq!(text_res["structuredContent"]["format"], json!("text"));
+    assert_eq!(text_res["structuredContent"]["segments"], json!([]));
+    let text = text_res["structuredContent"]["text"]
+        .as_str()
+        .ok_or("missing text")?;
+    assert!(text.contains("[00:00:00] (system) Alpha meeting notes"));
+    assert!(text.contains("[00:00:02] (system) Alpha follow up"));
+
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn transcription_delete_removes_stopped_session_and_rejects_active_or_unknown(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let model_path = dir.path().join("ggml-large-v3-turbo-q5_0.bin");
+    std::fs::write(&model_path, b"mock-model-bytes")?;
+
+    let capture = MockAudioCapture::new().with_batch(AudioSource::System, vec![0.5_f32; 160]);
+    let mut transcriber = MockTranscriber::new();
+    transcriber.push_response(Ok(vec![TranscribedChunk {
+        start_ms: 0,
+        end_ms: 500,
+        text: "sensitive note".to_owned(),
+    }]));
+
+    let config = WorkerConfig {
+        model_path,
+        chunk_samples: 160,
+        poll_interval: Duration::from_millis(10),
+        ..WorkerConfig::default()
+    };
+    let handle = TranscriptionWorker::spawn(Box::new(capture), Box::new(transcriber), config)?;
+    let server =
+        McpServerHandle::bind_with_services(McpServerConfig::new(TEST_TOKEN), None, Some(handle))
+            .await?;
+    let mut client = McpTestClient::connect(&server).await?;
+
+    let started = client
+        .call_tool("transcription_start", json!({ "source": "system" }))
+        .await?;
+    assert_eq!(started["isError"], json!(false));
+    let session_id = started["structuredContent"]["session_id"]
+        .as_str()
+        .ok_or("missing session_id")?
+        .to_owned();
+
+    // Cannot delete an active session
+    let active_del = client
+        .call_tool("transcription_delete", json!({ "session_id": session_id }))
+        .await?;
+    assert_eq!(active_del["isError"], json!(true));
+    assert_eq!(
+        active_del["structuredContent"]["code"],
+        json!("INVALID_ARGUMENT")
+    );
+
+    let stopped = client
+        .call_tool("transcription_stop", json!({ "session_id": session_id }))
+        .await?;
+    assert_eq!(stopped["isError"], json!(false));
+
+    // Invalid args and unknown session
+    for bad_args in [
+        json!({}),
+        json!({ "session_id": "  " }),
+        json!({ "session_id": session_id, "extra": 1 }),
+        json!({ "session_id": "tx-999" }),
+    ] {
+        let err = client.call_tool("transcription_delete", bad_args).await?;
+        assert_eq!(err["isError"], json!(true));
+        assert_eq!(err["structuredContent"]["code"], json!("INVALID_ARGUMENT"));
+    }
+
+    // Delete stopped session
+    let deleted = client
+        .call_tool("transcription_delete", json!({ "session_id": session_id }))
+        .await?;
+    assert_eq!(deleted["isError"], json!(false));
+    assert_eq!(deleted["structuredContent"]["ok"], json!(true));
+    assert_eq!(
+        deleted["structuredContent"]["session_id"],
+        json!(session_id)
+    );
+
+    // Deleted session is no longer readable or listed in recent_sessions
+    let read_after = client
+        .call_tool("transcription_read", json!({ "session_id": session_id }))
+        .await?;
+    assert_eq!(read_after["isError"], json!(true));
+    assert_eq!(
+        read_after["structuredContent"]["code"],
+        json!("INVALID_ARGUMENT")
+    );
+
+    let status = client.call_tool("transcription_status", json!({})).await?;
+    assert_eq!(status["structuredContent"]["recent_sessions"], json!([]));
 
     server.shutdown().await;
     Ok(())

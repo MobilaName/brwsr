@@ -30,7 +30,9 @@ use rmcp::ErrorData as McpError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use transcription::{AudioSource, TranscriptionHandle, MAX_READ_LIMIT};
+use transcription::{
+    AudioSource, TranscriptFormat, TranscriptionHandle, TranscriptionReadQuery, MAX_READ_LIMIT,
+};
 
 use crate::registry::{DEFAULT_WAIT_TIMEOUT_MS, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS};
 
@@ -123,6 +125,10 @@ struct TranscriptionStartArgs {
 struct TranscriptionReadArgs {
     session_id: String,
     since_seq: Option<u64>,
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+    query: Option<String>,
+    format: Option<String>,
     limit: Option<u64>,
 }
 
@@ -130,6 +136,12 @@ struct TranscriptionReadArgs {
 #[serde(deny_unknown_fields)]
 struct TranscriptionStopArgs {
     session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TranscriptionDeleteArgs {
+    session_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,6 +298,9 @@ pub(crate) async fn dispatch_call_tool(
         "transcription_start" => handle_transcription_start(transcription, request.arguments).await,
         "transcription_read" => handle_transcription_read(transcription, request.arguments).await,
         "transcription_stop" => handle_transcription_stop(transcription, request.arguments).await,
+        "transcription_delete" => {
+            handle_transcription_delete(transcription, request.arguments).await
+        }
         "credential_list" => handle_credential_list(credentials, request.arguments),
         "credential_save" => handle_credential_save(credentials, request.arguments),
         "credential_update" => handle_credential_update(credentials, request.arguments),
@@ -685,13 +700,40 @@ async fn handle_transcription_read(
 ) -> Result<CallToolResult, BrowserError> {
     let args: TranscriptionReadArgs = parse_args(arguments)?;
     let session_id = require_non_empty("session_id", &args.session_id)?;
+    if let (Some(start), Some(end)) = (args.start_ms, args.end_ms) {
+        if start > end {
+            return Err(BrowserError::InvalidArgument {
+                message: "start_ms must be <= end_ms".to_owned(),
+            });
+        }
+    }
+    let query = optional_non_empty("query", args.query.as_deref())?.map(str::to_owned);
+    let format = match args.format.as_deref().unwrap_or("segments") {
+        "segments" => TranscriptFormat::Segments,
+        "text" => TranscriptFormat::Text,
+        other => {
+            return Err(BrowserError::InvalidArgument {
+                message: format!("invalid transcript format: {other}"),
+            });
+        }
+    };
     let limit = args
         .limit
         .map(|v| parse_bounded_u32("limit", v, MAX_READ_LIMIT as u64).map(|n| n as usize))
         .transpose()?;
 
     let handle = require_transcription(transcription)?;
-    let page = handle.read(session_id, args.since_seq, limit).await?;
+    let page = handle
+        .read_filtered(TranscriptionReadQuery {
+            session_id: session_id.to_owned(),
+            since_seq: args.since_seq,
+            start_ms: args.start_ms,
+            end_ms: args.end_ms,
+            query,
+            format,
+            limit,
+        })
+        .await?;
     serialize_structured(&page, "transcription read result")
 }
 
@@ -705,6 +747,21 @@ async fn handle_transcription_stop(
     let handle = require_transcription(transcription)?;
     let status = handle.stop(session_id).await?;
     serialize_structured(&status, "transcription status")
+}
+
+async fn handle_transcription_delete(
+    transcription: Option<&TranscriptionHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: TranscriptionDeleteArgs = parse_args(arguments)?;
+    let session_id = require_non_empty("session_id", &args.session_id)?;
+
+    let handle = require_transcription(transcription)?;
+    handle.delete_session(session_id).await?;
+    Ok(CallToolResult::structured(json!({
+        "ok": true,
+        "session_id": session_id,
+    })))
 }
 
 fn handle_credential_list(

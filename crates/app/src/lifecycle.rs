@@ -193,6 +193,7 @@ impl AppRuntime {
             None => {
                 let worker_config = WorkerConfig {
                     model_path: whisper_model_path.clone(),
+                    db_path: Some(db_path.clone()),
                     ..WorkerConfig::default()
                 };
                 TranscriptionWorker::spawn(

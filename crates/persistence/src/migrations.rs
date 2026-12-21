@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use crate::error::PersistenceError;
 
 /// Highest schema version known to this build of `persistence`.
-pub const LATEST_SCHEMA_VERSION: u32 = 4;
+pub const LATEST_SCHEMA_VERSION: u32 = 5;
 
 struct Migration {
     version: u32,
@@ -71,6 +71,34 @@ CREATE TABLE IF NOT EXISTS credentials (
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_credentials_domain ON credentials (domain);
+"#,
+    },
+    Migration {
+        version: 5,
+        sql: r#"
+CREATE TABLE IF NOT EXISTS transcription_sessions (
+    session_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    source TEXT NOT NULL,
+    language TEXT,
+    tab_id TEXT,
+    started_at INTEGER NOT NULL,
+    stopped_at INTEGER,
+    dropped_samples INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS transcription_segments (
+    session_id TEXT NOT NULL REFERENCES transcription_sessions(session_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (session_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_transcription_segments_session_time
+    ON transcription_segments (session_id, start_ms, end_ms);
 "#,
     },
 ];
@@ -142,6 +170,8 @@ mod tests {
         assert!(tables.contains(&"profiles".to_owned()));
         assert!(tables.contains(&"mcp_endpoint".to_owned()));
         assert!(tables.contains(&"credentials".to_owned()));
+        assert!(tables.contains(&"transcription_sessions".to_owned()));
+        assert!(tables.contains(&"transcription_segments".to_owned()));
 
         const FORBIDDEN_SUBSTRINGS: &[&str] = &[
             "token",

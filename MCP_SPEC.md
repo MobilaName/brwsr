@@ -214,7 +214,8 @@ Returns:
 - `model_name`: pinned Whisper model (`"ggml-large-v3-turbo-q5_0"`);
 - `model_ready`: whether the model file is present and non-empty;
 - `segments_buffered`: number of buffered transcript segments;
-- `dropped_samples`: total PCM samples dropped due to ring-buffer overflow.
+- `dropped_samples`: total PCM samples dropped due to ring-buffer overflow;
+- `recent_sessions`: recent persisted transcription session summaries (newest first).
 
 ### `transcription_start`
 Input:
@@ -235,19 +236,25 @@ Input:
 {
   "session_id": "tx-1",
   "since_seq": 0,
+  "start_ms": 0,
+  "end_ms": 60000,
+  "query": "action item",
+  "format": "segments",
   "limit": 100
 }
 ```
-`session_id` is required; `since_seq` is optional (`minimum: 0`); `limit` is bounded to `1..=500` (default `100`).
+`session_id` is required; `since_seq` is optional (`minimum: 0`); `start_ms` and `end_ms` are optional millisecond offsets (`start_ms <= end_ms`); `query` is an optional non-empty case-insensitive substring filter; `format` is `"segments" | "text"` (default `"segments"`); `limit` is bounded to `1..=500` (default `100`).
 
 Returns:
 - `session_id`;
 - `state`;
-- `segments`: array of `{ seq, start_ms, end_ms, text, source }`;
+- `format`: `"segments" | "text"`;
+- `segments`: array of `{ seq, start_ms, end_ms, text, source }` (empty when `format` is `"text"`);
+- `text`: compact `[HH:MM:SS] (source) text` lines (present when `format` is `"text"`);
 - `next_seq`: cursor for the next incremental read;
-- `has_more`: boolean indicating whether additional buffered segments exist beyond `next_seq`.
+- `has_more`: boolean indicating whether additional matching segments exist beyond `next_seq`.
 
-Never log transcript text or audio samples.
+Never log transcript text, search queries, or audio samples.
 
 ### `transcription_stop`
 Input:
@@ -259,6 +266,17 @@ Input:
 `session_id` is optional; when provided, it must match the active session.
 
 Stops OS-level audio capture, flushes remaining buffered audio, and returns the updated `transcription_status` payload.
+
+### `transcription_delete`
+Input:
+```json
+{
+  "session_id": "tx-1"
+}
+```
+`session_id` is required.
+
+Deletes a stopped or past transcription session and all of its persisted segments. Rejects unknown or currently active sessions with `INVALID_ARGUMENT`.
 
 ### `credential_list`
 Input:

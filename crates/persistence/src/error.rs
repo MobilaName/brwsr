@@ -78,4 +78,13 @@ pub enum PersistenceError {
         /// Validation failure reason.
         reason: String,
     },
+
+    /// A transcription field failed validation before persistence or after reading.
+    #[error("invalid transcription '{field}': {reason}")]
+    InvalidTranscription {
+        /// Transcription field name.
+        field: &'static str,
+        /// Validation failure reason.
+        reason: String,
+    },
 }

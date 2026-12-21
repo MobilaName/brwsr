@@ -685,3 +685,45 @@ async fn whisper_download_coordinator_abort_cancels_in_flight_and_cleans_temp_fi
         "expected no leftover temp files after abort, found: {entries:?}"
     );
 }
+
+#[tokio::test]
+async fn boot_persists_transcription_sessions_in_app_db() {
+    let dir = tempdir().unwrap();
+    use_ephemeral_port(dir.path());
+
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let db = persistence::Db::open(dir.path().join("brwsr.db")).unwrap();
+    db.transcription()
+        .create_session(&persistence::NewTranscriptionSession {
+            session_id: "tx-5".to_owned(),
+            state: "idle".to_owned(),
+            source: "both".to_owned(),
+            language: Some("en".to_owned()),
+            tab_id: None,
+            started_at: now_unix,
+        })
+        .unwrap();
+    drop(db);
+
+    let runtime = AppRuntime::boot_headless(AppConfig::new(dir.path()), MockEngine::default)
+        .await
+        .expect("headless boot should succeed");
+    let handle = runtime
+        .transcription()
+        .expect("AppRuntime must expose a TranscriptionHandle");
+    let status = handle.status().await.unwrap();
+
+    assert_eq!(
+        status
+            .recent_sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["tx-5"]
+    );
+
+    runtime.shutdown().await.unwrap();
+}

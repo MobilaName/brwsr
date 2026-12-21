@@ -1,99 +1,106 @@
-# Task Checklist: Whisper Model Status & In-App Download
+# Todo: Persistent & Queryable Audio Transcription (Option 2)
 
-## Task 1: Add pinned model URL/checksum constants and streaming SHA-256 downloader in `crates/transcription`
+## Task 1: SQLite migration v5 and `TranscriptionRepo` in `crates/persistence`
 
-**Description:** Add `MODEL_URL` and `MODEL_SHA256` constants to `crates/transcription/src/model.rs` (matching `scripts/fetch-whisper-model.sh`) and implement an async streaming model downloader in `crates/transcription/src/download.rs` using `reqwest` (`rustls`, `stream`) and `sha2`. The downloader must create parent directories, stream to a temporary sibling file, report `(downloaded_bytes, total_bytes)` progress, verify SHA-256, atomically rename to the destination path, and clean up the temporary file on any failure or cancellation.
+**Description:** Add schema migration v5 (`transcription_sessions` and `transcription_segments` tables with time-range index) and implement `TranscriptionRepo` in `crates/persistence` with unit tests.
 
 **Acceptance criteria:**
-- [x] `MODEL_URL` and `MODEL_SHA256` are defined and exported from `crates/transcription`.
-- [x] `download_model` streams to a `.tmp` file, verifies SHA-256 before atomic rename, and removes the `.tmp` file on HTTP error, I/O error, or checksum mismatch.
-- [x] Offline tests using a local `tokio::net::TcpListener` mock server verify successful download + progress callbacks, checksum mismatch rejection + cleanup, and HTTP 404/500 failure + cleanup.
+- [x] `LATEST_SCHEMA_VERSION` bumped to `5`; `transcription_sessions` and `transcription_segments` tables created with `idx_transcription_segments_session_time (session_id, start_ms, end_ms)`.
+- [x] `schema_contains_no_secret_columns` test passes with the new tables.
+- [x] `TranscriptionRepo` supports `max_session_number`, `create_session`, `mark_session_state`, `get_session`, `list_sessions`, `delete_session`, `prune_sessions(max_sessions, max_age_secs, now_unix_secs)`, `insert_segment` (with optional `max_segments` cap), `count_segments`, and `query_segments` (`since_seq`, `start_ms`, `end_ms`, case-insensitive `query`, `limit` + `has_more`).
+- [x] `prune_sessions` only deletes non-active (`state = 'idle'`) sessions and cascades segment deletion via `ON DELETE CASCADE`.
+- [x] `Db::transcription(&self)` and public types are exported from `crates/persistence/src/lib.rs`.
 
 **Verification:**
-- [x] `cargo test -p transcription`
-- [x] `cargo clippy -p transcription --all-targets -- -D warnings`
+- [x] `cargo test -p persistence`
 
 **Dependencies:** None
 
 **Files likely touched:**
-- `crates/transcription/Cargo.toml`
-- `crates/transcription/src/model.rs`
-- `crates/transcription/src/download.rs` (new)
-- `crates/transcription/src/lib.rs`
+- `crates/persistence/src/migrations.rs`
+- `crates/persistence/src/transcription.rs` (new)
+- `crates/persistence/src/db.rs`
+- `crates/persistence/src/lib.rs`
 
 **Estimated scope:** Medium (4 files)
 
 ---
 
-## Checkpoint: After Task 1
-- [x] `cargo fmt --all -- --check`
-- [x] `cargo clippy -p transcription --all-targets -- -D warnings`
-- [x] `cargo test -p transcription`
+## Task 2: SQLite-backed `TranscriptionWorker` and filtered `TranscriptionHandle`
 
----
-
-## Task 2: Add `WhisperModelStatus`, `ShellAction::DownloadWhisperModel`, and toolbar UI in `chrome.html`
-
-**Description:** Extend `crates/app/src/shell/mod.rs` and `crates/app/src/shell/chrome.rs` with `WhisperModelStatus` (`Ready`, `Missing`, `Downloading { downloaded_bytes, total_bytes }`, `Error { message }`), `ShellState::whisper_status`, `ShellAction::DownloadWhisperModel`, `ShellControl::SetWhisperStatus`, and `ShellRuntimeHandle::set_whisper_status` + download-request receiver. Update `crates/app/assets/chrome.html` to render the Whisper status pill next to `#mcp-pill` and a `Download Model` button when the model is `missing` or `error`.
+**Description:** Replace `VecDeque<TranscriptSegment>` in `crates/transcription` with `persistence::Db`, initialize `session_counter` from existing DB sessions, and add time-range, keyword, and compact text query support.
 
 **Acceptance criteria:**
-- [x] `ShellState` serializes `whisper_status` cleanly and `ShellAction::from_json(r#"{"type":"download_whisper_model"}"#)` parses while rejecting unknown fields.
-- [x] `chrome.html` displays `#whisper-pill` next to `#mcp-pill` with distinct visual states for `ready`, `missing`, `downloading` (percentage when `total_bytes` is known), and `error`.
-- [x] `Download Model` button is visible in `missing` and `error` states, hidden/disabled during `downloading` and `ready`, and posts `{ type: "download_whisper_model" }` via `window.ipc.postMessage`.
+- [x] `WorkerConfig` has `db_path: Option<PathBuf>` (`None` uses `Db::open_in_memory()`), `max_segments: Option<usize>` (`None` = unlimited retention), `retention_max_sessions: Option<usize>` (default `Some(20)`), and `retention_max_age_secs: Option<u64>` (default `Some(30 * 24 * 3600)`).
+- [x] `TranscriptionWorker::spawn` opens `Db` before spawning the thread (surfacing DB errors cleanly), runs `prune_sessions` on startup and `start_session`, and initializes `session_counter` from `max_session_number()`.
+- [x] `TranscriptionStatus` includes `recent_sessions` summary list; `TranscriptionReadResult` supports `format: TranscriptFormat` (`Segments` | `Text`) with optional `text` field.
+- [x] `TranscriptionHandle::read_filtered(TranscriptionReadQuery)` supports `since_seq`, `start_ms`, `end_ms`, `query`, `format`, and `limit`, and can query any persisted session (active, stopped, or from a prior worker run).
+- [x] `TranscriptionHandle::delete_session(session_id)` deletes a stopped/past session (rejecting an active session with `InvalidArgument`).
+- [x] Existing `TranscriptionHandle::read(session_id, since_seq, limit)` remains backwards-compatible.
 
 **Verification:**
-- [x] `cargo test -p app --test shell_controller`
-- [x] `cargo clippy -p app --all-targets -- -D warnings`
+- [x] `cargo test -p transcription`
 
 **Dependencies:** Task 1
 
 **Files likely touched:**
-- `crates/app/src/shell/mod.rs`
-- `crates/app/src/shell/chrome.rs`
-- `crates/app/assets/chrome.html`
-- `crates/app/tests/shell_controller.rs`
+- `crates/transcription/Cargo.toml`
+- `crates/transcription/src/lib.rs`
+- `crates/transcription/src/handle.rs`
+- `crates/transcription/src/worker.rs`
+- `crates/transcription/tests/session_lifecycle.rs`
 
-**Estimated scope:** Medium (4 files)
-
----
-
-## Checkpoint: After Task 2
-- [x] `cargo fmt --all -- --check`
-- [x] `cargo clippy -p app --all-targets -- -D warnings`
-- [x] `cargo test -p app --test shell_controller`
+**Estimated scope:** Medium (5 files)
 
 ---
 
-## Task 3: Wire startup model check and single-flight download orchestration in `AppRuntime` / `main.rs` and update `DEPENDENCIES.md`
+## Task 3: Wire `db_path` in `crates/app`, extend `transcription_read`, and add `transcription_delete` MCP tool
 
-**Description:** Expose `whisper_model_path()` / `is_whisper_model_ready()` on `AppRuntime` in `crates/app/src/lifecycle.rs`, and wire `crates/app/src/main.rs` to set the initial `WhisperModelStatus` (`Ready` or `Missing`) on boot, handle `DownloadWhisperModel` requests with a single-flight Tokio task that throttles progress updates to `ShellRuntimeHandle::set_whisper_status`, sanitizes error messages, and aborts cleanly on window close or termination signal. Document `reqwest` (`rustls`, `stream`) and `sha2` in `DEPENDENCIES.md`.
+**Description:** Configure `AppRuntime` to pass `brwsr.db` to `TranscriptionWorker`, extend `transcription_read` in `crates/mcp-server` with `start_ms`, `end_ms`, `query`, and `format`, add `transcription_delete` for explicit session cleanup, and update the golden schema fixture and docs.
 
 **Acceptance criteria:**
-- [x] On desktop launch, `WhisperModelStatus` reflects actual model presence (`Ready` if `is_model_ready`, `Missing` otherwise) next to `MCP: Ready`.
-- [x] Clicking `Download Model` triggers a single-flight download, updates progress in the toolbar, transitions to `Ready` on completion (making `transcription_status` report `model_ready: true`), and surfaces a sanitized `Error` state on failure.
-- [x] Closing the app cancels any in-flight download cleanly without leaving orphan tasks or partial model files.
-- [x] `DEPENDENCIES.md` documents the production use of `reqwest` (`rustls`, `stream`) and `sha2`.
+- [x] `AppRuntime::boot_with_options` passes `db_path: Some(db_path.clone())` in `WorkerConfig`.
+- [x] `transcription_read` schema and `TranscriptionReadArgs` accept optional `start_ms`, `end_ms`, `query`, and `format` (`"segments" | "text"`), validating `start_ms <= end_ms` and non-empty `query`.
+- [x] `transcription_delete` (`session_id`) deletes a persisted stopped session and its segments (rejects unknown or currently active sessions).
+- [x] `crates/mcp-server/tests/fixtures/tools_list_golden.json`, `MCP_SPEC.md`, and `crates/mcp-server/skills/brwsr/SKILL.md` are updated to match.
+- [x] Integration tests in `crates/mcp-server/tests/transcription_handlers.rs` verify time-range, keyword, compact text, session deletion, and invalid-argument handling.
 
 **Verification:**
-- [x] `cargo fmt --all -- --check`
-- [x] `cargo clippy --workspace --all-targets -- -D warnings`
-- [x] `cargo test --workspace`
-- [x] `cargo check --workspace`
+- [x] `cargo test -p mcp-server`
+- [x] `cargo test -p app --test app_lifecycle`
 
-**Dependencies:** Task 1, Task 2
+**Dependencies:** Task 2
 
 **Files likely touched:**
 - `crates/app/src/lifecycle.rs`
-- `crates/app/src/main.rs`
-- `crates/app/tests/app_lifecycle.rs`
-- `DEPENDENCIES.md`
+- `crates/mcp-server/src/handlers.rs`
+- `crates/mcp-server/src/registry.rs`
+- `crates/mcp-server/tests/transcription_handlers.rs`
+- `crates/mcp-server/tests/fixtures/tools_list_golden.json`
+- `crates/mcp-server/skills/brwsr/SKILL.md`
+- `MCP_SPEC.md`
 
-**Estimated scope:** Medium (3-4 files)
+**Estimated scope:** Medium-Large (7 files; mostly small schema/doc updates alongside handler)
 
 ---
 
-## Checkpoint: Complete
+## Task 4: Security, formatting, and clippy verification
+
+**Description:** Verify no transcript text or search queries are logged, and run formatting, clippy, and security tests across affected crates while keeping `target/debug` disk usage bounded.
+
+**Acceptance criteria:**
+- [x] `cargo fmt --all -- --check` passes.
+- [x] `cargo clippy -p persistence -p transcription -p mcp-server -p app --all-targets -- -D warnings` passes.
+- [x] `cargo test --test logs_and_masking` (or workspace security test) passes, confirming transcript text and query strings are not logged.
+
+**Verification:**
 - [x] `cargo fmt --all -- --check`
-- [x] `cargo clippy --workspace --all-targets -- -D warnings`
-- [x] `cargo test --workspace`
-- [x] `cargo check --workspace`
+- [x] `cargo clippy -p persistence -p transcription -p mcp-server -p app --all-targets -- -D warnings`
+- [x] `cargo test --test logs_and_masking`
+
+**Dependencies:** Task 3
+
+**Files likely touched:**
+- None (verification only; fix any lint/test issues if found)
+
+**Estimated scope:** XS
