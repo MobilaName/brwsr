@@ -7,16 +7,29 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${1:-$ROOT_DIR/target/release/bundle/macos}"
+TARGET_TRIPLE="${CARGO_TARGET:-}"
+if [[ -n "$TARGET_TRIPLE" ]]; then
+    DEFAULT_OUT_DIR="$ROOT_DIR/target/$TARGET_TRIPLE/release/bundle/macos"
+    DEFAULT_BIN_SRC="$ROOT_DIR/target/$TARGET_TRIPLE/release/app"
+else
+    DEFAULT_OUT_DIR="$ROOT_DIR/target/release/bundle/macos"
+    DEFAULT_BIN_SRC="$ROOT_DIR/target/release/app"
+fi
+
+OUT_DIR="${1:-$DEFAULT_OUT_DIR}"
 APP_NAME="Brwsr.app"
 APP_BUNDLE="$OUT_DIR/$APP_NAME"
 PLIST_SRC="$ROOT_DIR/crates/app/macos/Info.plist"
 ICON_SRC="$ROOT_DIR/crates/app/macos/Brwsr.icns"
 ENTITLEMENTS_SRC="$ROOT_DIR/crates/app/macos/entitlements.plist"
-BIN_SRC="$ROOT_DIR/target/release/app"
+BIN_SRC="${BIN_SRC:-$DEFAULT_BIN_SRC}"
 
 if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
-    cargo build --release -p app --manifest-path "$ROOT_DIR/Cargo.toml"
+    if [[ -n "$TARGET_TRIPLE" ]]; then
+        cargo build --release --locked -p app --target "$TARGET_TRIPLE" --manifest-path "$ROOT_DIR/Cargo.toml"
+    else
+        cargo build --release -p app --manifest-path "$ROOT_DIR/Cargo.toml"
+    fi
 fi
 
 if [[ ! -x "$BIN_SRC" ]]; then
