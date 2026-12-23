@@ -1,0 +1,517 @@
+    function dispatchInputEvents(el) {
+        if (typeof el.dispatchEvent !== 'function' || typeof global.Event !== 'function') {
+            return;
+        }
+        el.dispatchEvent(new global.Event('input', { bubbles: true }));
+        el.dispatchEvent(new global.Event('change', { bubbles: true }));
+    }
+
+    function handleClick(req) {
+        var resolved = resolveInteractableElement(req.element_id);
+        if (!resolved.ok) {
+            return makeErrorResult(resolved.code, resolved.message);
+        }
+        var el = resolved.element;
+        var beforeUrl = currentUrl(global.document);
+        if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+        if (typeof el.focus === 'function') {
+            el.focus();
+        }
+        if (typeof el.click === 'function') {
+            el.click();
+        }
+        var afterUrl = currentUrl(global.document);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: beforeUrl !== afterUrl,
+            dom_changed: false
+        };
+    }
+
+    function handleType(req) {
+        if (typeof req.text !== 'string') {
+            return makeErrorResult('invalid_request', 'type text must be a string');
+        }
+        var resolved = resolveInteractableElement(req.element_id);
+        if (!resolved.ok) {
+            return makeErrorResult(resolved.code, resolved.message);
+        }
+        var el = resolved.element;
+        var inputType = getInputType(el);
+        var isEditableInput = inputType === 'textarea' || (getTagName(el) === 'INPUT' && !NON_TEXT_INPUT_TYPES[inputType]);
+        if (!isEditableInput && !el.isContentEditable) {
+            return makeErrorResult('element_not_interactable', 'element does not accept text input');
+        }
+        if (typeof el.focus === 'function') {
+            el.focus();
+        }
+        if (el.isContentEditable) {
+            el.textContent = req.clear_first ? req.text : String(el.textContent || '') + req.text;
+        } else {
+            el.value = req.clear_first ? req.text : String(el.value || '') + req.text;
+        }
+        dispatchInputEvents(el);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: false,
+            dom_changed: true
+        };
+    }
+
+    var VALID_MODIFIERS = {
+        Control: 'ctrlKey',
+        Alt: 'altKey',
+        Shift: 'shiftKey',
+        Meta: 'metaKey'
+    };
+
+    function keyToCode(key) {
+        if (key === ' ') {
+            return 'Space';
+        }
+        if (/^[a-zA-Z]$/.test(key)) {
+            return 'Key' + key.toUpperCase();
+        }
+        if (/^[0-9]$/.test(key)) {
+            return 'Digit' + key;
+        }
+        return key;
+    }
+
+    function handlePressKey(req) {
+        if (typeof req.key !== 'string' || req.key.length === 0) {
+            return makeErrorResult('invalid_request', 'press_key key must be a non-empty string');
+        }
+        var modFlags = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+        if (req.modifiers !== undefined && req.modifiers !== null) {
+            if (!Array.isArray(req.modifiers)) {
+                return makeErrorResult('invalid_request', 'press_key modifiers must be an array');
+            }
+            for (var i = 0; i < req.modifiers.length; i += 1) {
+                var prop = VALID_MODIFIERS[req.modifiers[i]];
+                if (!prop) {
+                    return makeErrorResult('invalid_request', 'unsupported key modifier');
+                }
+                modFlags[prop] = true;
+            }
+        }
+        var doc = global.document;
+        var target = null;
+        if (req.element_id !== undefined && req.element_id !== null) {
+            var resolved = resolveInteractableElement(req.element_id);
+            if (!resolved.ok) {
+                return makeErrorResult(resolved.code, resolved.message);
+            }
+            target = resolved.element;
+            if (typeof target.focus === 'function') {
+                target.focus();
+            }
+        } else {
+            target = (doc && doc.activeElement) || (doc && doc.body) || (doc && doc.documentElement) || global;
+        }
+        var beforeUrl = currentUrl(doc);
+        var eventKey = req.key === 'Space' ? ' ' : req.key;
+        var EventCtor = typeof global.KeyboardEvent === 'function' ? global.KeyboardEvent : global.Event;
+        if (target && typeof target.dispatchEvent === 'function' && typeof EventCtor === 'function') {
+            var init = {
+                key: eventKey,
+                code: keyToCode(eventKey),
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                ctrlKey: modFlags.ctrlKey,
+                altKey: modFlags.altKey,
+                shiftKey: modFlags.shiftKey,
+                metaKey: modFlags.metaKey
+            };
+            var eventTypes = ['keydown', 'keypress', 'keyup'];
+            for (var j = 0; j < eventTypes.length; j += 1) {
+                target.dispatchEvent(new EventCtor(eventTypes[j], init));
+            }
+        }
+        var afterUrl = currentUrl(doc);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: beforeUrl !== afterUrl,
+            dom_changed: false
+        };
+    }
+
+    function handleScroll(req) {
+        var amount = Number(req.amount);
+        if (!Number.isFinite(amount) || amount < 0) {
+            return makeErrorResult('invalid_request', 'scroll amount must be a non-negative number');
+        }
+        var deltaMap = {
+            up: [0, -amount],
+            down: [0, amount],
+            left: [-amount, 0],
+            right: [amount, 0]
+        };
+        var delta = deltaMap[req.direction];
+        if (!delta) {
+            return makeErrorResult('invalid_request', 'unsupported scroll direction');
+        }
+        if (typeof global.scrollBy === 'function') {
+            global.scrollBy(delta[0], delta[1]);
+        } else if (global.document && global.document.scrollingElement) {
+            global.document.scrollingElement.scrollLeft += delta[0];
+            global.document.scrollingElement.scrollTop += delta[1];
+        }
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: false,
+            dom_changed: false
+        };
+    }
+
+    function collectSelectOptions(el, isSelect) {
+        if (isSelect && el.options && typeof el.options.length === 'number') {
+            return Array.prototype.slice.call(el.options);
+        }
+        var result = [];
+        var stack = el.children ? Array.prototype.slice.call(el.children).reverse() : [];
+        while (stack.length > 0) {
+            var node = stack.pop();
+            var role = (typeof node.getAttribute === 'function' ? node.getAttribute('role') : '') || '';
+            if ((isSelect && getTagName(node) === 'OPTION') || (!isSelect && role.toLowerCase() === 'option')) {
+                result.push(node);
+            }
+            if (node.children && node.children.length) {
+                for (var j = node.children.length - 1; j >= 0; j -= 1) {
+                    stack.push(node.children[j]);
+                }
+            }
+        }
+        return result;
+    }
+
+    function optionValue(opt) {
+        if (typeof opt.value === 'string') {
+            return opt.value;
+        }
+        if (typeof opt.getAttribute === 'function') {
+            var v = opt.getAttribute('data-value');
+            if (v === null || v === undefined) {
+                v = opt.getAttribute('value');
+            }
+            if (v !== null && v !== undefined) {
+                return String(v);
+            }
+        }
+        return '';
+    }
+
+    function isOptionDisabled(opt) {
+        return opt.disabled === true || (typeof opt.getAttribute === 'function' && (opt.getAttribute('aria-disabled') === 'true' || opt.getAttribute('disabled') !== null));
+    }
+
+    function findMatchingOptionIndex(options, req) {
+        if (req.index !== undefined && req.index !== null) {
+            return req.index < options.length ? req.index : -1;
+        }
+        var isValue = req.value !== undefined && req.value !== null;
+        var target = isValue ? req.value : req.label.trim();
+        for (var i = 0; i < options.length; i += 1) {
+            var candidate = isValue ? optionValue(options[i]) : String(options[i].label || options[i].text || options[i].textContent || '').trim();
+            if (candidate === target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    function handleSelect(req) {
+        var hasValue = req.value !== undefined && req.value !== null;
+        var hasLabel = req.label !== undefined && req.label !== null;
+        var hasIndex = req.index !== undefined && req.index !== null;
+        if ((hasValue ? 1 : 0) + (hasLabel ? 1 : 0) + (hasIndex ? 1 : 0) !== 1) {
+            return makeErrorResult('invalid_request', 'select requires exactly one of value, label, or index');
+        }
+        if ((hasValue && typeof req.value !== 'string') || (hasLabel && typeof req.label !== 'string') || (hasIndex && (typeof req.index !== 'number' || !Number.isInteger(req.index) || req.index < 0))) {
+            return makeErrorResult('invalid_request', 'invalid select criterion type');
+        }
+        var resolved = resolveInteractableElement(req.element_id);
+        if (!resolved.ok) {
+            return makeErrorResult(resolved.code, resolved.message);
+        }
+        var el = resolved.element;
+        var isSelect = getTagName(el) === 'SELECT';
+        var roleAttr = (typeof el.getAttribute === 'function' ? el.getAttribute('role') : null) || '';
+        if (!isSelect && roleAttr.toLowerCase() !== 'listbox') {
+            return makeErrorResult('element_not_interactable', 'element is not a select or listbox');
+        }
+        var options = collectSelectOptions(el, isSelect);
+        var matchedIndex = findMatchingOptionIndex(options, req);
+        if (matchedIndex < 0) {
+            return makeErrorResult('invalid_request', 'matching option not found');
+        }
+        var matchedOpt = options[matchedIndex];
+        if (isOptionDisabled(matchedOpt)) {
+            return makeErrorResult('element_not_interactable', 'matched option is disabled');
+        }
+        if (isSelect) {
+            if (!el.multiple) {
+                for (var i = 0; i < options.length; i += 1) {
+                    options[i].selected = i === matchedIndex;
+                }
+                el.selectedIndex = matchedIndex;
+                el.value = optionValue(matchedOpt);
+            } else {
+                matchedOpt.selected = true;
+            }
+        } else {
+            var multiselect = typeof el.getAttribute === 'function' && el.getAttribute('aria-multiselectable') === 'true';
+            for (var j = 0; j < options.length; j += 1) {
+                if (typeof options[j].setAttribute === 'function' && (j === matchedIndex || !multiselect)) {
+                    options[j].setAttribute('aria-selected', j === matchedIndex ? 'true' : 'false');
+                }
+            }
+        }
+        var beforeUrl = currentUrl(global.document);
+        if (typeof el.focus === 'function') {
+            el.focus();
+        }
+        dispatchInputEvents(el);
+        var afterUrl = currentUrl(global.document);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: beforeUrl !== afterUrl,
+            dom_changed: true
+        };
+    }
+
+    function checkWaitCondition(condition) {
+        var doc = global.document;
+        if (!condition || typeof condition.condition !== 'string') {
+            return { ok: false, code: 'invalid_request', message: 'invalid wait condition' };
+        }
+        if (condition.condition === 'dom_ready') {
+            var ready = Boolean(doc && (doc.readyState === 'interactive' || doc.readyState === 'complete'));
+            return { ok: true, satisfied: ready };
+        }
+        if (condition.condition === 'navigation_complete') {
+            var complete = Boolean(doc && doc.readyState === 'complete');
+            return { ok: true, satisfied: complete };
+        }
+        if (condition.condition === 'element_visible') {
+            var resolved = resolveElement(condition.element_id);
+            if (!resolved.ok) {
+                return { ok: true, satisfied: false };
+            }
+            return { ok: true, satisfied: isVisible(resolved.element) };
+        }
+        return { ok: false, code: 'invalid_request', message: 'unsupported wait condition' };
+    }
+
+    // Performs a single synchronous condition check; bounded wait polling lives in Rust (T19).
+    function handleWaitSync(req) {
+        var check = checkWaitCondition(req.condition);
+        if (!check.ok) {
+            return makeErrorResult(check.code, check.message);
+        }
+        if (check.satisfied) {
+            return {
+                status: 'action',
+                performed: true,
+                navigation_observed: false,
+                dom_changed: false
+            };
+        }
+        return makeErrorResult('timeout', 'wait condition timed out');
+    }
+
+    function makeErrorResult(code, message) {
+        return {
+            status: 'error',
+            code: code,
+            message: String(message)
+        };
+    }
+
+    function wrapResponse(requestId, result) {
+        return {
+            version: PROTOCOL_VERSION,
+            payload: {
+                kind: 'response',
+                request_id: String(requestId || ''),
+                revision: state.revision,
+                result: result
+            }
+        };
+    }
+
+    function emitEvent(eventPayload) {
+        var msg = {
+            version: PROTOCOL_VERSION,
+            payload: {
+                kind: 'event',
+                revision: state.revision,
+                event: eventPayload
+            }
+        };
+        state.postMessage(JSON.stringify(msg));
+        return msg;
+    }
+
+    function parseIncomingMessage(rawOrObj) {
+        if (typeof rawOrObj === 'string') {
+            try {
+                return JSON.parse(rawOrObj);
+            } catch (_err) {
+                return null;
+            }
+        }
+        return rawOrObj && typeof rawOrObj === 'object' ? rawOrObj : null;
+    }
+
+    function validateEnvelope(msg) {
+        if (!msg || msg.version !== PROTOCOL_VERSION || !msg.payload || msg.payload.kind !== 'request') {
+            return { ok: false, requestId: '', result: makeErrorResult('invalid_request', 'invalid bridge request envelope') };
+        }
+        var req = msg.payload;
+        if (typeof req.request_id !== 'string' || !req.op || typeof req.op.op !== 'string') {
+            return { ok: false, requestId: String(req.request_id || ''), result: makeErrorResult('invalid_request', 'missing request_id or op') };
+        }
+        if (req.revision !== state.revision) {
+            return { ok: false, requestId: req.request_id, result: makeErrorResult('stale_revision', 'document revision mismatch') };
+        }
+        return { ok: true, request: req };
+    }
+
+    function dispatchOp(op) {
+        switch (op.op) {
+            case 'snapshot':
+                return collectSnapshot(op);
+            case 'click':
+                return handleClick(op);
+            case 'type':
+                return handleType(op);
+            case 'press_key':
+                return handlePressKey(op);
+            case 'scroll':
+                return handleScroll(op);
+            case 'select':
+                return handleSelect(op);
+            case 'wait':
+                return handleWaitSync(op);
+            default:
+                return makeErrorResult('unsupported', 'unsupported bridge operation');
+        }
+    }
+
+    function handleRequest(rawOrObj) {
+        var parsed = parseIncomingMessage(rawOrObj);
+        var check = validateEnvelope(parsed);
+        if (!check.ok) {
+            return JSON.stringify(wrapResponse(check.requestId, check.result));
+        }
+        var result;
+        try {
+            result = dispatchOp(check.request.op);
+        } catch (_err) {
+            result = makeErrorResult('internal', 'internal bridge error');
+        }
+        return JSON.stringify(wrapResponse(check.request.request_id, result));
+    }
+
+    function setRevision(revision) {
+        if (typeof revision === 'number' && Number.isInteger(revision) && revision >= 1) {
+            state.revision = revision;
+            state.registry.clear();
+        }
+    }
+
+    function emitDomReady(doc) {
+        emitEvent({
+            event: 'dom_ready',
+            url: currentUrl(doc),
+            title: String((doc && doc.title) || '')
+        });
+    }
+
+    function installLifecycleListeners() {
+        var doc = global.document;
+        if (doc && typeof doc.addEventListener === 'function') {
+            if (doc.readyState === 'interactive' || doc.readyState === 'complete') {
+                emitDomReady(doc);
+            } else {
+                doc.addEventListener('DOMContentLoaded', function () {
+                    emitDomReady(doc);
+                });
+            }
+        }
+        if (typeof global.addEventListener === 'function') {
+            global.addEventListener('beforeunload', function () {
+                emitEvent({ event: 'navigation_started', url: currentUrl(doc) });
+            });
+        }
+        if (typeof global.MutationObserver === 'function' && doc && (doc.body || doc.documentElement)) {
+            var observer = new global.MutationObserver(function (mutations) {
+                if (state.mutationPending) {
+                    return;
+                }
+                state.mutationPending = true;
+                var significant = false;
+                for (var i = 0; i < mutations.length; i++) {
+                    if (mutations[i].type === 'childList') {
+                        significant = true;
+                        break;
+                    }
+                }
+                var flush = function () {
+                    state.mutationPending = false;
+                    emitEvent({ event: 'dom_mutated', significant: significant });
+                };
+                if (typeof global.queueMicrotask === 'function') {
+                    global.queueMicrotask(flush);
+                } else {
+                    flush();
+                }
+            });
+            observer.observe(doc.body || doc.documentElement, { childList: true, subtree: true });
+        }
+    }
+
+    function init(options) {
+        var opts = options || {};
+        if (typeof opts.postMessage === 'function') {
+            state.postMessage = opts.postMessage;
+        }
+        if (typeof opts.maxRegistrySize === 'number' && Number.isInteger(opts.maxRegistrySize) && opts.maxRegistrySize >= 1) {
+            state.maxRegistrySize = opts.maxRegistrySize;
+        }
+        if (opts.revision !== undefined) {
+            setRevision(opts.revision);
+        }
+        if (!state.initialized) {
+            state.initialized = true;
+            emitEvent({
+                event: 'bridge_ready',
+                url: currentUrl(global.document)
+            });
+            installLifecycleListeners();
+        }
+    }
+
+    global.__agentBridge = {
+        PROTOCOL_VERSION: PROTOCOL_VERSION,
+        DEFAULT_MAX_REGISTRY_SIZE: DEFAULT_MAX_REGISTRY_SIZE,
+        init: init,
+        setRevision: setRevision,
+        handleRequest: handleRequest,
+        registrySize: function () {
+            return state.registry.size;
+        },
+        getRevision: function () {
+            return state.revision;
+        }
+    };
+})(typeof globalThis !== 'undefined' ? globalThis : window);
