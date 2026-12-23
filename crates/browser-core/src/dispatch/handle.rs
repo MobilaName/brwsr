@@ -647,19 +647,17 @@ impl BrowserHandle {
         tab_id: TabId,
         element_id: ElementId,
         expected_revision: DocumentRevision,
-        value: String,
+        mut request: SelectRequest,
     ) -> Result<ActionOutcome, BrowserError> {
+        request.validate()?;
         self.resolve_and_send_action(
             tab_id,
             element_id,
             expected_revision,
             "select",
-            |bridge_id| EngineCommand::Select {
-                tab_id,
-                request: SelectRequest {
-                    element_id: bridge_id,
-                    value,
-                },
+            |bridge_id| {
+                request.element_id = bridge_id;
+                EngineCommand::Select { tab_id, request }
             },
         )
         .await
