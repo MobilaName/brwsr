@@ -142,8 +142,32 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked -p app --target ${{ matrix.target }}
 
-      - name: Package artifact (Unix)
-        if: matrix.os != 'windows'
+      - name: Package artifact (macOS)
+        if: matrix.os == 'macos'
+        shell: bash
+        env:
+          SKIP_BUILD: "1"
+          CARGO_TARGET: ${{ matrix.target }}
+        run: |
+          ./scripts/package-macos.sh
+          mkdir -p dist
+          ARCHIVE="brwsr-${{ matrix.name }}.${{ matrix.archive_ext }}"
+          BUNDLE_DIR="target/${{ matrix.target }}/release/bundle/macos"
+          COPYFILE_DISABLE=1 tar -czf "dist/${ARCHIVE}" -C "${BUNDLE_DIR}" "Brwsr.app"
+          TAR_LIST="$(tar -tzf "dist/${ARCHIVE}")"
+          for required in \
+            "Brwsr.app/Contents/Info.plist" \
+            "Brwsr.app/Contents/MacOS/brwsr" \
+            "Brwsr.app/Contents/Resources/Brwsr.icns"; do
+            if ! grep -Fxq "${required}" <<< "${TAR_LIST}"; then
+              echo "error: missing ${required} in dist/${ARCHIVE}" >&2
+              exit 1
+            fi
+          done
+          (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+
+      - name: Package artifact (Linux)
+        if: matrix.os == 'linux'
         shell: bash
         run: |
           mkdir -p dist

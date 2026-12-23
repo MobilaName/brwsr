@@ -183,6 +183,110 @@ mod macos_tests {
         );
     }
 
+    #[test]
+    fn macos_package_script_supports_cargo_target_and_skip_build() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let script_path = workspace_root().join("scripts").join("package-macos.sh");
+
+        // 1. SKIP_BUILD=1 + CARGO_TARGET must skip cargo build and look for target/<triple>/release/app.
+        let missing_bin = Command::new(&script_path)
+            .env("SKIP_BUILD", "1")
+            .env("CARGO_TARGET", "nonexistent-test-triple")
+            .env_remove("BIN_SRC")
+            .output()
+            .expect("run package-macos.sh with SKIP_BUILD=1 and CARGO_TARGET");
+        assert!(
+            !missing_bin.status.success(),
+            "expected failure when target binary is missing"
+        );
+        let stderr = String::from_utf8_lossy(&missing_bin.stderr);
+        assert!(
+            stderr.contains("target/nonexistent-test-triple/release/app"),
+            "expected CARGO_TARGET binary path in error, got: {stderr}"
+        );
+
+        // 2. With SKIP_BUILD=1 and an executable BIN_SRC, it assembles Brwsr.app in the output dir.
+        let tmp = tempdir().expect("create tempdir");
+        let dummy_bin = tmp.path().join("app");
+        fs::write(&dummy_bin, "#!/bin/sh\nexit 0\n").expect("write dummy binary");
+        let mut perms = fs::metadata(&dummy_bin).expect("stat dummy").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&dummy_bin, perms).expect("chmod dummy");
+
+        let out_dir = tmp.path().join("bundle");
+        let packaged = Command::new(&script_path)
+            .arg(&out_dir)
+            .env("SKIP_BUILD", "1")
+            .env("CARGO_TARGET", "aarch64-apple-darwin")
+            .env("BIN_SRC", &dummy_bin)
+            .env_remove("MACOS_SIGN_IDENTITY")
+            .output()
+            .expect("run package-macos.sh to assemble Brwsr.app");
+        assert!(
+            packaged.status.success(),
+            "package-macos.sh failed: {}",
+            String::from_utf8_lossy(&packaged.stderr)
+        );
+
+        let bundle = out_dir.join("Brwsr.app");
+        assert!(bundle.join("Contents/Info.plist").is_file());
+        assert!(bundle.join("Contents/MacOS/brwsr").is_file());
+        assert!(bundle.join("Contents/Resources/Brwsr.icns").is_file());
+    }
+
+    #[test]
+    fn release_workflow_packages_macos_brwsr_app_bundle() {
+        let workflow_path = workspace_root()
+            .join(".github")
+            .join("workflows")
+            .join("release.yml");
+        let workflow = fs::read_to_string(&workflow_path).expect("read release.yml");
+
+        let macos_step_start = workflow
+            .find("- name: Package artifact (macOS)")
+            .expect("release.yml must have 'Package artifact (macOS)' step");
+        let linux_step_start = workflow[macos_step_start..]
+            .find("- name: Package artifact (Linux)")
+            .map(|offset| macos_step_start + offset)
+            .expect("release.yml must have 'Package artifact (Linux)' step after macOS step");
+        let macos_step = &workflow[macos_step_start..linux_step_start];
+
+        assert!(
+            macos_step.contains("if: matrix.os == 'macos'"),
+            "macOS packaging step must be gated on matrix.os == 'macos'"
+        );
+        assert!(
+            macos_step.contains("SKIP_BUILD: \"1\"")
+                && macos_step.contains("CARGO_TARGET: ${{ matrix.target }}"),
+            "macOS packaging step must pass SKIP_BUILD=1 and CARGO_TARGET"
+        );
+        assert!(
+            macos_step.contains("./scripts/package-macos.sh"),
+            "macOS packaging step must invoke ./scripts/package-macos.sh"
+        );
+        assert!(
+            macos_step.contains("COPYFILE_DISABLE=1 tar -czf")
+                && macos_step.contains("target/${{ matrix.target }}/release/bundle/macos")
+                && macos_step.contains("\"Brwsr.app\""),
+            "macOS packaging step must archive Brwsr.app from target/<target>/release/bundle/macos"
+        );
+        assert!(
+            !macos_step.contains("${{ matrix.bin_name }}"),
+            "macOS packaging step must archive Brwsr.app, not the raw matrix.bin_name binary"
+        );
+        for required in [
+            "Brwsr.app/Contents/Info.plist",
+            "Brwsr.app/Contents/MacOS/brwsr",
+            "Brwsr.app/Contents/Resources/Brwsr.icns",
+        ] {
+            assert!(
+                macos_step.contains(required),
+                "macOS packaging step must verify {required} inside the tarball"
+            );
+        }
+    }
+
     struct LocalFixture {
         base_url: String,
         stop: Arc<AtomicBool>,
