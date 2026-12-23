@@ -199,6 +199,54 @@
     }
   },
   {
+    "name": "page_press_key",
+    "description": "Press a key or modifier chord on the focused element or an optional element_id at expected_revision.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "description": "Optional opaque element identifier to focus before pressing the key.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "description": "Allowlisted key name (e.g. Enter, Escape, Tab, Backspace, ArrowDown) or single printable ASCII character.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "modifiers": {
+          "description": "Optional modifier keys held during the key press.",
+          "items": {
+            "enum": [
+              "Control",
+              "Alt",
+              "Shift",
+              "Meta"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "key",
+        "expected_revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "page_scroll",
     "description": "Scroll the page in a given direction by a bounded pixel amount.",
     "inputSchema": {

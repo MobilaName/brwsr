@@ -29,6 +29,7 @@ function createElement(tagName, attrs = {}, props = {}) {
         focused: false,
         scrolledIntoView: false,
         dispatchedEvents: [],
+        dispatchedEventObjects: [],
         getAttribute(name) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name)
                 ? String(this.attributes[name])
@@ -51,6 +52,7 @@ function createElement(tagName, attrs = {}, props = {}) {
         },
         dispatchEvent(ev) {
             this.dispatchedEvents.push(ev.type);
+            this.dispatchedEventObjects.push(ev);
         },
         appendChild(child) {
             this.children.push(child);
@@ -205,6 +207,19 @@ const sandbox = {
             this.opts = opts;
         }
     },
+    KeyboardEvent: class MockKeyboardEvent {
+        constructor(type, opts = {}) {
+            this.type = type;
+            this.key = opts.key || '';
+            this.code = opts.code || '';
+            this.ctrlKey = Boolean(opts.ctrlKey);
+            this.altKey = Boolean(opts.altKey);
+            this.shiftKey = Boolean(opts.shiftKey);
+            this.metaKey = Boolean(opts.metaKey);
+            this.bubbles = Boolean(opts.bubbles);
+            this.cancelable = Boolean(opts.cancelable);
+        }
+    },
     MutationObserver: class MockMutationObserver {
         constructor(cb) {
             mutationCallback = cb;
@@ -338,6 +353,76 @@ const typeRaw = bridge.handleRequest({
 emitted.push(typeRaw);
 assert.equal(emailInput.value, 'bob@example.test');
 assert.deepEqual(emailInput.dispatchedEvents, ['input', 'change']);
+
+// 3b. PressKey interaction (targeted element + modifiers, and focused element without element_id)
+emailInput.focused = false;
+emailInput.dispatchedEvents = [];
+emailInput.dispatchedEventObjects = [];
+const pressKeyTargetRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_press_key_1',
+        revision: 1,
+        op: {
+            op: 'press_key',
+            key: 'Enter',
+            modifiers: ['Meta', 'Shift'],
+            element_id: byName['Email Address'].bridge_id,
+        },
+    },
+});
+emitted.push(pressKeyTargetRaw);
+assert.equal(JSON.parse(pressKeyTargetRaw).payload.result.status, 'action');
+assert.equal(emailInput.focused, true);
+assert.deepEqual(emailInput.dispatchedEvents, ['keydown', 'keypress', 'keyup']);
+assert.equal(emailInput.dispatchedEventObjects[0].key, 'Enter');
+assert.equal(emailInput.dispatchedEventObjects[0].metaKey, true);
+assert.equal(emailInput.dispatchedEventObjects[0].shiftKey, true);
+assert.equal(emailInput.dispatchedEventObjects[0].ctrlKey, false);
+assert.equal(emailInput.dispatchedEventObjects[0].altKey, false);
+
+sandbox.document.activeElement = submitBtn;
+submitBtn.dispatchedEvents = [];
+submitBtn.dispatchedEventObjects = [];
+const pressKeyActiveRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_press_key_2',
+        revision: 1,
+        op: {
+            op: 'press_key',
+            key: 'Escape',
+        },
+    },
+});
+emitted.push(pressKeyActiveRaw);
+assert.equal(JSON.parse(pressKeyActiveRaw).payload.result.status, 'action');
+assert.deepEqual(submitBtn.dispatchedEvents, ['keydown', 'keypress', 'keyup']);
+assert.equal(submitBtn.dispatchedEventObjects[0].key, 'Escape');
+assert.equal(submitBtn.dispatchedEventObjects[0].metaKey, false);
+
+submitBtn.dispatchedEvents = [];
+submitBtn.dispatchedEventObjects = [];
+const pressKeySpaceRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_press_key_space',
+        revision: 1,
+        op: {
+            op: 'press_key',
+            key: 'Space',
+        },
+    },
+});
+emitted.push(pressKeySpaceRaw);
+assert.equal(JSON.parse(pressKeySpaceRaw).payload.result.status, 'action');
+assert.deepEqual(submitBtn.dispatchedEvents, ['keydown', 'keypress', 'keyup']);
+assert.equal(submitBtn.dispatchedEventObjects[0].key, ' ');
+assert.equal(submitBtn.dispatchedEventObjects[0].code, 'Space');
+sandbox.document.activeElement = null;
 
 // 4. Scroll interaction
 const scrollRaw = bridge.handleRequest({

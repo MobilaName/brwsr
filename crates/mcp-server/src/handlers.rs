@@ -19,8 +19,8 @@ use credentials::{
     UpdateCredential,
 };
 use page_bridge::{
-    ActionOutcome, BridgeWaitCondition, ScrollDirection, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeWaitCondition, KeyModifier, PressKeyRequest, ScrollDirection,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
@@ -86,6 +86,29 @@ struct PageTypeArgs {
     element_id: String,
     text: String,
     expected_revision: DocumentRevision,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagePressKeyArgs {
+    tab_id: String,
+    key: String,
+    #[serde(default)]
+    modifiers: Vec<String>,
+    element_id: Option<String>,
+    expected_revision: DocumentRevision,
+}
+
+impl std::fmt::Debug for PagePressKeyArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PagePressKeyArgs")
+            .field("tab_id", &self.tab_id)
+            .field("key", &"<redacted>")
+            .field("modifiers", &self.modifiers)
+            .field("element_id", &self.element_id)
+            .field("expected_revision", &self.expected_revision)
+            .finish()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,6 +309,7 @@ pub(crate) async fn dispatch_call_tool(
         "page_snapshot" => handle_page_snapshot(handle, request.arguments).await,
         "page_click" => handle_page_click(handle, request.arguments).await,
         "page_type" => handle_page_type(handle, request.arguments).await,
+        "page_press_key" => handle_page_press_key(handle, request.arguments).await,
         "page_scroll" => handle_page_scroll(handle, request.arguments).await,
         "page_wait" => handle_page_wait(handle, request.arguments).await,
         "page_screenshot" => handle_page_screenshot(handle, request.arguments).await,
@@ -542,6 +566,91 @@ async fn handle_page_type(
         .type_text(tab_id, element_id, args.expected_revision, req)
         .await?;
     Ok(action_result(tab_id, Some(element_id), outcome))
+}
+
+const ALLOWED_NAMED_KEYS: &[&str] = &[
+    "Enter",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "Space",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Insert",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+];
+
+fn validate_press_key(key: &str) -> Result<(), BrowserError> {
+    let is_single_ascii = key.len() == 1
+        && key
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_graphic() || *b == b' ');
+    if is_single_ascii || ALLOWED_NAMED_KEYS.contains(&key) {
+        Ok(())
+    } else {
+        Err(BrowserError::InvalidArgument {
+            message: "unsupported key".to_owned(),
+        })
+    }
+}
+
+fn parse_key_modifiers(modifiers: &[String]) -> Result<Vec<KeyModifier>, BrowserError> {
+    modifiers
+        .iter()
+        .map(|m| match m.as_str() {
+            "Control" => Ok(KeyModifier::Control),
+            "Alt" => Ok(KeyModifier::Alt),
+            "Shift" => Ok(KeyModifier::Shift),
+            "Meta" => Ok(KeyModifier::Meta),
+            other => Err(BrowserError::InvalidArgument {
+                message: format!("invalid key modifier: {other}"),
+            }),
+        })
+        .collect()
+}
+
+async fn handle_page_press_key(
+    handle: Option<&BrowserHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: PagePressKeyArgs = parse_args(arguments)?;
+    let tab_id = TabId::parse(&args.tab_id)?;
+    validate_press_key(&args.key)?;
+    let modifiers = parse_key_modifiers(&args.modifiers)?;
+    let element_id = args
+        .element_id
+        .as_deref()
+        .map(ElementId::parse)
+        .transpose()?;
+    let handle = require_handle(handle)?;
+    let req = PressKeyRequest {
+        key: args.key,
+        modifiers,
+        element_id: None,
+    };
+    let outcome = handle
+        .press_key(tab_id, element_id, args.expected_revision, req)
+        .await?;
+    Ok(action_result(tab_id, element_id, outcome))
 }
 
 async fn handle_page_scroll(

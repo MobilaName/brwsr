@@ -244,6 +244,13 @@ impl BrowserEngine for UrlSnapshotMockEngine {
     ) -> Result<ActionOutcome, BrowserError> {
         self.inner.type_text(tab_id, request)
     }
+    fn press_key(
+        &mut self,
+        tab_id: TabId,
+        request: &page_bridge::PressKeyRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.inner.press_key(tab_id, request)
+    }
     fn scroll(
         &mut self,
         tab_id: TabId,

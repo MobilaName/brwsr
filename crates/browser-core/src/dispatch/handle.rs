@@ -11,7 +11,8 @@ use browser_engine::{
     WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeWaitCondition, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeWaitCondition, PressKeyRequest, ScrollRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
 };
 use snapshot::SnapshotBuilder;
 use tokio::sync::mpsc::error::TrySendError;
@@ -573,6 +574,57 @@ impl BrowserHandle {
                 EngineCommand::TypeText { tab_id, request }
             },
         )
+        .await
+    }
+
+    /// Presses a key or modifier chord in `tab_id` after verifying `expected_revision`.
+    ///
+    /// When `element_id` is `Some`, the element is resolved and focused first;
+    /// when `None`, the currently focused element in `tab_id` receives the key events.
+    pub async fn press_key(
+        &self,
+        tab_id: TabId,
+        element_id: Option<ElementId>,
+        expected_revision: DocumentRevision,
+        mut request: PressKeyRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        if let Some(el_id) = element_id {
+            return self
+                .resolve_and_send_action(
+                    tab_id,
+                    el_id,
+                    expected_revision,
+                    "press_key",
+                    |bridge_id| {
+                        request.element_id = Some(bridge_id);
+                        EngineCommand::PressKey { tab_id, request }
+                    },
+                )
+                .await;
+        }
+
+        request.element_id = None;
+        self.run_on_tab(tab_id, || async move {
+            {
+                let registry = self.registry.lock().await;
+                let entry = registry
+                    .tabs
+                    .get(&tab_id)
+                    .ok_or(BrowserError::TabNotFound { tab_id })?;
+                if entry.state.loading {
+                    return Err(BrowserError::NavigationInProgress { tab_id });
+                }
+                if entry.state.revision != expected_revision {
+                    let sentinel = ElementId::parse("el_0000000000000000")?;
+                    return Err(BrowserError::StaleElement {
+                        tab_id,
+                        element_id: sentinel,
+                    });
+                }
+            }
+            self.send_action("press_key", EngineCommand::PressKey { tab_id, request })
+                .await
+        })
         .await
     }
 

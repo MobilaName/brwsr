@@ -7,8 +7,8 @@ use browser_domain::{
     RandomSource, TabId, UrlPolicy,
 };
 use page_bridge::{
-    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, RawSnapshot,
-    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, PressKeyRequest,
+    RawSnapshot, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
@@ -334,13 +334,15 @@ impl BrowserEngine for MockEngine {
         let tab = self.tab(tab_id)?;
         let result = match &request.op {
             BridgeOp::Snapshot(_) => BridgeResult::Snapshot(tab.snapshot.clone()),
-            BridgeOp::Click(_) | BridgeOp::Type(_) | BridgeOp::Scroll(_) | BridgeOp::Wait(_) => {
-                BridgeResult::Action(ActionOutcome {
-                    performed: true,
-                    navigation_observed: false,
-                    dom_changed: false,
-                })
-            }
+            BridgeOp::Click(_)
+            | BridgeOp::Type(_)
+            | BridgeOp::PressKey(_)
+            | BridgeOp::Scroll(_)
+            | BridgeOp::Wait(_) => BridgeResult::Action(ActionOutcome {
+                performed: true,
+                navigation_observed: false,
+                dom_changed: false,
+            }),
         };
         Ok(BridgeResponse {
             request_id: request.request_id.clone(),
@@ -369,6 +371,14 @@ impl BrowserEngine for MockEngine {
         _request: &TypeRequest,
     ) -> Result<ActionOutcome, BrowserError> {
         self.mock_input_action(tab_id, true)
+    }
+
+    fn press_key(
+        &mut self,
+        tab_id: TabId,
+        _request: &PressKeyRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, false)
     }
 
     fn scroll(

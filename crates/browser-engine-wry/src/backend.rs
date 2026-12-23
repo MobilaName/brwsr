@@ -213,6 +213,13 @@ impl WryBackend {
             } => {
                 self.run_interaction(tab_id, "type_text", BridgeOp::Type(request), reply);
             }
+            WryCommand::PressKey {
+                tab_id,
+                request,
+                reply,
+            } => {
+                self.run_interaction(tab_id, "press_key", BridgeOp::PressKey(request), reply);
+            }
             WryCommand::Scroll {
                 tab_id,
                 request,

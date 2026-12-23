@@ -6,8 +6,8 @@ use browser_engine::{
     TabState, WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
+    SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -101,6 +101,13 @@ pub enum EngineCommand {
         tab_id: TabId,
         /// Typing parameters.
         request: TypeRequest,
+    },
+    /// Press a key or modifier chord on the focused element or a specified element.
+    PressKey {
+        /// Target tab identifier.
+        tab_id: TabId,
+        /// Key press parameters.
+        request: PressKeyRequest,
     },
     /// Scroll the viewport or a scrollable container in `tab_id`.
     Scroll {
@@ -216,6 +223,9 @@ fn dispatch_to_engine<E: BrowserEngine>(
         }
         EngineCommand::TypeText { tab_id, request } => {
             engine.type_text(tab_id, &request).map(EngineReply::Action)
+        }
+        EngineCommand::PressKey { tab_id, request } => {
+            engine.press_key(tab_id, &request).map(EngineReply::Action)
         }
         EngineCommand::Scroll { tab_id, request } => {
             engine.scroll(tab_id, &request).map(EngineReply::Action)

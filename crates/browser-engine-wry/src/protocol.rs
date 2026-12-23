@@ -7,8 +7,8 @@ use std::time::Duration;
 use browser_domain::{BrowserError, TabId};
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
+    SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -106,6 +106,11 @@ pub(crate) enum WryCommand {
     TypeText {
         tab_id: TabId,
         request: TypeRequest,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    PressKey {
+        tab_id: TabId,
+        request: PressKeyRequest,
         reply: ReplyTx<ActionOutcome>,
     },
     Scroll {

@@ -2,8 +2,9 @@ use browser_domain::DocumentRevision;
 use page_bridge::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
     BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
-    BridgeWaitCondition, ClickRequest, RawBridgeElement, RawSnapshot, ScrollDirection,
-    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
+    BridgeWaitCondition, ClickRequest, KeyModifier, PressKeyRequest, RawBridgeElement, RawSnapshot,
+    ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    BRIDGE_PROTOCOL_VERSION,
 };
 
 #[test]
@@ -38,6 +39,16 @@ fn interaction_ops_round_trip_and_type_debug_redacts_text() -> Result<(), Bridge
             text: "super-secret-password".to_string(),
             clear_first: true,
         }),
+        BridgeOp::PressKey(PressKeyRequest {
+            key: "SuperSecretKey".to_string(),
+            modifiers: vec![KeyModifier::Meta, KeyModifier::Shift],
+            element_id: Some("b_2".to_string()),
+        }),
+        BridgeOp::PressKey(PressKeyRequest {
+            key: "Escape".to_string(),
+            modifiers: Vec::new(),
+            element_id: None,
+        }),
         BridgeOp::Scroll(ScrollRequest {
             direction: ScrollDirection::Down,
             amount: 600,
@@ -68,6 +79,10 @@ fn interaction_ops_round_trip_and_type_debug_redacts_text() -> Result<(), Bridge
         assert!(
             !debug_str.contains("super-secret-password"),
             "Debug output must never contain typed text"
+        );
+        assert!(
+            !debug_str.contains("SuperSecretKey"),
+            "Debug output must never contain pressed key"
         );
         let json = msg.to_json()?;
         let decoded = BridgeMessage::from_json(&json)?;
