@@ -164,6 +164,36 @@
     }
   },
   {
+    "name": "page_hover",
+    "description": "Hover over an element identified by element_id at expected_revision to trigger hover menus or tooltips.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "description": "Opaque element identifier from the latest snapshot.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "element_id",
+        "expected_revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "page_type",
     "description": "Type text into an element identified by element_id at expected_revision.",
     "inputSchema": {

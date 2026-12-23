@@ -69,10 +69,16 @@ struct PageSnapshotArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PageClickArgs {
+struct ElementRevisionArgs {
     tab_id: String,
     element_id: String,
     expected_revision: DocumentRevision,
+}
+
+#[derive(Clone, Copy)]
+enum ElementActionKind {
+    Click,
+    Hover,
 }
 
 #[derive(Debug, Deserialize)]
@@ -271,49 +277,110 @@ pub(crate) async fn dispatch_call_tool(
     request: CallToolRequestParams,
 ) -> Result<CallToolResponse, McpError> {
     let name = request.name.as_ref();
-    let result = match name {
-        "browser_status" => handle_browser_status(handle, request.arguments).await,
-        "browser_resize" => handle_browser_resize(handle, request.arguments).await,
-        "tabs_list" => handle_tabs_list(handle, request.arguments).await,
-        "tabs_open" => handle_tabs_open(handle, url_policy, request.arguments).await,
-        "tabs_close" => handle_tabs_close(handle, request.arguments).await,
-        "page_navigate" => handle_page_navigate(handle, url_policy, request.arguments).await,
-        "page_snapshot" => handle_page_snapshot(handle, request.arguments).await,
-        "page_click" => handle_page_click(handle, request.arguments).await,
-        "page_type" => handle_page_type(handle, request.arguments).await,
-        "page_press_key" => handle_page_press_key(handle, request.arguments).await,
-        "page_select_option" => handle_page_select_option(handle, request.arguments).await,
-        "page_scroll" => handle_page_scroll(handle, request.arguments).await,
-        "page_wait" => handle_page_wait(handle, request.arguments).await,
-        "page_screenshot" => handle_page_screenshot(handle, request.arguments).await,
-        "page_back" => handle_tab_navigation(handle, request.arguments, NavOp::Back).await,
-        "page_forward" => handle_tab_navigation(handle, request.arguments, NavOp::Forward).await,
-        "page_reload" => handle_tab_navigation(handle, request.arguments, NavOp::Reload).await,
-        "transcription_status" => {
-            handle_transcription_status(transcription, request.arguments).await
+    let result = if name.starts_with("transcription_") {
+        dispatch_transcription_tool(name, transcription, request.arguments).await?
+    } else if name.starts_with("credential_") {
+        dispatch_credential_tool(name, handle, credentials, request.arguments).await?
+    } else if name.starts_with("page_") {
+        dispatch_page_tool(name, handle, url_policy, request.arguments).await?
+    } else {
+        dispatch_browser_and_tab_tool(name, handle, url_policy, request.arguments).await?
+    };
+
+    Ok(CallToolResponse::Complete(match result {
+        Ok(res) => res,
+        Err(err) => error_result(err),
+    }))
+}
+
+async fn dispatch_browser_and_tab_tool(
+    name: &str,
+    handle: Option<&BrowserHandle>,
+    url_policy: UrlPolicy,
+    arguments: Option<JsonObject>,
+) -> Result<Result<CallToolResult, BrowserError>, McpError> {
+    Ok(match name {
+        "browser_status" => handle_browser_status(handle, arguments).await,
+        "browser_resize" => handle_browser_resize(handle, arguments).await,
+        "tabs_list" => handle_tabs_list(handle, arguments).await,
+        "tabs_open" => handle_tabs_open(handle, url_policy, arguments).await,
+        "tabs_close" => handle_tabs_close(handle, arguments).await,
+        _ => {
+            return Err(McpError::invalid_params(
+                format!("unknown tool: {name}"),
+                None,
+            ));
         }
-        "transcription_start" => handle_transcription_start(transcription, request.arguments).await,
-        "transcription_read" => handle_transcription_read(transcription, request.arguments).await,
-        "transcription_stop" => handle_transcription_stop(transcription, request.arguments).await,
-        "transcription_delete" => {
-            handle_transcription_delete(transcription, request.arguments).await
+    })
+}
+
+async fn dispatch_page_tool(
+    name: &str,
+    handle: Option<&BrowserHandle>,
+    url_policy: UrlPolicy,
+    arguments: Option<JsonObject>,
+) -> Result<Result<CallToolResult, BrowserError>, McpError> {
+    Ok(match name {
+        "page_navigate" => handle_page_navigate(handle, url_policy, arguments).await,
+        "page_snapshot" => handle_page_snapshot(handle, arguments).await,
+        "page_click" => handle_element_action(handle, arguments, ElementActionKind::Click).await,
+        "page_hover" => handle_element_action(handle, arguments, ElementActionKind::Hover).await,
+        "page_type" => handle_page_type(handle, arguments).await,
+        "page_press_key" => handle_page_press_key(handle, arguments).await,
+        "page_select_option" => handle_page_select_option(handle, arguments).await,
+        "page_scroll" => handle_page_scroll(handle, arguments).await,
+        "page_wait" => handle_page_wait(handle, arguments).await,
+        "page_screenshot" => handle_page_screenshot(handle, arguments).await,
+        "page_back" => handle_tab_navigation(handle, arguments, NavOp::Back).await,
+        "page_forward" => handle_tab_navigation(handle, arguments, NavOp::Forward).await,
+        "page_reload" => handle_tab_navigation(handle, arguments, NavOp::Reload).await,
+        _ => {
+            return Err(McpError::invalid_params(
+                format!("unknown tool: {name}"),
+                None,
+            ));
         }
+    })
+}
+
+async fn dispatch_transcription_tool(
+    name: &str,
+    transcription: Option<&TranscriptionHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<Result<CallToolResult, BrowserError>, McpError> {
+    Ok(match name {
+        "transcription_status" => handle_transcription_status(transcription, arguments).await,
+        "transcription_start" => handle_transcription_start(transcription, arguments).await,
+        "transcription_read" => handle_transcription_read(transcription, arguments).await,
+        "transcription_stop" => handle_transcription_stop(transcription, arguments).await,
+        "transcription_delete" => handle_transcription_delete(transcription, arguments).await,
+        _ => {
+            return Err(McpError::invalid_params(
+                format!("unknown tool: {name}"),
+                None,
+            ));
+        }
+    })
+}
+
+async fn dispatch_credential_tool(
+    name: &str,
+    handle: Option<&BrowserHandle>,
+    credentials: Option<&CredentialService>,
+    arguments: Option<JsonObject>,
+) -> Result<Result<CallToolResult, BrowserError>, McpError> {
+    Ok(match name {
         "credential_list" => {
-            crate::credential_handlers::handle_credential_list(credentials, request.arguments)
+            crate::credential_handlers::handle_credential_list(credentials, arguments)
         }
         "credential_save" => {
-            crate::credential_handlers::handle_credential_save(credentials, request.arguments)
+            crate::credential_handlers::handle_credential_save(credentials, arguments)
         }
         "credential_update" => {
-            crate::credential_handlers::handle_credential_update(credentials, request.arguments)
+            crate::credential_handlers::handle_credential_update(credentials, arguments)
         }
         "credential_fill" => {
-            crate::credential_handlers::handle_credential_fill(
-                handle,
-                credentials,
-                request.arguments,
-            )
-            .await
+            crate::credential_handlers::handle_credential_fill(handle, credentials, arguments).await
         }
         _ => {
             return Err(McpError::invalid_params(
@@ -321,12 +388,7 @@ pub(crate) async fn dispatch_call_tool(
                 None,
             ));
         }
-    };
-
-    Ok(CallToolResponse::Complete(match result {
-        Ok(res) => res,
-        Err(err) => error_result(err),
-    }))
+    })
 }
 
 async fn handle_browser_status(
@@ -521,17 +583,27 @@ async fn handle_page_snapshot(
     Ok(CallToolResult::structured(value))
 }
 
-async fn handle_page_click(
+async fn handle_element_action(
     handle: Option<&BrowserHandle>,
     arguments: Option<JsonObject>,
+    kind: ElementActionKind,
 ) -> Result<CallToolResult, BrowserError> {
-    let args: PageClickArgs = parse_args(arguments)?;
+    let args: ElementRevisionArgs = parse_args(arguments)?;
     let tab_id = TabId::parse(&args.tab_id)?;
     let element_id = ElementId::parse(&args.element_id)?;
     let handle = require_handle(handle)?;
-    let outcome = handle
-        .click(tab_id, element_id, args.expected_revision)
-        .await?;
+    let outcome = match kind {
+        ElementActionKind::Click => {
+            handle
+                .click(tab_id, element_id, args.expected_revision)
+                .await?
+        }
+        ElementActionKind::Hover => {
+            handle
+                .hover(tab_id, element_id, args.expected_revision)
+                .await?
+        }
+    };
     Ok(action_result(tab_id, Some(element_id), outcome))
 }
 
