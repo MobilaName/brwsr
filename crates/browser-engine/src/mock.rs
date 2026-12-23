@@ -8,13 +8,13 @@ use browser_domain::{
 };
 use page_bridge::{
     ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, PressKeyRequest,
-    RawSnapshot, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    RawSnapshot, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
 use crate::types::{
     validate_window_size, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat,
-    ScreenshotOptions, SelectRequest, TabState, WindowSize,
+    ScreenshotOptions, TabState, WindowSize,
 };
 
 const DEFAULT_URL: &str = "about:blank";
@@ -338,6 +338,7 @@ impl BrowserEngine for MockEngine {
             | BridgeOp::Type(_)
             | BridgeOp::PressKey(_)
             | BridgeOp::Scroll(_)
+            | BridgeOp::Select(_)
             | BridgeOp::Wait(_) => BridgeResult::Action(ActionOutcome {
                 performed: true,
                 navigation_observed: false,
@@ -392,8 +393,9 @@ impl BrowserEngine for MockEngine {
     fn select(
         &mut self,
         tab_id: TabId,
-        _request: &SelectRequest,
+        request: &SelectRequest,
     ) -> Result<ActionOutcome, BrowserError> {
+        request.validate()?;
         self.mock_input_action(tab_id, true)
     }
 

@@ -8,7 +8,7 @@ use browser_domain::{BrowserError, TabId};
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
-    SnapshotRequest, TypeRequest, WaitRequest,
+    SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -116,6 +116,11 @@ pub(crate) enum WryCommand {
     Scroll {
         tab_id: TabId,
         request: ScrollRequest,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    Select {
+        tab_id: TabId,
+        request: SelectRequest,
         reply: ReplyTx<ActionOutcome>,
     },
     Wait {

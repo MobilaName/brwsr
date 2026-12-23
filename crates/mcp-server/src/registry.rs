@@ -193,6 +193,40 @@ pub fn mvp_tools() -> Vec<Tool> {
             ),
         ),
         tool(
+            "page_select_option",
+            "Select an option in a <select> or [role=\"listbox\"] element by value, label, or index at expected_revision.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Opaque element identifier from the latest snapshot."),
+                    ),
+                    ("value", string_prop("Option value attribute to match (mutually exclusive with label and index).")),
+                    ("label", string_prop("Option visible label/text to match (mutually exclusive with value and index).")),
+                    (
+                        "index",
+                        int_prop(
+                            "Zero-based option index to select (mutually exclusive with value and label).",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id", "element_id", "expected_revision"],
+            ),
+        ),
+        tool(
             "page_scroll",
             "Scroll the page in a given direction by a bounded pixel amount.",
             object_schema(

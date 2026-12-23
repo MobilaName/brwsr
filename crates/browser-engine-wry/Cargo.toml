@@ -46,3 +46,7 @@ harness = false
 [[test]]
 name = "bring_to_front"
 harness = false
+
+[[test]]
+name = "select_contract"
+harness = false

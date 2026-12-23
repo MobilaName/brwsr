@@ -6,7 +6,9 @@ import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bridgePath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1.js');
-const bridgeSource = fs.readFileSync(bridgePath, 'utf8');
+const interactionsPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-interactions.js');
+const bridgeSource =
+    fs.readFileSync(bridgePath, 'utf8') + '\n' + fs.readFileSync(interactionsPath, 'utf8');
 
 function createElement(tagName, attrs = {}, props = {}) {
     const el = {
@@ -34,6 +36,9 @@ function createElement(tagName, attrs = {}, props = {}) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name)
                 ? String(this.attributes[name])
                 : null;
+        },
+        setAttribute(name, value) {
+            this.attributes[name] = String(value);
         },
         hasAttribute(name) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name);
@@ -138,6 +143,31 @@ const submitBtn = createElement(
     { id: 'submit-btn' },
     { textContent: 'Pay Now' }
 );
+const countrySelectOpt0 = createElement('option', { value: 'us' }, { value: 'us', text: 'United States', textContent: 'United States', selected: true });
+const countrySelectOpt1 = createElement('option', { value: 'ca' }, { value: 'ca', text: 'Canada', textContent: 'Canada', selected: false });
+const countrySelectOpt2 = createElement('option', { value: 'uk' }, { value: 'uk', text: 'United Kingdom', textContent: 'United Kingdom', selected: false });
+const countrySelect = createElement(
+    'select',
+    { id: 'country-select', 'aria-label': 'Country' },
+    {
+        value: 'us',
+        selectedIndex: 0,
+        multiple: false,
+        options: [countrySelectOpt0, countrySelectOpt1, countrySelectOpt2],
+    }
+);
+countrySelect.appendChild(countrySelectOpt0);
+countrySelect.appendChild(countrySelectOpt1);
+countrySelect.appendChild(countrySelectOpt2);
+
+const listboxOpt0 = createElement('div', { role: 'option', 'data-value': 'sm', 'aria-selected': 'true' }, { textContent: 'Small' });
+const listboxOpt1 = createElement('div', { role: 'option', 'data-value': 'md', 'aria-selected': 'false' }, { textContent: 'Medium' });
+const listboxOpt2 = createElement('div', { role: 'option', 'data-value': 'lg', 'aria-selected': 'false' }, { textContent: 'Large' });
+const sizeListbox = createElement('div', { id: 'size-listbox', role: 'listbox', 'aria-label': 'Size' });
+sizeListbox.appendChild(listboxOpt0);
+sizeListbox.appendChild(listboxOpt1);
+sizeListbox.appendChild(listboxOpt2);
+
 const hiddenInput = createElement('input', { type: 'hidden', name: 'csrf' }, { value: 'tok' });
 const scriptTag = createElement('script', {}, { textContent: 'console.log(1);' });
 
@@ -158,6 +188,8 @@ for (const child of [
     disabledBtn,
     hiddenBtn,
     submitBtn,
+    countrySelect,
+    sizeListbox,
     hiddenInput,
     scriptTag,
 ]) {
@@ -182,6 +214,8 @@ const allElements = [
     disabledBtn,
     hiddenBtn,
     submitBtn,
+    countrySelect,
+    sizeListbox,
     hiddenInput,
     scriptTag,
 ];
@@ -286,7 +320,7 @@ const snapRaw = bridge.handleRequest({
 emitted.push(snapRaw);
 const snapMsg = JSON.parse(snapRaw);
 const elements = snapMsg.payload.result.elements;
-assert.equal(elements.length, 12, 'hidden input and script must be excluded');
+assert.equal(elements.length, 17, 'hidden input and script must be excluded');
 
 const byName = Object.fromEntries(elements.map((e) => [e.name, e]));
 assert.equal(byName['Email Address'].sensitive, false);
@@ -436,6 +470,98 @@ const scrollRaw = bridge.handleRequest({
 });
 emitted.push(scrollRaw);
 assert.deepEqual(sandbox.scrollCalls, [[0, 250]]);
+
+// 4b. Select interactions (<select> by value, label, index; [role="listbox"]; errors)
+countrySelect.dispatchedEvents = [];
+const selectByValueRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_select_val',
+        revision: 1,
+        op: { op: 'select', element_id: byName['Country'].bridge_id, value: 'ca' },
+    },
+});
+emitted.push(selectByValueRaw);
+assert.equal(JSON.parse(selectByValueRaw).payload.result.status, 'action');
+assert.equal(countrySelect.value, 'ca');
+assert.equal(countrySelect.selectedIndex, 1);
+assert.equal(countrySelectOpt1.selected, true);
+assert.equal(countrySelectOpt0.selected, false);
+assert.deepEqual(countrySelect.dispatchedEvents, ['input', 'change']);
+
+countrySelect.dispatchedEvents = [];
+const selectByLabelRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_select_lbl',
+        revision: 1,
+        op: { op: 'select', element_id: byName['Country'].bridge_id, label: 'United Kingdom' },
+    },
+});
+emitted.push(selectByLabelRaw);
+assert.equal(JSON.parse(selectByLabelRaw).payload.result.status, 'action');
+assert.equal(countrySelect.value, 'uk');
+assert.equal(countrySelect.selectedIndex, 2);
+assert.deepEqual(countrySelect.dispatchedEvents, ['input', 'change']);
+
+countrySelect.dispatchedEvents = [];
+const selectByIndexRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_select_idx',
+        revision: 1,
+        op: { op: 'select', element_id: byName['Country'].bridge_id, index: 0 },
+    },
+});
+emitted.push(selectByIndexRaw);
+assert.equal(JSON.parse(selectByIndexRaw).payload.result.status, 'action');
+assert.equal(countrySelect.value, 'us');
+assert.equal(countrySelect.selectedIndex, 0);
+assert.deepEqual(countrySelect.dispatchedEvents, ['input', 'change']);
+
+sizeListbox.dispatchedEvents = [];
+const selectListboxRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_select_listbox',
+        revision: 1,
+        op: { op: 'select', element_id: byName['Size'].bridge_id, label: 'Large' },
+    },
+});
+emitted.push(selectListboxRaw);
+assert.equal(JSON.parse(selectListboxRaw).payload.result.status, 'action');
+assert.equal(listboxOpt0.getAttribute('aria-selected'), 'false');
+assert.equal(listboxOpt2.getAttribute('aria-selected'), 'true');
+assert.deepEqual(sizeListbox.dispatchedEvents, ['input', 'change']);
+
+const selectBadOptionRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_select_bad_opt',
+        revision: 1,
+        op: { op: 'select', element_id: byName['Country'].bridge_id, value: 'mars' },
+    },
+});
+emitted.push(selectBadOptionRaw);
+assert.equal(JSON.parse(selectBadOptionRaw).payload.result.status, 'error');
+
+const selectNonSelectRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_select_non_select',
+        revision: 1,
+        op: { op: 'select', element_id: byName['Pay Now'].bridge_id, index: 0 },
+    },
+});
+emitted.push(selectNonSelectRaw);
+assert.equal(JSON.parse(selectNonSelectRaw).payload.result.status, 'error');
+assert.equal(JSON.parse(selectNonSelectRaw).payload.result.code, 'element_not_interactable');
 
 // 5. Wait interactions (satisfied + timeout)
 const waitOkRaw = bridge.handleRequest({

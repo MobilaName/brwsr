@@ -576,6 +576,38 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
         .expect("click");
     assert!(click_outcome.performed);
 
+    let select_outcome = handle
+        .select(
+            tab.tab_id,
+            element_id,
+            snapshot.document_revision,
+            SelectRequest {
+                element_id: String::new(),
+                value: Some("opt_1".to_owned()),
+                label: None,
+                index: None,
+            },
+        )
+        .await
+        .expect("select");
+    assert!(select_outcome.performed);
+
+    let invalid_select = handle
+        .select(
+            tab.tab_id,
+            element_id,
+            snapshot.document_revision,
+            SelectRequest {
+                element_id: String::new(),
+                value: Some("opt_1".to_owned()),
+                label: Some("Option 1".to_owned()),
+                index: None,
+            },
+        )
+        .await
+        .expect_err("mutually exclusive select criteria");
+    assert_eq!(invalid_select.error_code(), "INVALID_ARGUMENT");
+
     let wait_outcome = handle
         .wait(
             tab.tab_id,

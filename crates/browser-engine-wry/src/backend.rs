@@ -227,6 +227,13 @@ impl WryBackend {
             } => {
                 self.run_interaction(tab_id, "scroll", BridgeOp::Scroll(request), reply);
             }
+            WryCommand::Select {
+                tab_id,
+                request,
+                reply,
+            } => {
+                self.run_interaction(tab_id, "select", BridgeOp::Select(request), reply);
+            }
             WryCommand::Wait {
                 tab_id,
                 request,

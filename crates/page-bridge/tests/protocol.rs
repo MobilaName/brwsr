@@ -3,7 +3,7 @@ use page_bridge::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
     BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
     BridgeWaitCondition, ClickRequest, KeyModifier, PressKeyRequest, RawBridgeElement, RawSnapshot,
-    ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
     BRIDGE_PROTOCOL_VERSION,
 };
 
@@ -52,6 +52,24 @@ fn interaction_ops_round_trip_and_type_debug_redacts_text() -> Result<(), Bridge
         BridgeOp::Scroll(ScrollRequest {
             direction: ScrollDirection::Down,
             amount: 600,
+        }),
+        BridgeOp::Select(SelectRequest {
+            element_id: "b_select".to_string(),
+            value: Some("opt_a".to_string()),
+            label: None,
+            index: None,
+        }),
+        BridgeOp::Select(SelectRequest {
+            element_id: "b_select".to_string(),
+            value: None,
+            label: Some("Option B".to_string()),
+            index: None,
+        }),
+        BridgeOp::Select(SelectRequest {
+            element_id: "b_select".to_string(),
+            value: None,
+            label: None,
+            index: Some(2),
         }),
         BridgeOp::Wait(WaitRequest {
             condition: BridgeWaitCondition::ElementVisible {
@@ -237,4 +255,83 @@ fn rejects_malformed_versions_unknown_fields_and_invalid_payloads() {
             "expected rejection for malformed input: {raw}"
         );
     }
+}
+
+#[test]
+fn select_request_requires_exactly_one_criterion() {
+    let valid_cases = [
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: Some("a".to_string()),
+            label: None,
+            index: None,
+        },
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: None,
+            label: Some("Option A".to_string()),
+            index: None,
+        },
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: None,
+            label: None,
+            index: Some(0),
+        },
+    ];
+    for req in valid_cases {
+        assert!(req.validate().is_ok());
+    }
+
+    let invalid_cases = [
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: None,
+            label: None,
+            index: None,
+        },
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: Some("a".to_string()),
+            label: Some("A".to_string()),
+            index: None,
+        },
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: Some("a".to_string()),
+            label: None,
+            index: Some(0),
+        },
+        SelectRequest {
+            element_id: "b_1".to_string(),
+            value: None,
+            label: Some("A".to_string()),
+            index: Some(0),
+        },
+    ];
+    for req in invalid_cases {
+        assert!(req.validate().is_err());
+    }
+}
+
+#[test]
+fn select_request_debug_redacts_value_and_label() {
+    let by_value = SelectRequest {
+        element_id: "b_1".to_string(),
+        value: Some("secret-select-value".to_string()),
+        label: None,
+        index: None,
+    };
+    let by_label = SelectRequest {
+        element_id: "b_1".to_string(),
+        value: None,
+        label: Some("Secret Select Label".to_string()),
+        index: None,
+    };
+    let val_dbg = format!("{by_value:?}");
+    let lbl_dbg = format!("{by_label:?}");
+    assert!(!val_dbg.contains("secret-select-value"));
+    assert!(val_dbg.contains("<redacted>"));
+    assert!(!lbl_dbg.contains("Secret Select Label"));
+    assert!(lbl_dbg.contains("<redacted>"));
 }

@@ -118,6 +118,8 @@ pub enum BridgeOp {
     PressKey(PressKeyRequest),
     /// Scroll the viewport or active scrollable container.
     Scroll(ScrollRequest),
+    /// Select an option in a `<select>` or `[role="listbox"]` element.
+    Select(SelectRequest),
     /// Wait until a page condition holds or times out.
     Wait(WaitRequest),
 }
@@ -225,6 +227,49 @@ pub struct ScrollRequest {
     pub direction: ScrollDirection,
     /// Bounded pixel distance to scroll.
     pub amount: u32,
+}
+
+/// Option selection parameters for `<select>` and `[role="listbox"]` elements.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectRequest {
+    /// Bridge-local element identifier from the current revision's snapshot.
+    pub element_id: String,
+    /// Option `value` attribute to match; redacted in `Debug` output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Option visible text / label to match; redacted in `Debug` output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Zero-based option index to select.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+}
+
+impl fmt::Debug for SelectRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SelectRequest")
+            .field("element_id", &self.element_id)
+            .field("value", &self.value.as_ref().map(|_| "<redacted>"))
+            .field("label", &self.label.as_ref().map(|_| "<redacted>"))
+            .field("index", &self.index)
+            .finish()
+    }
+}
+
+impl SelectRequest {
+    /// Validates that exactly one of `value`, `label`, or `index` is provided.
+    pub fn validate(&self) -> Result<(), browser_domain::BrowserError> {
+        let count = usize::from(self.value.is_some())
+            + usize::from(self.label.is_some())
+            + usize::from(self.index.is_some());
+        if count != 1 {
+            return Err(browser_domain::BrowserError::InvalidArgument {
+                message: "select requires exactly one of value, label, or index".to_owned(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Conditions supported by [`BridgeOp::Wait`].

@@ -77,15 +77,6 @@ pub struct NavigationOutcome {
     pub navigated: bool,
 }
 
-/// Parameters for selecting an option in a `<select>` or listbox element.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SelectRequest {
-    /// Bridge-local element identifier.
-    pub element_id: String,
-    /// Option value or label to select.
-    pub value: String,
-}
-
 /// Supported image encodings for [`BrowserEngine::capture_screenshot`](crate::BrowserEngine::capture_screenshot).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ScreenshotFormat {

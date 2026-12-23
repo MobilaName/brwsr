@@ -3,12 +3,11 @@
 use browser_domain::{BrowserError, EngineCapabilities, TabId};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
-    SnapshotRequest, TypeRequest, WaitRequest,
+    SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::types::{
-    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
-    WindowSize,
+    EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize,
 };
 
 /// Product-owned abstraction over native WebView backends and test mocks.
