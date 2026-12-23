@@ -653,6 +653,86 @@
         };
     }
 
+    var VALID_MODIFIERS = {
+        Control: 'ctrlKey',
+        Alt: 'altKey',
+        Shift: 'shiftKey',
+        Meta: 'metaKey'
+    };
+
+    function keyToCode(key) {
+        if (key === ' ') {
+            return 'Space';
+        }
+        if (/^[a-zA-Z]$/.test(key)) {
+            return 'Key' + key.toUpperCase();
+        }
+        if (/^[0-9]$/.test(key)) {
+            return 'Digit' + key;
+        }
+        return key;
+    }
+
+    function handlePressKey(req) {
+        if (typeof req.key !== 'string' || req.key.length === 0) {
+            return makeErrorResult('invalid_request', 'press_key key must be a non-empty string');
+        }
+        var modFlags = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+        if (req.modifiers !== undefined && req.modifiers !== null) {
+            if (!Array.isArray(req.modifiers)) {
+                return makeErrorResult('invalid_request', 'press_key modifiers must be an array');
+            }
+            for (var i = 0; i < req.modifiers.length; i += 1) {
+                var prop = VALID_MODIFIERS[req.modifiers[i]];
+                if (!prop) {
+                    return makeErrorResult('invalid_request', 'unsupported key modifier');
+                }
+                modFlags[prop] = true;
+            }
+        }
+        var doc = global.document;
+        var target = null;
+        if (req.element_id !== undefined && req.element_id !== null) {
+            var resolved = resolveInteractableElement(req.element_id);
+            if (!resolved.ok) {
+                return makeErrorResult(resolved.code, resolved.message);
+            }
+            target = resolved.element;
+            if (typeof target.focus === 'function') {
+                target.focus();
+            }
+        } else {
+            target = (doc && doc.activeElement) || (doc && doc.body) || (doc && doc.documentElement) || global;
+        }
+        var beforeUrl = currentUrl(doc);
+        var eventKey = req.key === 'Space' ? ' ' : req.key;
+        var EventCtor = typeof global.KeyboardEvent === 'function' ? global.KeyboardEvent : global.Event;
+        if (target && typeof target.dispatchEvent === 'function' && typeof EventCtor === 'function') {
+            var init = {
+                key: eventKey,
+                code: keyToCode(eventKey),
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                ctrlKey: modFlags.ctrlKey,
+                altKey: modFlags.altKey,
+                shiftKey: modFlags.shiftKey,
+                metaKey: modFlags.metaKey
+            };
+            var eventTypes = ['keydown', 'keypress', 'keyup'];
+            for (var j = 0; j < eventTypes.length; j += 1) {
+                target.dispatchEvent(new EventCtor(eventTypes[j], init));
+            }
+        }
+        var afterUrl = currentUrl(doc);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: beforeUrl !== afterUrl,
+            dom_changed: false
+        };
+    }
+
     function handleScroll(req) {
         var amount = Number(req.amount);
         if (!Number.isFinite(amount) || amount < 0) {
@@ -788,6 +868,8 @@
                 return handleClick(op);
             case 'type':
                 return handleType(op);
+            case 'press_key':
+                return handlePressKey(op);
             case 'scroll':
                 return handleScroll(op);
             case 'wait':

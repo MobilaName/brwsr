@@ -114,6 +114,8 @@ pub enum BridgeOp {
     Click(ClickRequest),
     /// Type text into an element identified by its bridge-local ID.
     Type(TypeRequest),
+    /// Press a key or modifier chord on the focused element or a specified element.
+    PressKey(PressKeyRequest),
     /// Scroll the viewport or active scrollable container.
     Scroll(ScrollRequest),
     /// Wait until a page condition holds or times out.
@@ -160,6 +162,43 @@ impl fmt::Debug for TypeRequest {
             .field("element_id", &self.element_id)
             .field("text", &"<redacted>")
             .field("clear_first", &self.clear_first)
+            .finish()
+    }
+}
+
+/// Keyboard modifier keys supported by [`BridgeOp::PressKey`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum KeyModifier {
+    /// Control key (`ctrlKey`).
+    Control,
+    /// Alt / Option key (`altKey`).
+    Alt,
+    /// Shift key (`shiftKey`).
+    Shift,
+    /// Meta / Command / Windows key (`metaKey`).
+    Meta,
+}
+
+/// Keyboard press interaction parameters.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PressKeyRequest {
+    /// Key identifier (for example `"Enter"`, `"Escape"`, `"Tab"`, `"a"`); redacted in `Debug` output.
+    pub key: String,
+    /// Optional modifier keys held during the key press.
+    #[serde(default)]
+    pub modifiers: Vec<KeyModifier>,
+    /// Optional bridge-local element identifier to focus before dispatching key events.
+    #[serde(default)]
+    pub element_id: Option<String>,
+}
+
+impl fmt::Debug for PressKeyRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PressKeyRequest")
+            .field("key", &"<redacted>")
+            .field("modifiers", &self.modifiers)
+            .field("element_id", &self.element_id)
             .finish()
     }
 }
