@@ -435,18 +435,18 @@ mod macos_tests {
             ),
             Err(BrowserError::ResourceLimit { .. })
         ));
-        assert_eq!(
+        assert!(matches!(
             engine.select(
                 tab.tab_id,
                 &SelectRequest {
                     element_id: "b1".to_owned(),
-                    value: "a".to_owned(),
+                    value: None,
+                    label: None,
+                    index: None,
                 }
             ),
-            Err(BrowserError::UnsupportedCapability {
-                capability: Capability::Input
-            })
-        );
+            Err(BrowserError::InvalidArgument { .. })
+        ));
         engine.close_tab(tab.tab_id).expect("close_tab");
     }
 

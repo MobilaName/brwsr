@@ -168,7 +168,9 @@ fn every_capability_gated_op_returns_unsupported_capability() {
                     tab,
                     &SelectRequest {
                         element_id: "b1".to_owned(),
-                        value: "x".to_owned(),
+                        value: Some("x".to_owned()),
+                        label: None,
+                        index: None,
                     },
                 )
                 .unwrap_err(),

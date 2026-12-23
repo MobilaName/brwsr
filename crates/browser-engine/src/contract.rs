@@ -8,11 +8,12 @@ use browser_domain::{
 };
 use page_bridge::{
     BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition, ClickRequest, KeyModifier,
-    PressKeyRequest, ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    PressKeyRequest, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
+    WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
-use crate::types::{ScreenshotFormat, ScreenshotOptions, SelectRequest};
+use crate::types::{ScreenshotFormat, ScreenshotOptions};
 
 fn missing_tab_id() -> TabId {
     let mut rng = DeterministicRandom::new(999_999);
@@ -317,7 +318,9 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
     };
     let select_req = SelectRequest {
         element_id: "b3".to_owned(),
-        value: "opt_a".to_owned(),
+        value: Some("opt_a".to_owned()),
+        label: None,
+        index: None,
     };
     let wait_req = WaitRequest {
         condition: BridgeWaitCondition::DomReady,

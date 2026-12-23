@@ -295,11 +295,28 @@ impl BrowserEngine for WryEngine {
 
     fn select(
         &mut self,
-        _tab_id: TabId,
-        _request: &SelectRequest,
+        tab_id: TabId,
+        request: &SelectRequest,
     ) -> Result<ActionOutcome, BrowserError> {
-        Err(BrowserError::UnsupportedCapability {
-            capability: Capability::Input,
+        self.require(Capability::Input)?;
+        request.validate()?;
+        // Never log `request.value` or `request.label` (security policy).
+        tracing::debug!(
+            operation = "select",
+            %tab_id,
+            element_id = %request.element_id,
+            by_value = request.value.is_some(),
+            by_label = request.label.is_some(),
+            by_index = request.index.is_some(),
+            "dispatching wry interaction"
+        );
+        let request = request.clone();
+        send_command(&self.proxy, "select", self.timeout, |reply| {
+            WryCommand::Select {
+                tab_id,
+                request,
+                reply,
+            }
         })
     }
 
