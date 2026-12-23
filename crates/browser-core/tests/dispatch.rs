@@ -137,6 +137,11 @@ impl BrowserEngine for SpyMockEngine {
         self.inner.click(tab_id, element_id)
     }
 
+    fn hover(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
+        self.record("hover", Some(tab_id));
+        self.inner.hover(tab_id, element_id)
+    }
+
     fn type_text(
         &mut self,
         tab_id: TabId,
@@ -576,6 +581,18 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
         .expect("click");
     assert!(click_outcome.performed);
 
+    let hover_outcome = handle
+        .hover(tab.tab_id, element_id, snapshot.document_revision)
+        .await
+        .expect("hover");
+    assert!(hover_outcome.performed);
+
+    let stale_hover_err = handle
+        .hover(tab.tab_id, element_id, snapshot.document_revision.next())
+        .await
+        .expect_err("hover with stale revision should fail");
+    assert_eq!(stale_hover_err.error_code(), "STALE_ELEMENT");
+
     let select_outcome = handle
         .select(
             tab.tab_id,
@@ -750,6 +767,13 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
             self.inner.navigate(tab_id, "https://example.com/clicked")?;
             outcome.navigation_observed = true;
             Ok(outcome)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
         }
         fn type_text(
             &mut self,

@@ -221,6 +221,19 @@ impl BrowserEngine for WryEngine {
         })
     }
 
+    fn hover(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
+        self.require(Capability::Input)?;
+        tracing::debug!(operation = "hover", %tab_id, %element_id, "dispatching wry interaction");
+        let element_id = element_id.to_owned();
+        send_command(&self.proxy, "hover", self.timeout, |reply| {
+            WryCommand::Hover {
+                tab_id,
+                element_id,
+                reply,
+            }
+        })
+    }
+
     fn type_text(
         &mut self,
         tab_id: TabId,

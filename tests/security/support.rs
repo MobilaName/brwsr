@@ -237,6 +237,9 @@ impl BrowserEngine for UrlSnapshotMockEngine {
     fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
         self.inner.click(tab_id, element_id)
     }
+    fn hover(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
+        self.inner.hover(tab_id, element_id)
+    }
     fn type_text(
         &mut self,
         tab_id: TabId,

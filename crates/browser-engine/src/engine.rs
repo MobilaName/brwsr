@@ -70,6 +70,9 @@ pub trait BrowserEngine {
     /// Clicks an element identified by its bridge-local ID.
     fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError>;
 
+    /// Hovers over an element identified by its bridge-local ID.
+    fn hover(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError>;
+
     /// Types text into an element identified by its bridge-local ID.
     fn type_text(
         &mut self,

@@ -16,7 +16,7 @@ use browser_engine::{
 };
 use page_bridge::{
     ActionOutcome, BridgeMessage, BridgeOp, BridgeRequest, BridgeResponse, BridgeWaitCondition,
-    ClickRequest, RawSnapshot, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
+    ClickRequest, HoverRequest, RawSnapshot, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
 };
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
@@ -203,6 +203,18 @@ impl WryBackend {
                     tab_id,
                     "click",
                     BridgeOp::Click(ClickRequest { element_id }),
+                    reply,
+                );
+            }
+            WryCommand::Hover {
+                tab_id,
+                element_id,
+                reply,
+            } => {
+                self.run_interaction(
+                    tab_id,
+                    "hover",
+                    BridgeOp::Hover(HoverRequest { element_id }),
                     reply,
                 );
             }
