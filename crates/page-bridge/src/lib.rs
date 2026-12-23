@@ -20,7 +20,7 @@ pub const DEFAULT_MAX_REGISTRY_SIZE: usize = 2_000;
 pub use protocol::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
     BridgeOp, BridgePayload, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
-    BridgeWaitCondition, ClickRequest, KeyModifier, PressKeyRequest, RawBridgeElement, RawSnapshot,
-    ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
-    BRIDGE_PROTOCOL_VERSION,
+    BridgeWaitCondition, ClickRequest, HoverRequest, KeyModifier, PressKeyRequest,
+    RawBridgeElement, RawSnapshot, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
+    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
 };

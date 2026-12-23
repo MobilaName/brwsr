@@ -31,6 +31,92 @@
         };
     }
 
+    function hoverTargetCoords(el) {
+        if (typeof el.getBoundingClientRect !== 'function') {
+            return { x: 0, y: 0 };
+        }
+        var rect = el.getBoundingClientRect();
+        if (!rect) {
+            return { x: 0, y: 0 };
+        }
+        return {
+            x: Math.round((rect.left || 0) + (rect.width || 0) / 2),
+            y: Math.round((rect.top || 0) + (rect.height || 0) / 2)
+        };
+    }
+
+    function dispatchHoverEvents(el, coords) {
+        if (typeof el.dispatchEvent !== 'function') {
+            return;
+        }
+        var MouseCtor = typeof global.MouseEvent === 'function' ? global.MouseEvent : global.Event;
+        var PointerCtor = typeof global.PointerEvent === 'function' ? global.PointerEvent : MouseCtor;
+        if (typeof MouseCtor !== 'function') {
+            return;
+        }
+        var specs = [
+            { ctor: PointerCtor, type: 'pointerover', bubbles: true, cancelable: true },
+            { ctor: PointerCtor, type: 'pointerenter', bubbles: false, cancelable: false },
+            { ctor: MouseCtor, type: 'mouseover', bubbles: true, cancelable: true },
+            { ctor: MouseCtor, type: 'mouseenter', bubbles: false, cancelable: false },
+            { ctor: MouseCtor, type: 'mousemove', bubbles: true, cancelable: true }
+        ];
+        for (var i = 0; i < specs.length; i += 1) {
+            var spec = specs[i];
+            if (typeof spec.ctor !== 'function') {
+                continue;
+            }
+            el.dispatchEvent(new spec.ctor(spec.type, {
+                bubbles: spec.bubbles,
+                cancelable: spec.cancelable,
+                composed: true,
+                clientX: coords.x,
+                clientY: coords.y,
+                view: global
+            }));
+        }
+    }
+
+    function handleHover(req) {
+        var resolved = resolveElement(req.element_id);
+        if (!resolved.ok) {
+            return makeErrorResult(resolved.code, resolved.message);
+        }
+        var el = resolved.element;
+        if (!isVisible(el)) {
+            return makeErrorResult('element_not_interactable', 'element is not visible');
+        }
+        var doc = global.document;
+        var beforeUrl = currentUrl(doc);
+        if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+        var observer = null;
+        var root = doc && (doc.body || doc.documentElement);
+        if (typeof global.MutationObserver === 'function' && root) {
+            observer = new global.MutationObserver(function () {});
+            observer.observe(root, { childList: true, subtree: true, attributes: true });
+        }
+        var coords = hoverTargetCoords(el);
+        dispatchHoverEvents(el, coords);
+        var domChanged = false;
+        if (observer) {
+            if (typeof observer.takeRecords === 'function') {
+                domChanged = observer.takeRecords().length > 0;
+            }
+            if (typeof observer.disconnect === 'function') {
+                observer.disconnect();
+            }
+        }
+        var afterUrl = currentUrl(doc);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: beforeUrl !== afterUrl,
+            dom_changed: domChanged
+        };
+    }
+
     function handleType(req) {
         if (typeof req.text !== 'string') {
             return makeErrorResult('invalid_request', 'type text must be a string');
@@ -392,6 +478,8 @@
                 return collectSnapshot(op);
             case 'click':
                 return handleClick(op);
+            case 'hover':
+                return handleHover(op);
             case 'type':
                 return handleType(op);
             case 'press_key':

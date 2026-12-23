@@ -2,9 +2,9 @@ use browser_domain::DocumentRevision;
 use page_bridge::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
     BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
-    BridgeWaitCondition, ClickRequest, KeyModifier, PressKeyRequest, RawBridgeElement, RawSnapshot,
-    ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
-    BRIDGE_PROTOCOL_VERSION,
+    BridgeWaitCondition, ClickRequest, HoverRequest, KeyModifier, PressKeyRequest,
+    RawBridgeElement, RawSnapshot, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
+    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
 };
 
 #[test]
@@ -33,6 +33,9 @@ fn interaction_ops_round_trip_and_type_debug_redacts_text() -> Result<(), Bridge
     let ops = vec![
         BridgeOp::Click(ClickRequest {
             element_id: "b_1".to_string(),
+        }),
+        BridgeOp::Hover(HoverRequest {
+            element_id: "b_hover".to_string(),
         }),
         BridgeOp::Type(TypeRequest {
             element_id: "b_2".to_string(),

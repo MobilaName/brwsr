@@ -112,6 +112,8 @@ pub enum BridgeOp {
     Snapshot(SnapshotRequest),
     /// Click an element identified by its bridge-local ID.
     Click(ClickRequest),
+    /// Hover over an element identified by its bridge-local ID.
+    Hover(HoverRequest),
     /// Type text into an element identified by its bridge-local ID.
     Type(TypeRequest),
     /// Press a key or modifier chord on the focused element or a specified element.
@@ -142,6 +144,14 @@ pub struct SnapshotRequest {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClickRequest {
+    /// Bridge-local element identifier from the current revision's snapshot.
+    pub element_id: String,
+}
+
+/// Hover interaction parameters.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoverRequest {
     /// Bridge-local element identifier from the current revision's snapshot.
     pub element_id: String,
 }
