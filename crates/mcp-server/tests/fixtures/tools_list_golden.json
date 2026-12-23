@@ -247,6 +247,49 @@
     }
   },
   {
+    "name": "page_select_option",
+    "description": "Select an option in a <select> or [role=\"listbox\"] element by value, label, or index at expected_revision.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "description": "Opaque element identifier from the latest snapshot.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index": {
+          "description": "Zero-based option index to select (mutually exclusive with value and label).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "label": {
+          "description": "Option visible label/text to match (mutually exclusive with value and index).",
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "description": "Option value attribute to match (mutually exclusive with label and index).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "element_id",
+        "expected_revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "page_scroll",
     "description": "Scroll the page in a given direction by a bounded pixel amount.",
     "inputSchema": {

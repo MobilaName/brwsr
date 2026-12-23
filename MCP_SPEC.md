@@ -171,6 +171,19 @@ Input:
 
 Dispatches `keydown`, `keypress`, and `keyup` events to the currently focused element or focuses the optional `element_id` first. Validates an allowlisted key vocabulary (named keys such as `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Space`, `ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`..`F12`, or a single printable ASCII character) and optional `modifiers` (`["Control"|"Alt"|"Shift"|"Meta"]`). Rejects stale revisions with `STALE_ELEMENT` and never logs key sequences.
 
+### `page_select_option`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "element_id": "el_...",
+  "value": "us",
+  "expected_revision": 12
+}
+```
+
+Selects an option in a `<select>` or `[role="listbox"]` element by `value`, `label`, or `index` (mutually exclusive: exactly one must be provided), fires `input` and `change` events, and returns a structured action result. Rejects stale revisions with `STALE_ELEMENT`, non-select/listbox elements or disabled/missing options with `INVALID_ARGUMENT`, and never logs option values or labels.
+
 ### `page_scroll`
 Input:
 ```json

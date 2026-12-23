@@ -1627,3 +1627,265 @@ async fn page_press_key_validates_vocabulary_and_revision() -> Result<(), Box<dy
     actor.join().ok();
     Ok(())
 }
+
+#[tokio::test]
+async fn page_select_option_validates_criteria_and_revision(
+) -> Result<(), Box<dyn std::error::Error>> {
+    struct SelectMockEngine(MockEngine);
+    impl BrowserEngine for SelectMockEngine {
+        fn engine_info(&self) -> EngineInfo {
+            self.0.engine_info()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            self.0.capabilities()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            self.0.create_tab(initial_url)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.0.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.0.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.0.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.0.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            _options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            let state = self.0.tab_state(tab_id)?;
+            Ok(RawSnapshot {
+                url: state.url,
+                title: state.title,
+                elements: vec![
+                    RawBridgeElement {
+                        bridge_id: "b_sel".to_owned(),
+                        role: "combobox".to_owned(),
+                        name: Some("Country".to_owned()),
+                        text: None,
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: Some("select".to_owned()),
+                        value: Some("us".to_owned()),
+                    },
+                    RawBridgeElement {
+                        bridge_id: "b_btn".to_owned(),
+                        role: "button".to_owned(),
+                        name: Some("Submit".to_owned()),
+                        text: Some("Submit".to_owned()),
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                    },
+                ],
+                truncated: false,
+                warnings: Vec::new(),
+            })
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.click(tab_id, element_id)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            request.validate()?;
+            if request.element_id != "b_sel" {
+                return Err(BrowserError::InvalidArgument {
+                    message: "element is not a select or listbox".to_owned(),
+                });
+            }
+            if request.value.as_deref() == Some("mars") {
+                return Err(BrowserError::InvalidArgument {
+                    message: "matching option not found".to_owned(),
+                });
+            }
+            self.0.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.0.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
+    }
+
+    let (handle, actor) = EngineActor::spawn_thread(32, || SelectMockEngine(MockEngine::new()))?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?;
+
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing revision")?;
+    let select_id = snap["structuredContent"]["elements"][0]["element_id"]
+        .as_str()
+        .ok_or("missing select element_id")?;
+    let btn_id = snap["structuredContent"]["elements"][1]["element_id"]
+        .as_str()
+        .ok_or("missing button element_id")?;
+
+    // Valid select by value, label, and index
+    for args in [
+        json!({ "tab_id": tab_id, "element_id": select_id, "value": "us", "expected_revision": rev }),
+        json!({ "tab_id": tab_id, "element_id": select_id, "label": "Canada", "expected_revision": rev }),
+        json!({ "tab_id": tab_id, "element_id": select_id, "index": 0, "expected_revision": rev }),
+    ] {
+        let ok = mcp.call_tool("page_select_option", args).await?;
+        assert_eq!(ok["isError"], false);
+        assert_eq!(ok["structuredContent"]["performed"], true);
+    }
+
+    // Invalid option -> INVALID_ARGUMENT
+    let bad_opt = mcp
+        .call_tool(
+            "page_select_option",
+            json!({ "tab_id": tab_id, "element_id": select_id, "value": "mars", "expected_revision": rev }),
+        )
+        .await?;
+    assert_eq!(bad_opt["isError"], true);
+    assert_eq!(bad_opt["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Non-select element -> INVALID_ARGUMENT
+    let non_sel = mcp
+        .call_tool(
+            "page_select_option",
+            json!({ "tab_id": tab_id, "element_id": btn_id, "index": 0, "expected_revision": rev }),
+        )
+        .await?;
+    assert_eq!(non_sel["isError"], true);
+    assert_eq!(non_sel["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Missing all criteria -> INVALID_ARGUMENT
+    let missing = mcp
+        .call_tool(
+            "page_select_option",
+            json!({ "tab_id": tab_id, "element_id": select_id, "expected_revision": rev }),
+        )
+        .await?;
+    assert_eq!(missing["isError"], true);
+    assert_eq!(missing["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Multiple criteria -> INVALID_ARGUMENT
+    let both = mcp
+        .call_tool(
+            "page_select_option",
+            json!({
+                "tab_id": tab_id,
+                "element_id": select_id,
+                "value": "us",
+                "label": "United States",
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(both["isError"], true);
+    assert_eq!(both["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Stale revision -> STALE_ELEMENT
+    let stale = mcp
+        .call_tool(
+            "page_select_option",
+            json!({
+                "tab_id": tab_id,
+                "element_id": select_id,
+                "index": 0,
+                "expected_revision": rev + 1
+            }),
+        )
+        .await?;
+    assert_eq!(stale["isError"], true);
+    assert_eq!(stale["structuredContent"]["code"], "STALE_ELEMENT");
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}
