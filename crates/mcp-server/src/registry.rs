@@ -159,6 +159,40 @@ pub fn mvp_tools() -> Vec<Tool> {
             ),
         ),
         tool(
+            "page_press_key",
+            "Press a key or modifier chord on the focused element or an optional element_id at expected_revision.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "key",
+                        non_empty_string_prop("Allowlisted key name (e.g. Enter, Escape, Tab, Backspace, ArrowDown) or single printable ASCII character."),
+                    ),
+                    (
+                        "modifiers",
+                        enum_array_prop(
+                            "Optional modifier keys held during the key press.",
+                            &["Control", "Alt", "Shift", "Meta"],
+                        ),
+                    ),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Optional opaque element identifier to focus before pressing the key."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id", "key", "expected_revision"],
+            ),
+        ),
+        tool(
             "page_scroll",
             "Scroll the page in a given direction by a bounded pixel amount.",
             object_schema(
@@ -633,6 +667,28 @@ fn enum_prop(description: &str, variants: &[&str], default: Option<&str>) -> Val
     if let Some(def) = default {
         obj.insert("default".to_owned(), Value::String(def.to_owned()));
     }
+    obj.insert(
+        "description".to_owned(),
+        Value::String(description.to_owned()),
+    );
+    Value::Object(obj)
+}
+
+fn enum_array_prop(description: &str, variants: &[&str]) -> Value {
+    let mut items = Map::new();
+    items.insert("type".to_owned(), Value::String("string".to_owned()));
+    items.insert(
+        "enum".to_owned(),
+        Value::Array(
+            variants
+                .iter()
+                .map(|v| Value::String((*v).to_owned()))
+                .collect(),
+        ),
+    );
+    let mut obj = Map::new();
+    obj.insert("type".to_owned(), Value::String("array".to_owned()));
+    obj.insert("items".to_owned(), Value::Object(items));
     obj.insert(
         "description".to_owned(),
         Value::String(description.to_owned()),

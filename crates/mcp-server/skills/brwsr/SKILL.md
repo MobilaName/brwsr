@@ -24,8 +24,9 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
    - Keep `include_non_interactive: false` when clicking/typing to keep snapshots fast and compact; set `include_non_interactive: true` only when you need to read page text, headings, or labels.
    - If `truncated: true` is returned, raise `max_elements` (up to `2000`) or scroll and re-snapshot.
    - Save `document_revision` and pick target `element_id` values by `role`, `name`, `visible`, and `enabled`.
-   - Pass `expected_revision: document_revision` to `page_click` and `page_type`.
-   - Check `warnings` and navigation/DOM-change flags returned by `page_click` and `page_type`; if the page navigated or the DOM changed, take a fresh `page_snapshot` before the next action.
+   - Pass `expected_revision: document_revision` to `page_click`, `page_type`, and `page_press_key`.
+   - Use `page_press_key` (`key`, optional `modifiers: ["Control"|"Alt"|"Shift"|"Meta"]`, optional `element_id`, `expected_revision`) for keyboard navigation, modals (`Escape`), form submission (`Enter`), or command-palette shortcuts (`Meta+k`).
+   - Check `warnings` and navigation/DOM-change flags returned by `page_click`, `page_type`, and `page_press_key`; if the page navigated or the DOM changed, take a fresh `page_snapshot` before the next action.
    - **Stale elements:** Any navigation or DOM replacement invalidates `element_id`s and bumps `document_revision`. If you receive `STALE_ELEMENT` or `ELEMENT_NOT_FOUND`, re-run `page_snapshot` and retry with the new `document_revision` and `element_id`.
 
 4. **Scroll, Viewport Recovery & Visual Inspection**

@@ -157,6 +157,20 @@ Input:
 
 Do not echo typed text in logs or diagnostics. Password inputs are permitted only under the configured sensitive-action policy; their values must never be returned or logged.
 
+### `page_press_key`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "key": "Enter",
+  "modifiers": ["Meta"],
+  "element_id": "el_...",
+  "expected_revision": 12
+}
+```
+
+Dispatches `keydown`, `keypress`, and `keyup` events to the currently focused element or focuses the optional `element_id` first. Validates an allowlisted key vocabulary (named keys such as `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Space`, `ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`..`F12`, or a single printable ASCII character) and optional `modifiers` (`["Control"|"Alt"|"Shift"|"Meta"]`). Rejects stale revisions with `STALE_ELEMENT` and never logs key sequences.
+
 ### `page_scroll`
 Input:
 ```json
@@ -398,7 +412,6 @@ Never return native stack traces or filesystem paths to MCP clients in productio
 
 Potential future tools:
 - `page_select_option`;
-- `page_press_key`;
 - `page_hover`;
 - `page_downloads`;
 - `browser_profile_create`;

@@ -473,6 +473,13 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         ) -> Result<ActionOutcome, BrowserError> {
             self.0.type_text(tab_id, request)
         }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.press_key(tab_id, request)
+        }
         fn scroll(
             &mut self,
             tab_id: TabId,
@@ -597,6 +604,22 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         .await?;
     assert_eq!(clicked["isError"], false);
     assert_eq!(clicked["structuredContent"]["performed"], true);
+
+    // 3b. page_press_key with element_id + modifiers
+    let pressed = mcp
+        .call_tool(
+            "page_press_key",
+            json!({
+                "tab_id": tab_id,
+                "key": "Enter",
+                "modifiers": ["Meta"],
+                "element_id": btn_el,
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(pressed["isError"], false);
+    assert_eq!(pressed["structuredContent"]["performed"], true);
 
     // page_click unknown element_id -> ELEMENT_NOT_FOUND
     let missing_el = mcp
@@ -839,6 +862,15 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
         ) -> Result<ActionOutcome, BrowserError> {
             Err(BrowserError::PermissionDenied {
                 action: "page_type".to_owned(),
+            })
+        }
+        fn press_key(
+            &mut self,
+            _tab_id: TabId,
+            _request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            Err(BrowserError::PermissionDenied {
+                action: "page_press_key".to_owned(),
             })
         }
         fn scroll(
@@ -1244,6 +1276,13 @@ async fn credential_fill_types_username_password_otp_and_enforces_origin_and_rev
                 .push(request.clone());
             self.inner.type_text(tab_id, request)
         }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
         fn scroll(
             &mut self,
             tab_id: TabId,
@@ -1486,5 +1525,105 @@ async fn credential_fill_types_username_password_otp_and_enforces_origin_and_rev
     assert!(!msg.contains("my-secret-password") && !msg.contains("bob-secret-password"));
 
     server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_press_key_validates_vocabulary_and_revision() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (handle, actor) = EngineActor::spawn_thread(32, MockEngine::new)?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?;
+
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing revision")?;
+
+    // Valid key without element_id or modifiers
+    let esc = mcp
+        .call_tool(
+            "page_press_key",
+            json!({
+                "tab_id": tab_id,
+                "key": "Escape",
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(esc["isError"], false);
+    assert_eq!(esc["structuredContent"]["performed"], true);
+
+    // Valid modifier chord without element_id
+    let chord = mcp
+        .call_tool(
+            "page_press_key",
+            json!({
+                "tab_id": tab_id,
+                "key": "k",
+                "modifiers": ["Meta"],
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(chord["isError"], false);
+    assert_eq!(chord["structuredContent"]["performed"], true);
+
+    // Invalid key -> INVALID_ARGUMENT
+    let bad_key = mcp
+        .call_tool(
+            "page_press_key",
+            json!({
+                "tab_id": tab_id,
+                "key": "NotARealKeyName",
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(bad_key["isError"], true);
+    assert_eq!(bad_key["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Invalid modifier -> INVALID_ARGUMENT
+    let bad_mod = mcp
+        .call_tool(
+            "page_press_key",
+            json!({
+                "tab_id": tab_id,
+                "key": "Enter",
+                "modifiers": ["Hyper"],
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(bad_mod["isError"], true);
+    assert_eq!(bad_mod["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Stale revision -> STALE_ELEMENT
+    let stale = mcp
+        .call_tool(
+            "page_press_key",
+            json!({
+                "tab_id": tab_id,
+                "key": "Enter",
+                "expected_revision": rev + 1
+            }),
+        )
+        .await?;
+    assert_eq!(stale["isError"], true);
+    assert_eq!(stale["structuredContent"]["code"], "STALE_ELEMENT");
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
     Ok(())
 }
