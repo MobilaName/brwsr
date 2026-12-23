@@ -8,8 +8,8 @@ use browser_engine::{
     ScreenshotOptions, SelectRequest, TabState, WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
+    SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -238,6 +238,30 @@ impl BrowserEngine for WryEngine {
         let request = request.clone();
         send_command(&self.proxy, "type_text", self.timeout, |reply| {
             WryCommand::TypeText {
+                tab_id,
+                request,
+                reply,
+            }
+        })
+    }
+
+    fn press_key(
+        &mut self,
+        tab_id: TabId,
+        request: &PressKeyRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.require(Capability::Input)?;
+        // Never log `request.key` (security policy).
+        tracing::debug!(
+            operation = "press_key",
+            %tab_id,
+            has_element_id = request.element_id.is_some(),
+            modifier_count = request.modifiers.len(),
+            "dispatching wry interaction"
+        );
+        let request = request.clone();
+        send_command(&self.proxy, "press_key", self.timeout, |reply| {
+            WryCommand::PressKey {
                 tab_id,
                 request,
                 reply,

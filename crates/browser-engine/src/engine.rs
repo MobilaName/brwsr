@@ -2,8 +2,8 @@
 
 use browser_domain::{BrowserError, EngineCapabilities, TabId};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
+    SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::types::{
@@ -76,6 +76,13 @@ pub trait BrowserEngine {
         &mut self,
         tab_id: TabId,
         request: &TypeRequest,
+    ) -> Result<ActionOutcome, BrowserError>;
+
+    /// Presses a key or modifier chord on the focused element or a specified element.
+    fn press_key(
+        &mut self,
+        tab_id: TabId,
+        request: &PressKeyRequest,
     ) -> Result<ActionOutcome, BrowserError>;
 
     /// Scrolls the viewport or scrollable container in `tab_id`.

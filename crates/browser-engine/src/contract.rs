@@ -7,8 +7,8 @@ use browser_domain::{
     BrowserError, Capability, DeterministicRandom, DocumentRevision, ScreenshotLimits, TabId,
 };
 use page_bridge::{
-    BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition, ClickRequest, ScrollDirection,
-    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition, ClickRequest, KeyModifier,
+    PressKeyRequest, ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
@@ -306,6 +306,11 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
         text: "secret".to_owned(),
         clear_first: true,
     };
+    let press_key_req = PressKeyRequest {
+        key: "Enter".to_owned(),
+        modifiers: vec![KeyModifier::Meta],
+        element_id: Some("b2".to_owned()),
+    };
     let scroll_req = ScrollRequest {
         direction: ScrollDirection::Down,
         amount: 400,
@@ -323,6 +328,9 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
         assert!(engine.click(tab.tab_id, "b1").is_ok_and(|r| r.performed));
         assert!(engine
             .type_text(tab.tab_id, &type_req)
+            .is_ok_and(|r| r.performed));
+        assert!(engine
+            .press_key(tab.tab_id, &press_key_req)
             .is_ok_and(|r| r.performed));
         assert!(engine
             .scroll(tab.tab_id, &scroll_req)
@@ -345,6 +353,7 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
         });
         assert_eq!(engine.click(tab.tab_id, "b1"), unsupported);
         assert_eq!(engine.type_text(tab.tab_id, &type_req), unsupported);
+        assert_eq!(engine.press_key(tab.tab_id, &press_key_req), unsupported);
         assert_eq!(engine.scroll(tab.tab_id, &scroll_req), unsupported);
         assert_eq!(engine.select(tab.tab_id, &select_req), unsupported);
         assert_eq!(engine.wait(tab.tab_id, &wait_req), unsupported);

@@ -146,6 +146,15 @@ impl BrowserEngine for SpyMockEngine {
         self.inner.type_text(tab_id, request)
     }
 
+    fn press_key(
+        &mut self,
+        tab_id: TabId,
+        request: &page_bridge::PressKeyRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.record("press_key", Some(tab_id));
+        self.inner.press_key(tab_id, request)
+    }
+
     fn scroll(
         &mut self,
         tab_id: TabId,
@@ -717,6 +726,13 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
         ) -> Result<ActionOutcome, BrowserError> {
             self.inner.type_text(tab_id, request)
         }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
         fn scroll(
             &mut self,
             tab_id: TabId,
@@ -793,6 +809,122 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
     let back = handle.go_back(tab.tab_id).await.expect("go_back");
     assert!(back.navigated);
     assert_eq!(back.url, "https://example.com/start");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn press_key_validates_revision_with_and_without_element_id() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_actor = Arc::clone(&log);
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log_for_actor);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.com".to_owned(),
+            title: "Example".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b1".to_owned(),
+                role: "button".to_owned(),
+                name: Some("Submit".to_owned()),
+                text: Some("Submit".to_owned()),
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        });
+        spy
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+    let snap = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 50,
+                max_text_len: 100,
+                max_depth: 8,
+            },
+        )
+        .await
+        .expect("snapshot");
+    let el = snap.elements[0].element_id;
+
+    let ok_focused = handle
+        .press_key(
+            tab.tab_id,
+            None,
+            snap.document_revision,
+            page_bridge::PressKeyRequest {
+                key: "Escape".to_owned(),
+                modifiers: vec![],
+                element_id: None,
+            },
+        )
+        .await
+        .expect("press_key without element_id should succeed");
+    assert!(ok_focused.performed);
+
+    let ok_targeted = handle
+        .press_key(
+            tab.tab_id,
+            Some(el),
+            snap.document_revision,
+            page_bridge::PressKeyRequest {
+                key: "Enter".to_owned(),
+                modifiers: vec![page_bridge::KeyModifier::Meta],
+                element_id: None,
+            },
+        )
+        .await
+        .expect("press_key with element_id should succeed");
+    assert!(ok_targeted.performed);
+
+    let stale_rev = snap.document_revision.next();
+    let stale_no_el = handle
+        .press_key(
+            tab.tab_id,
+            None,
+            stale_rev,
+            page_bridge::PressKeyRequest {
+                key: "Escape".to_owned(),
+                modifiers: vec![],
+                element_id: None,
+            },
+        )
+        .await;
+    assert!(matches!(
+        stale_no_el,
+        Err(BrowserError::StaleElement { .. })
+    ));
+
+    let stale_with_el = handle
+        .press_key(
+            tab.tab_id,
+            Some(el),
+            stale_rev,
+            page_bridge::PressKeyRequest {
+                key: "Enter".to_owned(),
+                modifiers: vec![],
+                element_id: None,
+            },
+        )
+        .await;
+    assert!(matches!(
+        stale_with_el,
+        Err(BrowserError::StaleElement { .. })
+    ));
 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");
