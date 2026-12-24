@@ -9,7 +9,10 @@
 use browser_domain::{BrowserError, Capability, DialogResponse, TabId};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
 use tao::event_loop::{EventLoop, EventLoopBuilder, EventLoopProxy};
-use wry::WebView;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+};
+use wry::{WebView, WebViewExtWindows};
 
 use crate::protocol::{ReplyTx, WryUserEvent};
 
@@ -44,8 +47,26 @@ pub(crate) fn default_user_agent() -> Option<&'static str> {
 /// default, so this is currently a no-op.
 pub(crate) fn configure_webview(_webview: &WebView) {}
 
-/// Brings a child `WebView` to the front of its container (unverified stub on Windows).
-pub(crate) fn bring_webview_to_front(_webview: &WebView) {}
+/// Brings a child `WebView` to the front of its parent container using Win32
+/// `SetWindowPos` with `HWND_TOP` (unverified on a Windows host).
+///
+/// Must be called on the main/event-loop thread.
+pub(crate) fn bring_webview_to_front(webview: &WebView) {
+    let hwnd = webview.hwnd();
+    unsafe {
+        if let Err(err) = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        ) {
+            tracing::warn!("SetWindowPos(HWND_TOP) failed: {err}");
+        }
+    }
+}
 
 /// Captures a screenshot from a Windows `WebView2` `WebView`.
 ///
