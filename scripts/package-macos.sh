@@ -49,8 +49,34 @@ plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
 plutil -lint "$ENTITLEMENTS_SRC" >/dev/null
 
 if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
-    codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY" "$APP_BUNDLE"
+    SIGN_ARGS=(--force --deep --options runtime --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY")
+    if [[ "$MACOS_SIGN_IDENTITY" != "-" ]]; then
+        SIGN_ARGS+=(--timestamp)
+    fi
+    codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE"
+    codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
     echo "Built and signed: $APP_BUNDLE (identity: $MACOS_SIGN_IDENTITY)"
 else
     echo "Built unsigned bundle: $APP_BUNDLE (signing/notarization not performed)"
+fi
+
+if [[ "${CREATE_DMG:-0}" == "1" || -n "${DMG_PATH:-}" ]]; then
+    DMG_OUT="${DMG_PATH:-$OUT_DIR/Brwsr.dmg}"
+    mkdir -p "$(dirname "$DMG_OUT")"
+    DMG_STAGING="$(mktemp -d)"
+    trap 'rm -rf "$DMG_STAGING"' EXIT
+
+    ditto "$APP_BUNDLE" "$DMG_STAGING/$APP_NAME"
+    ln -s /Applications "$DMG_STAGING/Applications"
+
+    rm -f "$DMG_OUT"
+    hdiutil create -volname "Brwsr" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT" >/dev/null
+
+    if [[ -n "${MACOS_SIGN_IDENTITY:-}" && "$MACOS_SIGN_IDENTITY" != "-" ]]; then
+        codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$DMG_OUT"
+        codesign --verify --verbose=2 "$DMG_OUT"
+        echo "Created and signed DMG: $DMG_OUT"
+    else
+        echo "Created unsigned DMG: $DMG_OUT"
+    fi
 fi

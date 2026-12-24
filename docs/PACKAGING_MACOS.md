@@ -61,45 +61,49 @@ To provision the optional local transcription model (`ggml-large-v3-turbo-q5_0.b
 ## 5. Code Signing & Notarization
 
 > [!NOTE]
-> **Status on this build:** Code signing and Apple notarization were **not performed** for this RC slice because no Apple Developer ID certificate or App Store Connect API credentials are configured on the dev machine. The local bundle is an unsigned release build.
+> **Status on local dev builds:** Local builds default to unsigned unless `MACOS_SIGN_IDENTITY` is set. For local testing of Hardened Runtime + entitlements without an Apple Developer ID certificate, use ad-hoc signing (`MACOS_SIGN_IDENTITY="-"`).
 
-For distribution outside the local dev machine, perform the following steps with a valid **Developer ID Application** certificate and notarization profile:
+### Local Ad-Hoc Signing (Dev Testing Only)
 
-1. **Build and sign with Hardened Runtime:**
+```bash
+MACOS_SIGN_IDENTITY="-" ./scripts/package-macos.sh
+```
+
+### Distribution Signing & Notarization (`.dmg`)
+
+For distribution outside the local dev machine, perform the following steps with a valid **Developer ID Application** certificate and App Store Connect API key (or `notarytool` keychain profile):
+
+1. **Build, sign, and create a signed `.dmg`:**
 
    ```bash
    MACOS_SIGN_IDENTITY="Developer ID Application: <Org Name> (<TEAM_ID>)" \
+     CREATE_DMG=1 \
      ./scripts/package-macos.sh
    ```
 
-   (`scripts/package-macos.sh` runs `codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY"` when `MACOS_SIGN_IDENTITY` is set, applying `crates/app/macos/entitlements.plist`.)
+   (`scripts/package-macos.sh` signs `Brwsr.app` with `--options runtime --timestamp --entitlements crates/app/macos/entitlements.plist`, verifies the signature with `codesign --verify --deep --strict`, builds `Brwsr.dmg` with an `Applications` symlink, and signs the `.dmg`.)
 
-2. **Verify signature:**
-
-   ```bash
-   codesign --verify --deep --strict --verbose=2 \
-     target/release/bundle/macos/Brwsr.app
-   ```
-
-3. **Archive for notarization:**
-
-   ```bash
-   ditto -c -k --keepParent \
-     target/release/bundle/macos/Brwsr.app \
-     target/release/bundle/macos/Brwsr.zip
-   ```
-
-4. **Submit to Apple Notary Service and staple:**
+2. **Submit `.dmg` to Apple Notary Service and staple:**
 
    ```bash
    xcrun notarytool submit \
-     target/release/bundle/macos/Brwsr.zip \
+     target/release/bundle/macos/Brwsr.dmg \
      --keychain-profile "<notarytool-profile>" \
      --wait
-   xcrun stapler staple target/release/bundle/macos/Brwsr.app
-   spctl --assess --type execute --verbose=2 \
-     target/release/bundle/macos/Brwsr.app
+   xcrun stapler staple target/release/bundle/macos/Brwsr.dmg
+   xcrun stapler validate target/release/bundle/macos/Brwsr.dmg
    ```
+
+### CI/CD Release Pipeline (`.github/workflows/release.yml`)
+
+The `macos-arm64` job in `.github/workflows/release.yml` automatically signs and notarizes `brwsr-macos-arm64.dmg` when the following repository secrets are configured (and skips signing/notarization gracefully when absent):
+
+- `MACOS_CERTIFICATE_BASE64`: Base64-encoded `.p12` Developer ID Application certificate.
+- `MACOS_CERTIFICATE_PWD`: Password for the `.p12` file.
+- `MACOS_SIGN_IDENTITY`: Signing identity string (e.g., `Developer ID Application: <Org Name> (<TEAM_ID>)`).
+- `APPLE_API_KEY_BASE64`: Base64-encoded App Store Connect API `.p8` key.
+- `APPLE_API_KEY_ID`: App Store Connect API Key ID.
+- `APPLE_API_ISSUER_ID`: App Store Connect API Issuer ID.
 
 ## 6. Release Checklist Verification (DEVELOPMENT.md §7)
 
