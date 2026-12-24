@@ -7,9 +7,9 @@ use browser_domain::{
     DialogResponse, DocumentRevision, EngineCapabilities, OsRandom, RandomSource, TabId, UrlPolicy,
 };
 use page_bridge::{
-    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, DragRequest,
-    PressKeyRequest, RawSnapshot, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
-    WaitRequest,
+    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, BridgeWaitCondition,
+    DragRequest, PressKeyRequest, RawSnapshot, ScrollRequest, SelectRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
@@ -462,9 +462,42 @@ impl BrowserEngine for MockEngine {
     fn wait(
         &mut self,
         tab_id: TabId,
-        _request: &WaitRequest,
+        request: &WaitRequest,
     ) -> Result<ActionOutcome, BrowserError> {
-        self.mock_input_action(tab_id, false)
+        self.require(Capability::Input)?;
+        request.validate()?;
+        let tab = self.tab(tab_id)?;
+        let satisfied = match &request.condition {
+            BridgeWaitCondition::DomReady
+            | BridgeWaitCondition::NavigationComplete
+            | BridgeWaitCondition::NetworkIdle { .. } => !tab.loading,
+            BridgeWaitCondition::ElementVisible { element_id } => tab
+                .snapshot
+                .elements
+                .iter()
+                .find(|el| el.bridge_id == *element_id)
+                .is_some_and(|el| el.visible),
+            BridgeWaitCondition::ElementEnabled { element_id } => tab
+                .snapshot
+                .elements
+                .iter()
+                .find(|el| el.bridge_id == *element_id)
+                .is_some_and(|el| el.enabled),
+            BridgeWaitCondition::TextPresent { text } => mock_tab_contains_text(tab, text),
+            BridgeWaitCondition::TextGone { text } => !mock_tab_contains_text(tab, text),
+            BridgeWaitCondition::UrlMatches { pattern } => tab.current_url().contains(pattern),
+        };
+        if !satisfied {
+            return Err(BrowserError::Timeout {
+                operation: "wait".to_owned(),
+                timeout_ms: u64::from(request.timeout_ms),
+            });
+        }
+        Ok(ActionOutcome {
+            performed: true,
+            navigation_observed: false,
+            dom_changed: false,
+        })
     }
 
     fn capture_screenshot(
@@ -516,4 +549,14 @@ impl BrowserEngine for MockEngine {
         tab.last_dialog_response = Some(response.clone());
         Ok(())
     }
+}
+
+fn mock_tab_contains_text(tab: &MockTab, needle: &str) -> bool {
+    if tab.snapshot.title.contains(needle) {
+        return true;
+    }
+    tab.snapshot.elements.iter().any(|el| {
+        el.text.as_deref().is_some_and(|t| t.contains(needle))
+            || el.name.as_deref().is_some_and(|n| n.contains(needle))
+    })
 }

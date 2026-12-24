@@ -81,7 +81,10 @@
         registry: new Map(),
         postMessage: defaultPostMessage,
         initialized: false,
-        mutationPending: false
+        initializedAt: Date.now(),
+        mutationPending: false,
+        inFlightRequests: 0,
+        lastNetworkActivityAt: 0
     };
 
     var closedShadowHosts = typeof global.WeakSet === 'function' ? new global.WeakSet() : null;
@@ -107,6 +110,97 @@
     }
 
     installAttachShadowHook();
+
+    function onNetworkStart() {
+        state.inFlightRequests += 1;
+        state.lastNetworkActivityAt = Date.now();
+    }
+
+    function onNetworkFinish() {
+        if (state.inFlightRequests > 0) {
+            state.inFlightRequests -= 1;
+        }
+        state.lastNetworkActivityAt = Date.now();
+    }
+
+    function installNetworkCounter() {
+        if (typeof global.fetch === 'function' && !global.fetch.__agentBridgeWrapped) {
+            var origFetch = global.fetch;
+            var wrappedFetch = function fetch() {
+                onNetworkStart();
+                var settled = false;
+                var finish = function () {
+                    if (!settled) {
+                        settled = true;
+                        onNetworkFinish();
+                    }
+                };
+                try {
+                    var promise = origFetch.apply(this, arguments);
+                    if (promise && typeof promise.then === 'function') {
+                        return promise.then(
+                            function (res) {
+                                finish();
+                                return res;
+                            },
+                            function (err) {
+                                finish();
+                                throw err;
+                            }
+                        );
+                    }
+                    finish();
+                    return promise;
+                } catch (err) {
+                    finish();
+                    throw err;
+                }
+            };
+            wrappedFetch.__agentBridgeWrapped = true;
+            global.fetch = wrappedFetch;
+        }
+
+        if (typeof global.XMLHttpRequest === 'function' && global.XMLHttpRequest.prototype) {
+            var xhrProto = global.XMLHttpRequest.prototype;
+            var origSend = xhrProto.send;
+            if (typeof origSend === 'function' && !origSend.__agentBridgeWrapped) {
+                var wrappedSend = function send() {
+                    var xhr = this;
+                    var active = true;
+                    var finish = function () {
+                        if (!active) {
+                            return;
+                        }
+                        active = false;
+                        if (typeof xhr.removeEventListener === 'function') {
+                            xhr.removeEventListener('loadend', finish);
+                            xhr.removeEventListener('error', finish);
+                            xhr.removeEventListener('abort', finish);
+                            xhr.removeEventListener('timeout', finish);
+                        }
+                        onNetworkFinish();
+                    };
+                    onNetworkStart();
+                    if (typeof xhr.addEventListener === 'function') {
+                        xhr.addEventListener('loadend', finish);
+                        xhr.addEventListener('error', finish);
+                        xhr.addEventListener('abort', finish);
+                        xhr.addEventListener('timeout', finish);
+                    }
+                    try {
+                        return origSend.apply(this, arguments);
+                    } catch (err) {
+                        finish();
+                        throw err;
+                    }
+                };
+                wrappedSend.__agentBridgeWrapped = true;
+                xhrProto.send = wrappedSend;
+            }
+        }
+    }
+
+    installNetworkCounter();
 
     function pushWarningOnce(warnings, message) {
         for (var i = 0; i < warnings.length; i++) {

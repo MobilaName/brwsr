@@ -44,7 +44,7 @@ pub(crate) fn validate_scroll_request(request: &ScrollRequest) -> Result<(), Bro
 }
 
 pub(crate) fn validate_wait_request(request: &WaitRequest) -> Result<(), BrowserError> {
-    validate_bounded_u32("wait timeout_ms", request.timeout_ms, MAX_WAIT_TIMEOUT_MS)
+    request.validate()
 }
 
 /// Thread-safe handle to the `wry` backend running on the `tao` event loop.

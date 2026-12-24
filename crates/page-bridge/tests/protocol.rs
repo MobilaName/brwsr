@@ -4,7 +4,9 @@ use page_bridge::{
     BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
     BridgeWaitCondition, ClickRequest, DragRequest, HoverRequest, KeyModifier, PressKeyRequest,
     RawBridgeElement, RawSnapshot, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
-    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION, MAX_DRAG_DELTA,
+    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION, DEFAULT_NETWORK_IDLE_MS, MAX_DRAG_DELTA,
+    MAX_NETWORK_IDLE_MS, MAX_WAIT_TEXT_LEN, MAX_WAIT_TIMEOUT_MS, MAX_WAIT_URL_PATTERN_LEN,
+    MIN_NETWORK_IDLE_MS,
 };
 
 #[test]
@@ -282,7 +284,7 @@ fn rejects_malformed_versions_unknown_fields_and_invalid_payloads() {
         r#"{"version":1,"payload":{"kind":"privileged_eval","code":"alert(1)"}}"#,
         r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"eval","script":"1+1"}}}"#,
         r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"scroll","direction":"diagonal","amount":10}}}"#,
-        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"wait","condition":{"condition":"network_idle"},"timeout_ms":100}}}"#,
+        r#"{"version":1,"payload":{"kind":"request","request_id":"r1","revision":1,"op":{"op":"wait","condition":{"condition":"unknown_condition"},"timeout_ms":100}}}"#,
         r#"{"version":1,"payload":{"kind":"response","request_id":"r1","revision":1,"result":{"status":"error","code":"unknown_code","message":"oops"}}}"#,
     ];
 
@@ -459,6 +461,143 @@ fn drag_request_round_trips_and_validates_target_or_bounded_delta(
             return Err("expected validation failure".into());
         };
         assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn wait_conditions_round_trip_redact_debug_and_validate_bounds(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cases = [
+        BridgeWaitCondition::TextPresent {
+            text: "SecretLoadingText".to_string(),
+        },
+        BridgeWaitCondition::TextGone {
+            text: "SecretSpinnerText".to_string(),
+        },
+        BridgeWaitCondition::UrlMatches {
+            pattern: "/secret/callback".to_string(),
+        },
+        BridgeWaitCondition::ElementEnabled {
+            element_id: "b_submit".to_string(),
+        },
+        BridgeWaitCondition::NetworkIdle {
+            idle_ms: DEFAULT_NETWORK_IDLE_MS,
+        },
+    ];
+
+    for (idx, condition) in cases.into_iter().enumerate() {
+        let req = WaitRequest {
+            condition,
+            timeout_ms: 5000,
+        };
+        req.validate()?;
+        let msg = BridgeMessage::request(BridgeRequest {
+            request_id: format!("req_wait_{idx}"),
+            revision: DocumentRevision::first(),
+            op: BridgeOp::Wait(req),
+        });
+        let debug_str = format!("{msg:?}");
+        assert!(!debug_str.contains("SecretLoadingText"));
+        assert!(!debug_str.contains("SecretSpinnerText"));
+        assert!(!debug_str.contains("/secret/callback"));
+
+        let json = msg.to_json()?;
+        let decoded = BridgeMessage::from_json(&json)?;
+        assert_eq!(decoded, msg);
+    }
+
+    // network_idle defaults idle_ms to 500 when omitted in JSON
+    let default_idle_json = r#"{"version":1,"payload":{"kind":"request","request_id":"req_idle","revision":1,"op":{"op":"wait","condition":{"condition":"network_idle"},"timeout_ms":2000}}}"#;
+    let decoded_idle = BridgeMessage::from_json(default_idle_json)?;
+    assert_eq!(
+        decoded_idle,
+        BridgeMessage::request(BridgeRequest {
+            request_id: "req_idle".to_string(),
+            revision: DocumentRevision::first(),
+            op: BridgeOp::Wait(WaitRequest {
+                condition: BridgeWaitCondition::NetworkIdle {
+                    idle_ms: DEFAULT_NETWORK_IDLE_MS,
+                },
+                timeout_ms: 2000,
+            }),
+        })
+    );
+
+    // Invalid bounds
+    let invalid_arg_cases = [
+        WaitRequest {
+            condition: BridgeWaitCondition::DomReady,
+            timeout_ms: 0,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::TextPresent {
+                text: "   ".to_string(),
+            },
+            timeout_ms: 1000,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::TextGone {
+                text: String::new(),
+            },
+            timeout_ms: 1000,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::UrlMatches {
+                pattern: "  ".to_string(),
+            },
+            timeout_ms: 1000,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::ElementEnabled {
+                element_id: String::new(),
+            },
+            timeout_ms: 1000,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::NetworkIdle {
+                idle_ms: MIN_NETWORK_IDLE_MS - 1,
+            },
+            timeout_ms: 1000,
+        },
+    ];
+    for req in invalid_arg_cases {
+        let Err(err) = req.validate() else {
+            return Err("expected validation failure".into());
+        };
+        assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+    }
+
+    let resource_limit_cases = [
+        WaitRequest {
+            condition: BridgeWaitCondition::DomReady,
+            timeout_ms: MAX_WAIT_TIMEOUT_MS + 1,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::TextPresent {
+                text: "a".repeat(MAX_WAIT_TEXT_LEN + 1),
+            },
+            timeout_ms: 1000,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::UrlMatches {
+                pattern: "a".repeat(MAX_WAIT_URL_PATTERN_LEN + 1),
+            },
+            timeout_ms: 1000,
+        },
+        WaitRequest {
+            condition: BridgeWaitCondition::NetworkIdle {
+                idle_ms: MAX_NETWORK_IDLE_MS + 1,
+            },
+            timeout_ms: 1000,
+        },
+    ];
+    for req in resource_limit_cases {
+        let Err(err) = req.validate() else {
+            return Err("expected resource limit failure".into());
+        };
+        assert_eq!(err.error_code(), "RESOURCE_LIMIT");
     }
 
     Ok(())

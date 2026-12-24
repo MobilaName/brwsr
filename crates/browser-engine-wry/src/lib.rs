@@ -316,6 +316,9 @@ where
                             WryUserEvent::PollWait { wait_id } => {
                                 state.poll_wait(wait_id);
                             }
+                            WryUserEvent::WakeWaits { tab_id } => {
+                                state.wake_waits_for_tab(tab_id);
+                            }
                             WryUserEvent::WaitCheckResult { wait_id, result } => {
                                 state.handle_wait_check_result(wait_id, result);
                             }

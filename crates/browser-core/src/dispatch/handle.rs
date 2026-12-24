@@ -730,12 +730,12 @@ impl BrowserHandle {
         .await
     }
 
-    /// Waits for `element_id` to become visible in `tab_id`, resolving the opaque ID on the tab queue.
-    pub async fn wait_element_visible(
+    async fn wait_for_element(
         &self,
         tab_id: TabId,
         element_id: ElementId,
         timeout_ms: u32,
+        build_condition: impl FnOnce(String) -> BridgeWaitCondition,
     ) -> Result<ActionOutcome, BrowserError> {
         self.run_on_tab(tab_id, || async move {
             let bridge_id = {
@@ -753,14 +753,42 @@ impl BrowserHandle {
                 EngineCommand::Wait {
                     tab_id,
                     request: WaitRequest {
-                        condition: BridgeWaitCondition::ElementVisible {
-                            element_id: bridge_id,
-                        },
+                        condition: build_condition(bridge_id),
                         timeout_ms,
                     },
                 },
             )
             .await
+        })
+        .await
+    }
+
+    /// Waits for `element_id` to become visible in `tab_id`, resolving the opaque ID on the tab queue.
+    pub async fn wait_element_visible(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        timeout_ms: u32,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.wait_for_element(tab_id, element_id, timeout_ms, |bridge_id| {
+            BridgeWaitCondition::ElementVisible {
+                element_id: bridge_id,
+            }
+        })
+        .await
+    }
+
+    /// Waits for `element_id` to become enabled in `tab_id`, resolving the opaque ID on the tab queue.
+    pub async fn wait_element_enabled(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        timeout_ms: u32,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.wait_for_element(tab_id, element_id, timeout_ms, |bridge_id| {
+            BridgeWaitCondition::ElementEnabled {
+                element_id: bridge_id,
+            }
         })
         .await
     }

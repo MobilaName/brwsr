@@ -12,12 +12,12 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
 1. **Check readiness & tabs**
    - Call `browser_status` to verify `ready: true` and inspect capabilities/platform.
    - Call `tabs_list` to find an existing `tab_id`, or `tabs_open` (`{ "url": "https://..." }`) to open one (`http`/`https` only by default).
-   - When comparing pages or keeping form state intact, open a second tab with `tabs_open` and switch via `tab_id` instead of navigating away. Close temporary tabs with `tabs_close` when done.
+   - When comparing pages or keeping form state intact, open a second tab with `tabs_open` and switch via `tab_id` instead of navigating away. Close temporary or unnecessary tabs with `tabs_close` when they are no longer needed.
 
 2. **Navigate and wait for stability**
    - Prefer `page_back` and `page_forward` over `page_navigate` when moving between previously visited pages—it reuses history state and is faster than cold-navigating by URL.
    - Use `page_navigate` or `page_reload` when you need a new URL or fresh load.
-   - Always wait before snapshotting instead of polling with `page_snapshot`: use `page_wait` with `condition` in `"dom_ready" | "navigation_complete" | "element_visible"` (`timeout_ms`: `1..=30000`, default `10000`; `element_id` required for `element_visible`).
+   - Always wait before snapshotting instead of polling with `page_snapshot`: use `page_wait` with `condition` in `"dom_ready" | "navigation_complete" | "element_visible" | "element_enabled" | "text_present" | "text_gone" | "url_matches" | "network_idle"` (`timeout_ms`: `1..=30000`, default `10000`; `element_id` required for `element_visible`/`element_enabled`; `text` required for `text_present`/`text_gone`; `pattern` required for `url_matches`; `idle_ms`: `100..=5000`, default `500` for `network_idle`).
 
 3. **Snapshot -> Act using `element_id` + `document_revision`**
    - Call `page_snapshot` (`tab_id`, `include_non_interactive: false` by default, `max_elements: 1..=2000`, default `500`).
@@ -51,6 +51,7 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
 
 ## Rules & Pitfalls
 
+- **Close unnecessary tabs:** Call `tabs_close` to close any tabs that are no longer needed once your task is done.
 - **Dismiss popups and cookie banners immediately:** Whenever a cookie-consent dialog, modal, or overlay popup appears, close or reject/accept it via `page_click` (then re-snapshot if the DOM changed) before interacting with the underlying page.
 - **Resolve native JS dialogs immediately:** If `tabs_list` (`pending_dialog`) or `page_snapshot` (`warnings`) reports a pending `alert`, `confirm`, `prompt`, or `beforeunload` dialog, call `page_dialog_respond` (`action: "accept" | "dismiss"`, optional `prompt_text`) before continuing.
 - **Never** fabricate `element_id`s or reuse them across navigations.

@@ -12,7 +12,9 @@ use credentials::service::{
     MAX_ALLOWED_DOMAINS, MAX_DOMAIN_LEN, MAX_LABEL_LEN, MAX_PASSWORD_LEN, MAX_TOTP_SECRET_LEN,
     MAX_USERNAME_LEN,
 };
-use page_bridge::MAX_DRAG_DELTA;
+use page_bridge::{
+    DEFAULT_NETWORK_IDLE_MS, MAX_DRAG_DELTA, MAX_NETWORK_IDLE_MS, MIN_NETWORK_IDLE_MS,
+};
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use transcription::{DEFAULT_READ_LIMIT, MAX_READ_LIMIT};
@@ -282,7 +284,7 @@ pub fn mvp_tools() -> Vec<Tool> {
         ),
         tool(
             "page_wait",
-            "Wait for a bounded page condition (navigation_complete, dom_ready, or element_visible).",
+            "Wait for a bounded page condition (navigation_complete, dom_ready, element_visible, element_enabled, text_present, text_gone, url_matches, or network_idle).",
             object_schema(
                 vec![
                     ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
@@ -290,14 +292,44 @@ pub fn mvp_tools() -> Vec<Tool> {
                         "condition",
                         enum_prop(
                             "Condition to wait for.",
-                            &["navigation_complete", "dom_ready", "element_visible"],
+                            &[
+                                "navigation_complete",
+                                "dom_ready",
+                                "element_visible",
+                                "element_enabled",
+                                "text_present",
+                                "text_gone",
+                                "url_matches",
+                                "network_idle",
+                            ],
                             None,
                         ),
                     ),
                     (
                         "element_id",
                         non_empty_string_prop(
-                            "Opaque element identifier, required when condition is element_visible.",
+                            "Opaque element identifier, required when condition is element_visible or element_enabled.",
+                        ),
+                    ),
+                    (
+                        "text",
+                        non_empty_string_prop(
+                            "Target text, required when condition is text_present or text_gone.",
+                        ),
+                    ),
+                    (
+                        "pattern",
+                        non_empty_string_prop(
+                            "URL substring or prefix pattern, required when condition is url_matches.",
+                        ),
+                    ),
+                    (
+                        "idle_ms",
+                        int_prop(
+                            "Quiet period in milliseconds with zero in-flight fetch/XHR requests when condition is network_idle.",
+                            u64::from(MIN_NETWORK_IDLE_MS),
+                            Some(u64::from(MAX_NETWORK_IDLE_MS)),
+                            Some(u64::from(DEFAULT_NETWORK_IDLE_MS)),
                         ),
                     ),
                     (

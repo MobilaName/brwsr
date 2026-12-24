@@ -298,10 +298,15 @@ pub(crate) fn check_wait_condition_async(
         op: BridgeOp::Wait(request.clone()),
     };
     let sync_rev = match request.condition {
-        BridgeWaitCondition::DomReady | BridgeWaitCondition::NavigationComplete => {
-            Some(tab_revision)
+        BridgeWaitCondition::ElementVisible { .. } | BridgeWaitCondition::ElementEnabled { .. } => {
+            None
         }
-        BridgeWaitCondition::ElementVisible { .. } => None,
+        BridgeWaitCondition::DomReady
+        | BridgeWaitCondition::NavigationComplete
+        | BridgeWaitCondition::TextPresent { .. }
+        | BridgeWaitCondition::TextGone { .. }
+        | BridgeWaitCondition::UrlMatches { .. }
+        | BridgeWaitCondition::NetworkIdle { .. } => Some(tab_revision),
     };
     let script = match build_bridge_script(sync_rev, &bridge_req) {
         Ok(script) => script,

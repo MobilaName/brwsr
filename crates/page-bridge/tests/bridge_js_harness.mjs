@@ -1502,6 +1502,223 @@ const staleFrameWaitRaw = bridge.handleRequest({
 });
 assert.equal(JSON.parse(staleFrameWaitRaw).payload.result.code, 'timeout');
 
+// --- Task 8: Extended page_wait conditions + fetch/XHR in-flight counter ---
+// 1. text_present & text_gone
+sandbox.document.body.textContent = 'Loading spinner...';
+const textPresentFail = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_text_present_fail',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'text_present', text: 'Dashboard Ready' }, timeout_ms: 10 },
+    },
+}));
+assert.equal(textPresentFail.payload.result.code, 'timeout');
+
+const textGoneFail = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_text_gone_fail',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'text_gone', text: 'Loading spinner...' }, timeout_ms: 10 },
+    },
+}));
+assert.equal(textGoneFail.payload.result.code, 'timeout');
+
+sandbox.document.body.textContent = 'Dashboard Ready';
+const textPresentOk = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_text_present_ok',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'text_present', text: 'Dashboard Ready' }, timeout_ms: 10 },
+    },
+}));
+assert.equal(textPresentOk.payload.result.performed, true);
+
+const textGoneOk = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_text_gone_ok',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'text_gone', text: 'Loading spinner...' }, timeout_ms: 10 },
+    },
+}));
+assert.equal(textGoneOk.payload.result.performed, true);
+
+// 2. url_matches (substring/prefix)
+const urlFail = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_url_fail',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'url_matches', pattern: '/dashboard' }, timeout_ms: 10 },
+    },
+}));
+assert.equal(urlFail.payload.result.code, 'timeout');
+
+sandbox.location.href = 'https://checkout.example.test/dashboard?tab=1';
+const urlOk = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_url_ok',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'url_matches', pattern: '/dashboard' }, timeout_ms: 10 },
+    },
+}));
+assert.equal(urlOk.payload.result.performed, true);
+
+// 3. element_enabled
+const waitDisabledBtn = createElement('button', { id: 'btn-en' }, { textContent: 'Submit', disabled: true });
+sandbox.document.body.appendChild(waitDisabledBtn);
+const snapForEnabled = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_snap_enabled',
+        revision: 2,
+        op: { op: 'snapshot', include_non_interactive: false, max_elements: 200, max_text_len: 200, max_depth: 16 },
+    },
+})).payload.result;
+const enabledTarget = snapForEnabled.elements.find((e) => e.name === 'Submit');
+assert.ok(enabledTarget);
+
+const enabledFail = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_el_enabled_fail',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'element_enabled', element_id: enabledTarget.bridge_id }, timeout_ms: 10 },
+    },
+}));
+assert.equal(enabledFail.payload.result.code, 'timeout');
+
+waitDisabledBtn.disabled = false;
+const enabledOk = JSON.parse(bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_el_enabled_ok',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'element_enabled', element_id: enabledTarget.bridge_id }, timeout_ms: 10 },
+    },
+}));
+assert.equal(enabledOk.payload.result.performed, true);
+
+// 4. fetch & XMLHttpRequest in-flight counter + network_idle
+assert.equal(typeof bridge.getNetworkState, 'function');
+assert.equal(bridge.getNetworkState().in_flight, 0);
+
+// Test fetch counter (pending -> resolve) without reading body/headers
+let resolveFetch;
+let bodyRead = false;
+const netSandbox = {
+    document: { readyState: 'complete', body: createElement('body', {}, {}), URL: 'https://net.test/' },
+    location: { href: 'https://net.test/' },
+    Date: { now: () => fakeNow },
+    fetch: () => new Promise((res) => { resolveFetch = res; }),
+    XMLHttpRequest: class FakeXHR {
+        constructor() { this._listeners = {}; }
+        addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
+        removeEventListener(type, fn) {
+            this._listeners[type] = (this._listeners[type] || []).filter((f) => f !== fn);
+        }
+        send() {}
+        _emit(type) { for (const fn of (this._listeners[type] || [])) fn(); }
+    },
+    ipc: { postMessage() {} },
+};
+let fakeNow = 1000;
+vm.runInNewContext(bridgeSource, netSandbox);
+const netBridge = netSandbox.__agentBridge;
+netBridge.init({ revision: 1 });
+assert.equal(netBridge.getNetworkState().in_flight, 0);
+
+// At t=1000 (just initialized), network_idle(500) is not yet satisfied
+const idleEarly = JSON.parse(netBridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_idle_early',
+        revision: 1,
+        op: { op: 'wait', condition: { condition: 'network_idle', idle_ms: 500 }, timeout_ms: 100 },
+    },
+}));
+assert.equal(idleEarly.payload.result.code, 'timeout');
+
+// Advance t=1600 -> satisfied
+fakeNow = 1600;
+const idleOk1 = JSON.parse(netBridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_idle_ok1',
+        revision: 1,
+        op: { op: 'wait', condition: { condition: 'network_idle', idle_ms: 500 }, timeout_ms: 100 },
+    },
+}));
+assert.equal(idleOk1.payload.result.performed, true);
+
+// Start fetch + XHR -> in_flight == 2
+const fetchPromise = netSandbox.fetch('https://net.test/api', { headers: { Authorization: 'Bearer secret' } });
+assert.equal(netBridge.getNetworkState().in_flight, 1);
+const xhr = new netSandbox.XMLHttpRequest();
+xhr.send('secret-body');
+assert.equal(netBridge.getNetworkState().in_flight, 2);
+
+const idleBusy = JSON.parse(netBridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_idle_busy',
+        revision: 1,
+        op: { op: 'wait', condition: { condition: 'network_idle', idle_ms: 500 }, timeout_ms: 100 },
+    },
+}));
+assert.equal(idleBusy.payload.result.code, 'timeout');
+
+fakeNow = 2000;
+resolveFetch({ get body() { bodyRead = true; return null; }, get headers() { bodyRead = true; return {}; } });
+await fetchPromise;
+assert.equal(bodyRead, false, 'fetch wrapper must not read response body or headers');
+assert.equal(netBridge.getNetworkState().in_flight, 1);
+
+xhr._emit('loadend');
+assert.equal(netBridge.getNetworkState().in_flight, 0);
+
+// Just finished at t=2000, so at t=2200 (< 500ms) still not idle
+fakeNow = 2200;
+const idleCooldown = JSON.parse(netBridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_idle_cooldown',
+        revision: 1,
+        op: { op: 'wait', condition: { condition: 'network_idle', idle_ms: 500 }, timeout_ms: 100 },
+    },
+}));
+assert.equal(idleCooldown.payload.result.code, 'timeout');
+
+// At t=2500 (>= 500ms) -> idle!
+fakeNow = 2500;
+const idleOk2 = JSON.parse(netBridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_idle_ok2',
+        revision: 1,
+        op: { op: 'wait', condition: { condition: 'network_idle', idle_ms: 500 }, timeout_ms: 100 },
+    },
+}));
+assert.equal(idleOk2.payload.result.performed, true);
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
 }
