@@ -1,5 +1,8 @@
 //! Brwsr desktop application entry point.
 
+// Avoid spawning a console window on Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 use app::lifecycle::{AppConfig, AppRuntime, WhisperDownloadCoordinator};
