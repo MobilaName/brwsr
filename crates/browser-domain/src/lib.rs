@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod capability;
+pub mod dialog;
 pub mod error;
 pub mod ids;
 pub mod limits;
@@ -15,6 +16,10 @@ pub mod snapshot_model;
 pub mod url_policy;
 
 pub use capability::{Capability, EngineCapabilities};
+pub use dialog::{
+    DialogAction, DialogInfo, DialogKind, DialogPolicy, DialogResponse,
+    MAX_DIALOG_DEFAULT_VALUE_LEN, MAX_DIALOG_MESSAGE_LEN,
+};
 pub use error::BrowserError;
 pub use ids::{ElementId, EntryId, ProfileId, TabId};
 pub use limits::{RequestLimits, ScreenshotLimits, SnapshotLimits};
