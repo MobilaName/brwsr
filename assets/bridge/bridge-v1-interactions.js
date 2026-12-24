@@ -117,6 +117,198 @@
         };
     }
 
+    var MAX_DRAG_DELTA = 4000;
+
+    function createDragDataTransfer() {
+        if (typeof global.DataTransfer !== 'function') {
+            return null;
+        }
+        try {
+            return new global.DataTransfer();
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    function dispatchPointerOrMouse(el, type, coords) {
+        if (!el || typeof el.dispatchEvent !== 'function') {
+            return;
+        }
+        var MouseCtor = typeof global.MouseEvent === 'function' ? global.MouseEvent : global.Event;
+        var isPointer = type.indexOf('pointer') === 0;
+        var Ctor = isPointer && typeof global.PointerEvent === 'function' ? global.PointerEvent : MouseCtor;
+        if (typeof Ctor !== 'function') {
+            return;
+        }
+        el.dispatchEvent(new Ctor(type, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            clientX: coords.x,
+            clientY: coords.y,
+            button: 0,
+            buttons: type === 'pointerup' || type === 'mouseup' ? 0 : 1,
+            view: global
+        }));
+    }
+
+    function dispatchDragEvent(el, type, coords, dataTransfer) {
+        if (!el || typeof el.dispatchEvent !== 'function') {
+            return;
+        }
+        var Ctor = typeof global.DragEvent === 'function'
+            ? global.DragEvent
+            : (typeof global.MouseEvent === 'function' ? global.MouseEvent : global.Event);
+        if (typeof Ctor !== 'function') {
+            return;
+        }
+        var init = {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            clientX: coords.x,
+            clientY: coords.y,
+            view: global
+        };
+        if (dataTransfer) {
+            init.dataTransfer = dataTransfer;
+        }
+        el.dispatchEvent(new Ctor(type, init));
+    }
+
+    function updateRangeSliderByDelta(el, dx, initialValue) {
+        if (getTagName(el) !== 'INPUT' || getInputType(el) !== 'range' || dx === 0) {
+            return false;
+        }
+        var rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        var width = rect && rect.width > 0 ? rect.width : 100;
+        var minAttr = getAttr(el, 'min');
+        var maxAttr = getAttr(el, 'max');
+        var min = minAttr !== null && minAttr !== '' && Number.isFinite(Number(minAttr)) ? Number(minAttr) : 0;
+        var max = maxAttr !== null && maxAttr !== '' && Number.isFinite(Number(maxAttr)) ? Number(maxAttr) : 100;
+        if (max <= min) {
+            return false;
+        }
+        var current = Number(initialValue !== undefined && initialValue !== null ? initialValue : el.value);
+        if (!Number.isFinite(current)) {
+            current = min + (max - min) / 2;
+        }
+        var next = current + (dx / width) * (max - min);
+        var stepAttr = getAttr(el, 'step');
+        var step = stepAttr !== null && stepAttr !== '' && stepAttr !== 'any' && Number(stepAttr) > 0
+            ? Number(stepAttr)
+            : 1;
+        next = min + Math.round((next - min) / step) * step;
+        next = Math.max(min, Math.min(max, next));
+        var nextStr = String(next);
+        if (String(el.value) === nextStr) {
+            return false;
+        }
+        el.value = nextStr;
+        dispatchInputEvents(el);
+        return true;
+    }
+
+    function validateDragParams(req) {
+        var hasTarget = typeof req.target_element_id === 'string' && req.target_element_id.length > 0;
+        if (req.target_element_id !== undefined && req.target_element_id !== null && !hasTarget) {
+            return { ok: false, message: 'target_element_id must be a non-empty string' };
+        }
+        var hasDeltaX = req.delta_x !== undefined && req.delta_x !== null;
+        var hasDeltaY = req.delta_y !== undefined && req.delta_y !== null;
+        var hasDelta = hasDeltaX || hasDeltaY;
+        if (hasTarget === hasDelta) {
+            return { ok: false, message: 'drag requires either target_element_id or delta_x/delta_y' };
+        }
+        var dx = hasDeltaX ? req.delta_x : 0;
+        var dy = hasDeltaY ? req.delta_y : 0;
+        if (typeof dx !== 'number' || !Number.isInteger(dx) || dx < -MAX_DRAG_DELTA || dx > MAX_DRAG_DELTA) {
+            return { ok: false, message: 'delta_x must be an integer between -4000 and 4000' };
+        }
+        if (typeof dy !== 'number' || !Number.isInteger(dy) || dy < -MAX_DRAG_DELTA || dy > MAX_DRAG_DELTA) {
+            return { ok: false, message: 'delta_y must be an integer between -4000 and 4000' };
+        }
+        return { ok: true, hasTarget: hasTarget, dx: dx, dy: dy };
+    }
+
+    function handleDrag(req) {
+        var params = validateDragParams(req);
+        if (!params.ok) {
+            return makeErrorResult('invalid_request', params.message);
+        }
+        var resolvedSource = resolveInteractableElement(req.source_element_id);
+        if (!resolvedSource.ok) {
+            return makeErrorResult(resolvedSource.code, resolvedSource.message);
+        }
+        var sourceEl = resolvedSource.element;
+        var targetEl = null;
+        if (params.hasTarget) {
+            var resolvedTarget = resolveElement(req.target_element_id);
+            if (!resolvedTarget.ok) {
+                return makeErrorResult(resolvedTarget.code, resolvedTarget.message);
+            }
+            targetEl = resolvedTarget.element;
+            if (!isVisible(targetEl)) {
+                return makeErrorResult('element_not_interactable', 'target element is not visible');
+            }
+        }
+        var doc = global.document;
+        var beforeUrl = currentUrl(doc);
+        if (typeof sourceEl.scrollIntoView === 'function') {
+            sourceEl.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+        var sourceCoords = hoverTargetCoords(sourceEl);
+        var targetCoords = params.hasTarget
+            ? hoverTargetCoords(targetEl)
+            : { x: sourceCoords.x + params.dx, y: sourceCoords.y + params.dy };
+        var dropTarget = params.hasTarget
+            ? targetEl
+            : ((doc && typeof doc.elementFromPoint === 'function'
+                ? doc.elementFromPoint(targetCoords.x, targetCoords.y)
+                : null) || sourceEl);
+
+        var observer = null;
+        var root = doc && (doc.body || doc.documentElement);
+        if (typeof global.MutationObserver === 'function' && root) {
+            observer = new global.MutationObserver(function () {});
+            observer.observe(root, { childList: true, subtree: true, attributes: true });
+        }
+
+        var initialSliderValue = getTagName(sourceEl) === 'INPUT' && getInputType(sourceEl) === 'range'
+            ? sourceEl.value
+            : null;
+        var dataTransfer = createDragDataTransfer();
+        dispatchPointerOrMouse(sourceEl, 'pointerdown', sourceCoords);
+        dispatchPointerOrMouse(sourceEl, 'mousedown', sourceCoords);
+        dispatchDragEvent(sourceEl, 'dragstart', sourceCoords, dataTransfer);
+        dispatchPointerOrMouse(dropTarget, 'pointermove', targetCoords);
+        dispatchPointerOrMouse(dropTarget, 'mousemove', targetCoords);
+        dispatchDragEvent(dropTarget, 'dragenter', targetCoords, dataTransfer);
+        dispatchDragEvent(dropTarget, 'dragover', targetCoords, dataTransfer);
+        dispatchDragEvent(dropTarget, 'drop', targetCoords, dataTransfer);
+        dispatchDragEvent(sourceEl, 'dragend', targetCoords, dataTransfer);
+        dispatchPointerOrMouse(dropTarget, 'pointerup', targetCoords);
+        dispatchPointerOrMouse(dropTarget, 'mouseup', targetCoords);
+
+        var sliderChanged = updateRangeSliderByDelta(sourceEl, targetCoords.x - sourceCoords.x, initialSliderValue);
+        var domChanged = sliderChanged;
+        if (observer) {
+            if (typeof observer.takeRecords === 'function' && observer.takeRecords().length > 0) {
+                domChanged = true;
+            }
+            if (typeof observer.disconnect === 'function') {
+                observer.disconnect();
+            }
+        }
+        var afterUrl = currentUrl(doc);
+        return {
+            status: 'action',
+            performed: true,
+            navigation_observed: beforeUrl !== afterUrl,
+            dom_changed: domChanged
+        };
+    }
+
     function handleType(req) {
         if (typeof req.text !== 'string') {
             return makeErrorResult('invalid_request', 'type text must be a string');
@@ -480,6 +672,8 @@
                 return handleClick(op);
             case 'hover':
                 return handleHover(op);
+            case 'drag':
+                return handleDrag(op);
             case 'type':
                 return handleType(op);
             case 'press_key':

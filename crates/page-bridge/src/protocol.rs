@@ -10,6 +10,9 @@ use thiserror::Error;
 /// Current wire protocol version for bridge messages.
 pub const BRIDGE_PROTOCOL_VERSION: u32 = 1;
 
+/// Maximum absolute pixel delta allowed for drag offsets (`-4000..=4000`).
+pub const MAX_DRAG_DELTA: i32 = 4_000;
+
 /// Errors produced when encoding or decoding bridge protocol messages.
 #[derive(Debug, Error)]
 pub enum BridgeError {
@@ -114,6 +117,8 @@ pub enum BridgeOp {
     Click(ClickRequest),
     /// Hover over an element identified by its bridge-local ID.
     Hover(HoverRequest),
+    /// Drag an element onto another element or by a bounded pixel offset.
+    Drag(DragRequest),
     /// Type text into an element identified by its bridge-local ID.
     Type(TypeRequest),
     /// Press a key or modifier chord on the focused element or a specified element.
@@ -154,6 +159,48 @@ pub struct ClickRequest {
 pub struct HoverRequest {
     /// Bridge-local element identifier from the current revision's snapshot.
     pub element_id: String,
+}
+
+/// Drag-and-drop interaction parameters.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DragRequest {
+    /// Bridge-local source element identifier from the current revision's snapshot.
+    pub source_element_id: String,
+    /// Optional bridge-local target element identifier to drop onto (mutually exclusive with `delta_x`/`delta_y`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_element_id: Option<String>,
+    /// Optional horizontal pixel offset from the source element's center (`-4000..=4000`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_x: Option<i32>,
+    /// Optional vertical pixel offset from the source element's center (`-4000..=4000`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_y: Option<i32>,
+}
+
+impl DragRequest {
+    /// Validates that either `target_element_id` or bounded `delta_x`/`delta_y` is provided.
+    pub fn validate(&self) -> Result<(), browser_domain::BrowserError> {
+        let has_target = self.target_element_id.is_some();
+        let has_delta = self.delta_x.is_some() || self.delta_y.is_some();
+        if has_target == has_delta {
+            return Err(browser_domain::BrowserError::InvalidArgument {
+                message: "drag requires either target_element_id or delta_x/delta_y".to_owned(),
+            });
+        }
+        for (name, val) in [("delta_x", self.delta_x), ("delta_y", self.delta_y)] {
+            if let Some(delta) = val {
+                if !(-MAX_DRAG_DELTA..=MAX_DRAG_DELTA).contains(&delta) {
+                    return Err(browser_domain::BrowserError::InvalidArgument {
+                        message: format!(
+                            "{name} must be between -{MAX_DRAG_DELTA} and {MAX_DRAG_DELTA}"
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Text input interaction parameters.
