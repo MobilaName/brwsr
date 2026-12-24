@@ -657,10 +657,6 @@ mod macos_e2e {
             .as_str()
             .expect("delayed frame btn id")
             .to_owned();
-        let nav_id = find_element(&snap, "Navigate Frame")["element_id"]
-            .as_str()
-            .expect("navigate frame id")
-            .to_owned();
 
         mcp.call_tool_ok(
             "page_type",
@@ -742,12 +738,17 @@ mod macos_e2e {
         let _nested = find_element(&after, "Nested Frame Clicked");
 
         // Navigate the iframe and verify old iframe handles are invalidated.
+        let after_rev = after["document_revision"].as_u64().expect("after revision");
+        let nav_id = find_element(&after, "Navigate Frame")["element_id"]
+            .as_str()
+            .expect("navigate frame id")
+            .to_owned();
         mcp.call_tool_ok(
             "page_click",
             json!({
                 "tab_id": tab_id,
                 "element_id": nav_id,
-                "expected_revision": rev,
+                "expected_revision": after_rev,
             }),
         )
         .await;
