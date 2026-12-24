@@ -77,6 +77,22 @@
         }
     }
 
+    function createDomMutationObserver(el, doc) {
+        if (typeof global.MutationObserver !== 'function') {
+            return null;
+        }
+        var rootNode = el && typeof el.getRootNode === 'function' ? el.getRootNode() : null;
+        var root = (rootNode && rootNode !== doc)
+            ? rootNode
+            : (doc && (doc.body || doc.documentElement));
+        if (!root) {
+            return null;
+        }
+        var observer = new global.MutationObserver(function () {});
+        observer.observe(root, { childList: true, subtree: true, attributes: true });
+        return observer;
+    }
+
     function handleHover(req) {
         var resolved = resolveElement(req.element_id);
         if (!resolved.ok) {
@@ -91,12 +107,7 @@
         if (typeof el.scrollIntoView === 'function') {
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
         }
-        var observer = null;
-        var root = doc && (doc.body || doc.documentElement);
-        if (typeof global.MutationObserver === 'function' && root) {
-            observer = new global.MutationObserver(function () {});
-            observer.observe(root, { childList: true, subtree: true, attributes: true });
-        }
+        var observer = createDomMutationObserver(el, doc);
         var coords = hoverTargetCoords(el);
         dispatchHoverEvents(el, coords);
         var domChanged = false;
@@ -267,12 +278,7 @@
                 ? doc.elementFromPoint(targetCoords.x, targetCoords.y)
                 : null) || sourceEl);
 
-        var observer = null;
-        var root = doc && (doc.body || doc.documentElement);
-        if (typeof global.MutationObserver === 'function' && root) {
-            observer = new global.MutationObserver(function () {});
-            observer.observe(root, { childList: true, subtree: true, attributes: true });
-        }
+        var observer = createDomMutationObserver(sourceEl, doc);
 
         var initialSliderValue = getTagName(sourceEl) === 'INPUT' && getInputType(sourceEl) === 'range'
             ? sourceEl.value
