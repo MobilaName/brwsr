@@ -4,7 +4,8 @@
 //! `browser-engine-wry`) to verify uniform trait semantics across backends.
 
 use browser_domain::{
-    BrowserError, Capability, DeterministicRandom, DocumentRevision, ScreenshotLimits, TabId,
+    BrowserError, Capability, DeterministicRandom, DialogAction, DialogResponse, DocumentRevision,
+    ScreenshotLimits, TabId,
 };
 use page_bridge::{
     BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition, ClickRequest, DragRequest,
@@ -51,6 +52,7 @@ pub fn assert_browser_engine_contract<E: BrowserEngine>(engine: &mut E) {
     assert_bridge_and_snapshot_contract(engine);
     assert_interactions_contract(engine);
     assert_screenshot_contract(engine);
+    assert_dialog_contract(engine);
 }
 
 /// Verifies tab creation, listing, focus switching, closing, and URL validation.
@@ -433,6 +435,39 @@ pub fn assert_screenshot_contract<E: BrowserEngine>(engine: &mut E) {
             engine.capture_screenshot(tab.tab_id, &ScreenshotOptions::default()),
             Err(BrowserError::UnsupportedCapability {
                 capability: Capability::Screenshot
+            })
+        );
+    }
+
+    assert!(engine.close_tab(tab.tab_id).is_ok());
+}
+
+/// Verifies `respond_dialog` capability gating and missing-tab / no-dialog errors.
+pub fn assert_dialog_contract<E: BrowserEngine>(engine: &mut E) {
+    let Ok(tab) = engine.create_tab(None) else {
+        unreachable!("create_tab should succeed");
+    };
+    let dismiss = DialogResponse {
+        action: DialogAction::Dismiss,
+        prompt_text: None,
+    };
+
+    if engine.capabilities().has(Capability::Dialogs) {
+        let unknown = missing_tab_id();
+        assert_eq!(
+            engine.respond_dialog(unknown, &dismiss),
+            Err(BrowserError::TabNotFound { tab_id: unknown })
+        );
+        let no_dialog = engine.respond_dialog(tab.tab_id, &dismiss);
+        assert!(matches!(
+            no_dialog,
+            Err(BrowserError::InvalidArgument { .. })
+        ));
+    } else {
+        assert_eq!(
+            engine.respond_dialog(tab.tab_id, &dismiss),
+            Err(BrowserError::UnsupportedCapability {
+                capability: Capability::Dialogs
             })
         );
     }

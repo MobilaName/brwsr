@@ -1,6 +1,6 @@
 //! The [`BrowserEngine`] trait (ARCHITECTURE.md §6).
 
-use browser_domain::{BrowserError, EngineCapabilities, TabId};
+use browser_domain::{BrowserError, DialogResponse, EngineCapabilities, TabId};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
     ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
@@ -118,4 +118,11 @@ pub trait BrowserEngine {
 
     /// Resizes the host browser window to the requested logical dimensions.
     fn resize_window(&mut self, width: u32, height: u32) -> Result<WindowSize, BrowserError>;
+
+    /// Resolves an active native JavaScript dialog on `tab_id`.
+    fn respond_dialog(
+        &mut self,
+        tab_id: TabId,
+        response: &DialogResponse,
+    ) -> Result<(), BrowserError>;
 }

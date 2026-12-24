@@ -2,19 +2,23 @@
 //!
 //! All functions in this module must be called on the main/event-loop thread.
 
-use std::ptr::NonNull;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ptr::{null_mut, NonNull};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use block2::RcBlock;
-use browser_domain::BrowserError;
+use block2::{DynBlock, RcBlock};
+use browser_domain::{BrowserError, DialogAction, DialogInfo, DialogKind, DialogResponse, TabId};
 use browser_engine::{ScreenshotData, ScreenshotFormat, ScreenshotOptions};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventMask,
     NSEventModifierFlags, NSImage, NSMenu, NSMenuItem,
 };
-use objc2_foundation::{NSDictionary, NSError, NSObject, NSString};
+use objc2_foundation::{NSDictionary, NSError, NSObject, NSObjectProtocol, NSString};
+use objc2_web_kit::{WKFrameInfo, WKUIDelegate, WKWebView};
 use tao::event_loop::{EventLoopBuilder, EventLoopProxy};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use wry::{WebView, WebViewExtMacOS};
@@ -560,4 +564,220 @@ fn add_shortcut_item(
         item.setTarget(Some(target));
     }
     menu.addItem(&item);
+}
+
+enum NativeDialogResponder {
+    Alert(Option<RcBlock<dyn Fn()>>),
+    Confirm(Option<RcBlock<dyn Fn(Bool)>>),
+    Prompt(Option<RcBlock<dyn Fn(*mut NSString)>>),
+}
+
+impl NativeDialogResponder {
+    fn resolve(mut self, response: &DialogResponse) {
+        self.call_and_clear(response);
+    }
+
+    fn call_and_clear(&mut self, response: &DialogResponse) {
+        let accepted = response.action == DialogAction::Accept;
+        match self {
+            Self::Alert(slot) => {
+                if let Some(block) = slot.take() {
+                    block.call(());
+                }
+            }
+            Self::Confirm(slot) => {
+                if let Some(block) = slot.take() {
+                    block.call((Bool::new(accepted),));
+                }
+            }
+            Self::Prompt(slot) => {
+                if let Some(block) = slot.take() {
+                    if accepted {
+                        let ns = NSString::from_str(response.prompt_text.as_deref().unwrap_or(""));
+                        block.call((Retained::as_ptr(&ns) as *mut NSString,));
+                    } else {
+                        block.call((null_mut(),));
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Drop for NativeDialogResponder {
+    fn drop(&mut self) {
+        // WebKit throws NSInternalInconsistencyException if a completion handler
+        // is deallocated without being invoked.
+        self.call_and_clear(&DialogResponse {
+            action: DialogAction::Dismiss,
+            prompt_text: None,
+        });
+    }
+}
+
+static NEXT_DIALOG_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static PENDING_DIALOG_RESPONDERS: RefCell<HashMap<u64, NativeDialogResponder>> =
+        RefCell::new(HashMap::new());
+}
+
+fn enqueue_dialog(
+    proxy: &EventLoopProxy<WryUserEvent>,
+    tab_id: TabId,
+    dialog: DialogInfo,
+    responder: NativeDialogResponder,
+) {
+    let dialog_id = NEXT_DIALOG_ID.fetch_add(1, Ordering::Relaxed);
+    PENDING_DIALOG_RESPONDERS.with(|map| {
+        map.borrow_mut().insert(dialog_id, responder);
+    });
+    if proxy
+        .send_event(WryUserEvent::DialogOpened {
+            tab_id,
+            dialog,
+            dialog_id,
+        })
+        .is_err()
+    {
+        // Event loop is closed; drop immediately so the WebKit completion handler is invoked.
+        PENDING_DIALOG_RESPONDERS.with(|map| {
+            map.borrow_mut().remove(&dialog_id);
+        });
+    }
+}
+
+/// Resolves (or dismisses) a pending macOS `WKUIDelegate` dialog completion handler
+/// on the main/event-loop thread.
+pub(crate) fn resolve_dialog(dialog_id: u64, response: &DialogResponse) {
+    let responder = PENDING_DIALOG_RESPONDERS.with(|map| map.borrow_mut().remove(&dialog_id));
+    if let Some(responder) = responder {
+        responder.resolve(response);
+    }
+}
+
+pub(crate) struct BrwsrUIDelegateIvars {
+    tab_id: TabId,
+    proxy: EventLoopProxy<WryUserEvent>,
+    inner: Option<Retained<ProtocolObject<dyn WKUIDelegate>>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = BrwsrUIDelegateIvars]
+    pub(crate) struct BrwsrUIDelegate;
+
+    unsafe impl NSObjectProtocol for BrwsrUIDelegate {
+        #[unsafe(method(respondsToSelector:))]
+        unsafe fn responds_to_selector(&self, a_selector: Sel) -> Bool {
+            let super_responds: bool =
+                unsafe { msg_send![super(self), respondsToSelector: a_selector] };
+            if super_responds {
+                return Bool::YES;
+            }
+            if let Some(ref inner) = self.ivars().inner {
+                let inner_responds: bool =
+                    unsafe { msg_send![&**inner, respondsToSelector: a_selector] };
+                return Bool::new(inner_responds);
+            }
+            Bool::NO
+        }
+    }
+
+    impl BrwsrUIDelegate {
+        #[unsafe(method(forwardingTargetForSelector:))]
+        unsafe fn forwarding_target_for_selector(&self, a_selector: Sel) -> *mut AnyObject {
+            if let Some(ref inner) = self.ivars().inner {
+                let inner_responds: bool =
+                    unsafe { msg_send![&**inner, respondsToSelector: a_selector] };
+                if inner_responds {
+                    return Retained::as_ptr(inner) as *mut AnyObject;
+                }
+            }
+            null_mut()
+        }
+    }
+
+    unsafe impl WKUIDelegate for BrwsrUIDelegate {
+        #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+        unsafe fn run_js_alert(
+            &self,
+            _web_view: &WKWebView,
+            message: &NSString,
+            _frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn()>,
+        ) {
+            let dialog = DialogInfo::new(DialogKind::Alert, message.to_string(), None);
+            let responder = NativeDialogResponder::Alert(Some(completion_handler.copy()));
+            enqueue_dialog(&self.ivars().proxy, self.ivars().tab_id, dialog, responder);
+        }
+
+        #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+        unsafe fn run_js_confirm(
+            &self,
+            _web_view: &WKWebView,
+            message: &NSString,
+            _frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn(Bool)>,
+        ) {
+            let dialog = DialogInfo::new(DialogKind::Confirm, message.to_string(), None);
+            let responder = NativeDialogResponder::Confirm(Some(completion_handler.copy()));
+            enqueue_dialog(&self.ivars().proxy, self.ivars().tab_id, dialog, responder);
+        }
+
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        unsafe fn run_js_prompt(
+            &self,
+            _web_view: &WKWebView,
+            prompt: &NSString,
+            default_text: Option<&NSString>,
+            _frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn(*mut NSString)>,
+        ) {
+            let dialog = DialogInfo::new(
+                DialogKind::Prompt,
+                prompt.to_string(),
+                default_text.map(|s| s.to_string()),
+            );
+            let responder = NativeDialogResponder::Prompt(Some(completion_handler.copy()));
+            enqueue_dialog(&self.ivars().proxy, self.ivars().tab_id, dialog, responder);
+        }
+    }
+);
+
+impl BrwsrUIDelegate {
+    fn new(
+        mtm: MainThreadMarker,
+        tab_id: TabId,
+        proxy: EventLoopProxy<WryUserEvent>,
+        inner: Option<Retained<ProtocolObject<dyn WKUIDelegate>>>,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(BrwsrUIDelegateIvars {
+            tab_id,
+            proxy,
+            inner,
+        });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Retains the `WKUIDelegate` wrapper for the lifetime of a `WryTab`.
+pub(crate) type DialogDelegateGuard = Retained<BrwsrUIDelegate>;
+
+/// Installs a non-blocking `WKUIDelegate` wrapper on `webview` to intercept
+/// `alert()`, `confirm()`, `prompt()`, and `beforeunload` dialogs.
+pub(crate) fn install_dialog_delegate(
+    webview: &WebView,
+    tab_id: TabId,
+    proxy: EventLoopProxy<WryUserEvent>,
+) -> Option<DialogDelegateGuard> {
+    let mtm = MainThreadMarker::new()?;
+    let wk = webview.webview();
+    let inner = unsafe { wk.UIDelegate() };
+    let delegate = BrwsrUIDelegate::new(mtm, tab_id, proxy, inner);
+    unsafe {
+        wk.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    }
+    Some(delegate)
 }

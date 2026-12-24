@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use browser_domain::{BrowserError, Capability, EngineCapabilities, TabId};
+use browser_domain::{BrowserError, Capability, DialogResponse, EngineCapabilities, TabId};
 use browser_engine::{
     validate_window_size, BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData,
     ScreenshotOptions, SelectRequest, TabState, WindowSize,
@@ -412,6 +412,22 @@ impl BrowserEngine for WryEngine {
             }
         })
     }
+
+    fn respond_dialog(
+        &mut self,
+        tab_id: TabId,
+        response: &DialogResponse,
+    ) -> Result<(), BrowserError> {
+        self.require(Capability::Dialogs)?;
+        let response = response.clone();
+        send_command(&self.proxy, "respond_dialog", self.timeout, |reply| {
+            WryCommand::RespondDialog {
+                tab_id,
+                response,
+                reply,
+            }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -482,6 +498,7 @@ mod tests {
         assert!(mac.verified);
         assert!(mac.capabilities.has(Capability::Screenshot));
         assert!(mac.capabilities.has(Capability::Tabs));
+        assert!(mac.capabilities.has(Capability::Dialogs));
 
         let linux = crate::platform_descriptor(crate::TargetPlatform::Linux);
         assert_eq!(linux.engine_name, "wry-webkitgtk");
@@ -491,6 +508,7 @@ mod tests {
         assert!(linux.capabilities.has(Capability::Snapshot));
         assert!(linux.capabilities.has(Capability::Input));
         assert!(!linux.capabilities.has(Capability::Screenshot));
+        assert!(!linux.capabilities.has(Capability::Dialogs));
 
         let windows = crate::platform_descriptor(crate::TargetPlatform::Windows);
         assert_eq!(windows.engine_name, "wry-webview2");
@@ -500,6 +518,7 @@ mod tests {
         assert!(windows.capabilities.has(Capability::Snapshot));
         assert!(windows.capabilities.has(Capability::Input));
         assert!(!windows.capabilities.has(Capability::Screenshot));
+        assert!(!windows.capabilities.has(Capability::Dialogs));
 
         let other = crate::platform_descriptor(crate::TargetPlatform::Other);
         assert_eq!(other.engine_name, "wry-unsupported");

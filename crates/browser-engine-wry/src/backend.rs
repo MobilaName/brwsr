@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use browser_domain::{BrowserError, DocumentRevision, OsRandom, TabId, UrlPolicy};
+use browser_domain::{
+    BrowserError, DialogAction, DialogInfo, DialogPolicy, DialogResponse, DocumentRevision,
+    OsRandom, TabId, UrlPolicy,
+};
 use browser_engine::{
     validate_window_size, NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState,
     WindowSize,
@@ -47,6 +50,8 @@ struct WryTab {
     revision: DocumentRevision,
     history: Vec<String>,
     history_index: usize,
+    pending_dialog: Option<(DialogInfo, u64)>,
+    _dialog_delegate: Option<platform::DialogDelegateGuard>,
 }
 
 impl WryTab {
@@ -67,6 +72,7 @@ impl WryTab {
             revision: self.revision,
             can_go_back: self.history_index > 0,
             can_go_forward: self.history_index + 1 < self.history.len(),
+            pending_dialog: self.pending_dialog.as_ref().map(|(info, _)| info.clone()),
         }
     }
 }
@@ -93,6 +99,7 @@ pub(crate) struct WryBackend {
     active_tab: Option<TabId>,
     next_wait_id: u64,
     pending_waits: HashMap<u64, PendingWait>,
+    dialog_policy: DialogPolicy,
 }
 
 impl WryBackend {
@@ -100,6 +107,7 @@ impl WryBackend {
         window: Window,
         proxy: EventLoopProxy<WryUserEvent>,
         content_top_inset: f64,
+        dialog_policy: DialogPolicy,
     ) -> Self {
         Self {
             window,
@@ -112,6 +120,7 @@ impl WryBackend {
             active_tab: None,
             next_wait_id: 1,
             pending_waits: HashMap::new(),
+            dialog_policy,
         }
     }
 
@@ -274,11 +283,28 @@ impl WryBackend {
             } => {
                 let _ = reply.send(self.resize_window(width, height));
             }
+            WryCommand::RespondDialog {
+                tab_id,
+                response,
+                reply,
+            } => {
+                let _ = reply.send(self.respond_dialog(tab_id, &response));
+            }
             WryCommand::Shutdown { reply } => {
                 for (_, wait) in self.pending_waits.drain() {
                     wait.done.store(true, Ordering::Relaxed);
                 }
-                self.tabs.clear();
+                for (_, mut tab) in self.tabs.drain() {
+                    if let Some((_, dialog_id)) = tab.pending_dialog.take() {
+                        platform::resolve_dialog(
+                            dialog_id,
+                            &DialogResponse {
+                                action: DialogAction::Dismiss,
+                                prompt_text: None,
+                            },
+                        );
+                    }
+                }
                 self.tab_order.clear();
                 self.active_tab = None;
                 let _ = reply.send(Ok(()));
@@ -400,6 +426,8 @@ impl WryBackend {
         })?;
 
         platform::configure_webview(&webview);
+        let dialog_delegate =
+            platform::install_dialog_delegate(&webview, tab_id, self.proxy.clone());
 
         if let Some(prev_id) = self.active_tab {
             self.set_tab_visible(prev_id, false);
@@ -416,6 +444,8 @@ impl WryBackend {
             revision: DocumentRevision::FIRST,
             history: vec![url],
             history_index: 0,
+            pending_dialog: None,
+            _dialog_delegate: dialog_delegate,
         };
         let state = tab.to_state(Some(tab_id));
         self.tabs.insert(tab_id, tab);
@@ -425,9 +455,18 @@ impl WryBackend {
     }
 
     fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
-        let Some(tab) = self.tabs.remove(&tab_id) else {
+        let Some(mut tab) = self.tabs.remove(&tab_id) else {
             return Err(BrowserError::TabNotFound { tab_id });
         };
+        if let Some((_, dialog_id)) = tab.pending_dialog.take() {
+            platform::resolve_dialog(
+                dialog_id,
+                &DialogResponse {
+                    action: DialogAction::Dismiss,
+                    prompt_text: None,
+                },
+            );
+        }
         let _ = tab.webview.set_visible(false);
         drop(tab);
         self.cancel_waits_for_tab(tab_id);
@@ -570,8 +609,72 @@ impl WryBackend {
         reply: ReplyTx<RawSnapshot>,
     ) {
         self.with_tab(tab_id, reply, |tab, reply| {
+            if let Some((ref dialog, _)) = tab.pending_dialog {
+                // JS execution in WKWebView is paused while a native dialog is open;
+                // return immediately with the pending dialog warning instead of timing out.
+                let _ = reply.send(Ok(RawSnapshot {
+                    url: tab.current_url().to_owned(),
+                    title: tab.title.clone(),
+                    elements: Vec::new(),
+                    truncated: false,
+                    warnings: vec![dialog.warning_text()],
+                }));
+                return;
+            }
             bridge::capture_snapshot_async(&tab.webview, tab_id, tab.revision, options, reply);
         });
+    }
+
+    pub(crate) fn handle_dialog_opened(
+        &mut self,
+        tab_id: TabId,
+        dialog: DialogInfo,
+        dialog_id: u64,
+    ) {
+        if self.dialog_policy == DialogPolicy::AutoDismiss {
+            platform::resolve_dialog(
+                dialog_id,
+                &DialogResponse {
+                    action: DialogAction::Dismiss,
+                    prompt_text: None,
+                },
+            );
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(&tab_id) else {
+            platform::resolve_dialog(
+                dialog_id,
+                &DialogResponse {
+                    action: DialogAction::Dismiss,
+                    prompt_text: None,
+                },
+            );
+            return;
+        };
+        if let Some((_, prev_id)) = tab.pending_dialog.replace((dialog, dialog_id)) {
+            platform::resolve_dialog(
+                prev_id,
+                &DialogResponse {
+                    action: DialogAction::Dismiss,
+                    prompt_text: None,
+                },
+            );
+        }
+    }
+
+    fn respond_dialog(
+        &mut self,
+        tab_id: TabId,
+        response: &DialogResponse,
+    ) -> Result<(), BrowserError> {
+        let tab = self.tab_mut(tab_id)?;
+        let Some((_, dialog_id)) = tab.pending_dialog.take() else {
+            return Err(BrowserError::InvalidArgument {
+                message: format!("no active dialog in tab {tab_id}"),
+            });
+        };
+        platform::resolve_dialog(dialog_id, response);
+        Ok(())
     }
 
     fn capture_screenshot(

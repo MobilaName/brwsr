@@ -1,6 +1,6 @@
 //! Fallback platform module for non-macOS hosts (unverified).
 
-use browser_domain::{BrowserError, Capability};
+use browser_domain::{BrowserError, Capability, DialogResponse, TabId};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
 use tao::event_loop::{EventLoop, EventLoopBuilder, EventLoopProxy};
 use wry::WebView;
@@ -32,3 +32,15 @@ pub(crate) fn capture_screenshot_async(
         capability: Capability::Screenshot,
     }));
 }
+
+pub(crate) type DialogDelegateGuard = ();
+
+pub(crate) fn install_dialog_delegate(
+    _webview: &WebView,
+    _tab_id: TabId,
+    _proxy: EventLoopProxy<WryUserEvent>,
+) -> Option<DialogDelegateGuard> {
+    None
+}
+
+pub(crate) fn resolve_dialog(_dialog_id: u64, _response: &DialogResponse) {}
