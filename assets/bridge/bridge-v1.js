@@ -3,6 +3,7 @@
 
     var PROTOCOL_VERSION = 1;
     var DEFAULT_MAX_REGISTRY_SIZE = 2000;
+    var MAX_FRAME_DEPTH = 4;
 
     var SKIP_TAGS = {
         SCRIPT: true,
@@ -253,15 +254,16 @@
         return Boolean(INTERACTIVE_ROLES[role]);
     }
 
-    function isVisible(el) {
+    function isVisible(el, doc) {
         if (!el || el.hidden || getAttr(el, 'aria-hidden') === 'true') {
             return false;
         }
         if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) {
             return false;
         }
-        if (typeof global.getComputedStyle === 'function') {
-            var style = global.getComputedStyle(el);
+        var win = (doc && doc.defaultView) || (el.ownerDocument && el.ownerDocument.defaultView) || global;
+        if (win && typeof win.getComputedStyle === 'function') {
+            var style = win.getComputedStyle(el);
             if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.opacity === '0')) {
                 return false;
             }
@@ -383,7 +385,7 @@
         return null;
     }
 
-    function registerElement(el) {
+    function registerElement(el, doc, frameMeta) {
         while (state.registry.size >= state.maxRegistrySize) {
             var oldestKey = state.registry.keys().next().value;
             if (oldestKey === undefined) {
@@ -392,8 +394,31 @@
             state.registry.delete(oldestKey);
         }
         var bridgeId = 'b_' + String(state.nextId++);
-        state.registry.set(bridgeId, el);
+        state.registry.set(bridgeId, {
+            el: el,
+            doc: doc || global.document || null,
+            frameMeta: frameMeta || null
+        });
         return bridgeId;
+    }
+
+    function isFrameActive(frameMeta) {
+        if (!frameMeta || frameMeta.invalidated || !frameMeta.frameEl || frameMeta.frameEl.isConnected === false) {
+            return false;
+        }
+        var activeDoc = null;
+        try {
+            activeDoc = frameMeta.frameEl.contentDocument
+                || (frameMeta.frameEl.contentWindow && frameMeta.frameEl.contentWindow.document)
+                || null;
+        } catch (_err) {
+            return false;
+        }
+        if (activeDoc !== frameMeta.doc || frameMeta.doc.defaultView === null) {
+            frameMeta.invalidated = true;
+            return false;
+        }
+        return true;
     }
 
     function resolveElement(elementId) {
@@ -404,7 +429,8 @@
                 message: 'element not found in registry'
             };
         }
-        var el = state.registry.get(elementId);
+        var entry = state.registry.get(elementId);
+        var el = entry && entry.el;
         if (!el || el.isConnected === false) {
             state.registry.delete(elementId);
             return {
@@ -413,7 +439,21 @@
                 message: 'element is detached from document'
             };
         }
-        return { ok: true, element: el };
+        if (entry.frameMeta && !isFrameActive(entry.frameMeta)) {
+            state.registry.delete(elementId);
+            return {
+                ok: false,
+                code: 'element_not_interactable',
+                message: 'element frame was reloaded or detached'
+            };
+        }
+        return {
+            ok: true,
+            element: el,
+            doc: entry.doc,
+            frameEl: entry.frameMeta ? entry.frameMeta.frameEl : null,
+            parentDoc: entry.frameMeta ? entry.frameMeta.parentDoc : null
+        };
     }
 
     function resolveInteractableElement(elementId) {
@@ -421,7 +461,11 @@
         if (!resolved.ok) {
             return resolved;
         }
-        if (!isVisible(resolved.element) || !isEnabled(resolved.element)) {
+        if (
+            (resolved.frameEl && !isVisible(resolved.frameEl, resolved.parentDoc))
+            || !isVisible(resolved.element, resolved.doc)
+            || !isEnabled(resolved.element)
+        ) {
             return {
                 ok: false,
                 code: 'element_not_interactable',
@@ -431,7 +475,7 @@
         return resolved;
     }
 
-    function buildRawElement(el, doc, role, maxTextLen, ancestorHidden) {
+    function buildRawElement(el, doc, role, maxTextLen, ancestorHidden, frameMeta) {
         var sensitive = isSensitiveElement(el);
         var inputType = getInputType(el);
         var name = computeAccessibleName(el, doc, role, maxTextLen, sensitive);
@@ -451,12 +495,12 @@
         if (role === 'option' || getAttr(el, 'aria-selected') !== null) {
             selected = Boolean(el.selected || getAttr(el, 'aria-selected') === 'true');
         }
-        return {
-            bridge_id: registerElement(el),
+        var raw = {
+            bridge_id: registerElement(el, doc, frameMeta),
             role: role,
             name: name,
             text: text,
-            visible: !ancestorHidden && isVisible(el),
+            visible: !ancestorHidden && isVisible(el, doc),
             enabled: isEnabled(el),
             checked: checked,
             selected: selected,
@@ -464,6 +508,10 @@
             input_type: inputType,
             value: value
         };
+        if (frameMeta && frameMeta.frameId) {
+            raw.frame_id = frameMeta.frameId;
+        }
+        return raw;
     }
 
     function isNonHtmlDocument(doc) {
@@ -583,30 +631,80 @@
         };
     }
 
-    function pushNodesReverse(stack, list, depth, ancestorHidden) {
+    function pushNodesReverse(stack, list, depth, ancestorHidden, doc, frameMeta, frameDepth) {
         if (!list || !list.length) {
             return;
         }
         for (var i = list.length - 1; i >= 0; i--) {
-            stack.push({ node: list[i], depth: depth, ancestorHidden: ancestorHidden });
+            stack.push({
+                node: list[i],
+                depth: depth,
+                ancestorHidden: ancestorHidden,
+                doc: doc,
+                frameMeta: frameMeta,
+                frameDepth: frameDepth
+            });
         }
     }
 
-    function enqueueElementChildren(stack, el, depth, selfHidden, warnings) {
-        var nextDepth = depth + 1;
+    function tryResolveIframeDocument(iframeEl) {
+        try {
+            var childDoc = iframeEl.contentDocument
+                || (iframeEl.contentWindow && iframeEl.contentWindow.document)
+                || null;
+            if (!childDoc) {
+                return null;
+            }
+            var _url = childDoc.URL;
+            var root = childDoc.body || childDoc.documentElement;
+            return root ? childDoc : null;
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    function enqueueElementChildren(stack, el, item, selfHidden, warnings, frameState) {
+        var nextDepth = item.depth + 1;
         var tag = getTagName(el);
         var assigned = tag === 'SLOT' && typeof el.assignedElements === 'function'
             ? el.assignedElements({ flatten: true })
             : null;
         if (assigned && assigned.length > 0) {
-            pushNodesReverse(stack, assigned, nextDepth, selfHidden);
+            pushNodesReverse(stack, assigned, nextDepth, selfHidden, item.doc, item.frameMeta, item.frameDepth);
         } else {
-            pushNodesReverse(stack, el.children, nextDepth, selfHidden);
+            pushNodesReverse(stack, el.children, nextDepth, selfHidden, item.doc, item.frameMeta, item.frameDepth);
         }
         if (el.shadowRoot && el.shadowRoot.children && el.shadowRoot.children.length) {
-            pushNodesReverse(stack, el.shadowRoot.children, nextDepth, selfHidden);
+            pushNodesReverse(stack, el.shadowRoot.children, nextDepth, selfHidden, item.doc, item.frameMeta, item.frameDepth);
         } else if (!el.shadowRoot && closedShadowHosts && closedShadowHosts.has(el)) {
             pushWarningOnce(warnings, 'closed shadow DOM skipped');
+        }
+        if (tag === 'IFRAME') {
+            var childDoc = tryResolveIframeDocument(el);
+            if (!childDoc) {
+                frameState.crossOriginCount += 1;
+            } else if (item.frameDepth >= MAX_FRAME_DEPTH) {
+                frameState.maxFrameDepthReached = true;
+            } else {
+                var childRoot = childDoc.body || childDoc.documentElement;
+                if (childRoot) {
+                    var childFrameMeta = {
+                        frameId: 'f_' + String(++frameState.nextFrameId),
+                        frameEl: el,
+                        doc: childDoc,
+                        parentDoc: item.doc,
+                        invalidated: false
+                    };
+                    stack.push({
+                        node: childRoot,
+                        depth: nextDepth,
+                        ancestorHidden: selfHidden,
+                        doc: childDoc,
+                        frameMeta: childFrameMeta,
+                        frameDepth: item.frameDepth + 1
+                    });
+                }
+            }
         }
     }
 
@@ -628,9 +726,12 @@
         var elements = [];
         var truncated = false;
         var warnings = [];
+        var frameState = { nextFrameId: 0, crossOriginCount: 0, maxFrameDepthReached: false };
         var root = doc.body || doc.documentElement;
         var visited = typeof Set === 'function' ? new Set() : null;
-        var stack = root ? [{ node: root, depth: 0, ancestorHidden: false }] : [];
+        var stack = root
+            ? [{ node: root, depth: 0, ancestorHidden: false, doc: doc, frameMeta: null, frameDepth: 0 }]
+            : [];
 
         while (stack.length > 0) {
             var item = stack.pop();
@@ -647,18 +748,26 @@
                 pushWarningOnce(warnings, 'max depth reached');
                 continue;
             }
-            var selfHidden = item.ancestorHidden || !isVisible(el);
+            var selfHidden = item.ancestorHidden || !isVisible(el, item.doc);
             var role = inferRole(el);
             var interactive = isInteractive(el, role);
-            if (interactive || (includeNonInteractive && el !== doc.body)) {
+            if (interactive || (includeNonInteractive && el !== item.doc.body)) {
                 if (elements.length >= maxElements) {
                     truncated = true;
                     pushWarningOnce(warnings, 'element limit reached');
                     break;
                 }
-                elements.push(buildRawElement(el, doc, role, maxTextLen, item.ancestorHidden));
+                elements.push(buildRawElement(el, item.doc, role, maxTextLen, item.ancestorHidden, item.frameMeta));
             }
-            enqueueElementChildren(stack, el, depth, selfHidden, warnings);
+            enqueueElementChildren(stack, el, item, selfHidden, warnings, frameState);
+        }
+
+        if (frameState.crossOriginCount > 0) {
+            pushWarningOnce(warnings, 'cross_origin_iframe_skipped: ' + String(frameState.crossOriginCount));
+        }
+        if (frameState.maxFrameDepthReached) {
+            truncated = true;
+            pushWarningOnce(warnings, 'max frame depth reached');
         }
 
         return {

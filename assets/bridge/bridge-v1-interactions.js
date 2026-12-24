@@ -12,7 +12,9 @@
             return makeErrorResult(resolved.code, resolved.message);
         }
         var el = resolved.element;
+        var doc = resolved.doc || global.document;
         var beforeUrl = currentUrl(global.document);
+        var beforeFrameUrl = currentUrl(doc);
         if (typeof el.scrollIntoView === 'function') {
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
         }
@@ -23,10 +25,11 @@
             el.click();
         }
         var afterUrl = currentUrl(global.document);
+        var afterFrameUrl = currentUrl(doc);
         return {
             status: 'action',
             performed: true,
-            navigation_observed: beforeUrl !== afterUrl,
+            navigation_observed: beforeUrl !== afterUrl || beforeFrameUrl !== afterFrameUrl,
             dom_changed: false
         };
     }
@@ -99,11 +102,12 @@
             return makeErrorResult(resolved.code, resolved.message);
         }
         var el = resolved.element;
-        if (!isVisible(el)) {
+        var doc = resolved.doc || global.document;
+        if ((resolved.frameEl && !isVisible(resolved.frameEl, resolved.parentDoc)) || !isVisible(el, doc)) {
             return makeErrorResult('element_not_interactable', 'element is not visible');
         }
-        var doc = global.document;
-        var beforeUrl = currentUrl(doc);
+        var beforeUrl = currentUrl(global.document);
+        var beforeFrameUrl = currentUrl(doc);
         if (typeof el.scrollIntoView === 'function') {
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
         }
@@ -119,11 +123,12 @@
                 observer.disconnect();
             }
         }
-        var afterUrl = currentUrl(doc);
+        var afterUrl = currentUrl(global.document);
+        var afterFrameUrl = currentUrl(doc);
         return {
             status: 'action',
             performed: true,
-            navigation_observed: beforeUrl !== afterUrl,
+            navigation_observed: beforeUrl !== afterUrl || beforeFrameUrl !== afterFrameUrl,
             dom_changed: domChanged
         };
     }
@@ -559,15 +564,17 @@
             }
         }
         var beforeUrl = currentUrl(global.document);
+        var beforeFrameUrl = currentUrl(resolved.doc || global.document);
         if (typeof el.focus === 'function') {
             el.focus();
         }
         dispatchInputEvents(el);
         var afterUrl = currentUrl(global.document);
+        var afterFrameUrl = currentUrl(resolved.doc || global.document);
         return {
             status: 'action',
             performed: true,
-            navigation_observed: beforeUrl !== afterUrl,
+            navigation_observed: beforeUrl !== afterUrl || beforeFrameUrl !== afterFrameUrl,
             dom_changed: true
         };
     }
@@ -590,7 +597,10 @@
             if (!resolved.ok) {
                 return { ok: true, satisfied: false };
             }
-            return { ok: true, satisfied: isVisible(resolved.element) };
+            if (resolved.frameEl && !isVisible(resolved.frameEl, resolved.parentDoc)) {
+                return { ok: true, satisfied: false };
+            }
+            return { ok: true, satisfied: isVisible(resolved.element, resolved.doc) };
         }
         return { ok: false, code: 'invalid_request', message: 'unsupported wait condition' };
     }
