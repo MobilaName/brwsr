@@ -38,6 +38,8 @@ pub(crate) enum WryUserEvent {
     },
     /// Periodic poll tick for an active non-blocking `wait` operation.
     PollWait { wait_id: u64 },
+    /// Event-driven wakeup for active `wait` operations on a tab (e.g. `dom_mutated`, `dom_ready`).
+    WakeWaits { tab_id: TabId },
     /// Result of a single JS wait-condition check dispatched from `poll_wait`.
     WaitCheckResult {
         wait_id: u64,

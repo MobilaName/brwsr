@@ -18,8 +18,9 @@ use browser_engine::{
     WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeMessage, BridgeOp, BridgeRequest, BridgeResponse, BridgeWaitCondition,
-    ClickRequest, HoverRequest, RawSnapshot, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
+    ActionOutcome, BridgeEventKind, BridgeMessage, BridgeOp, BridgePayload, BridgeRequest,
+    BridgeResponse, BridgeWaitCondition, ClickRequest, HoverRequest, RawSnapshot, SnapshotRequest,
+    WaitRequest, BRIDGE_JS_V1,
 };
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
@@ -358,6 +359,7 @@ impl WryBackend {
                 bridge::sync_bridge_revision(&tab.webview, tab.revision);
             }
         }
+        self.wake_waits_for_tab(tab_id);
     }
 
     fn tab(&self, tab_id: TabId) -> Result<&WryTab, BrowserError> {
@@ -389,15 +391,25 @@ impl WryBackend {
 
         let tab_id = TabId::generate(&mut self.rng);
         let load_proxy = self.proxy.clone();
+        let ipc_proxy = self.proxy.clone();
 
         let mut builder = WebViewBuilder::new()
             .with_url(&url)
             .with_visible(true)
             .with_initialization_script(BRIDGE_JS_V1)
             .with_permission_handler(permission_policy)
-            .with_ipc_handler(|req| {
+            .with_ipc_handler(move |req| {
                 // Validate untrusted page-bridge events without logging payloads.
-                let _ = BridgeMessage::from_json(req.body());
+                if let Ok(msg) = BridgeMessage::from_json(req.body()) {
+                    if let BridgePayload::Event(ev) = msg.payload {
+                        if matches!(
+                            ev.event,
+                            BridgeEventKind::DomReady { .. } | BridgeEventKind::DomMutated { .. }
+                        ) {
+                            let _ = ipc_proxy.send_event(WryUserEvent::WakeWaits { tab_id });
+                        }
+                    }
+                }
             })
             .with_on_page_load_handler(move |event, loaded_url| {
                 let stage = match event {
@@ -723,6 +735,17 @@ impl WryBackend {
         }
     }
 
+    pub(crate) fn wake_waits_for_tab(&mut self, tab_id: TabId) {
+        let wait_ids: Vec<u64> = self
+            .pending_waits
+            .iter()
+            .filter_map(|(id, wait)| (wait.tab_id == tab_id).then_some(*id))
+            .collect();
+        for wait_id in wait_ids {
+            self.poll_wait(wait_id);
+        }
+    }
+
     fn start_wait(&mut self, tab_id: TabId, request: WaitRequest, reply: ReplyTx<ActionOutcome>) {
         if let Err(err) = self.tab(tab_id) {
             let _ = reply.send(Err(err));
@@ -731,6 +754,12 @@ impl WryBackend {
         let wait_id = self.next_wait_id;
         self.next_wait_id = self.next_wait_id.wrapping_add(1);
         let deadline = Instant::now() + Duration::from_millis(u64::from(request.timeout_ms));
+        let fallback_step = match request.condition {
+            BridgeWaitCondition::NetworkIdle { idle_ms } => {
+                Duration::from_millis(u64::from(idle_ms).min(200))
+            }
+            _ => Duration::from_millis(200),
+        };
         let done = Arc::new(AtomicBool::new(false));
         self.pending_waits.insert(
             wait_id,
@@ -750,7 +779,11 @@ impl WryBackend {
             let proxy = self.proxy.clone();
             thread::spawn(move || {
                 while !done.load(Ordering::Relaxed) {
-                    thread::sleep(Duration::from_millis(20));
+                    let now = Instant::now();
+                    let sleep_for = deadline.saturating_duration_since(now).min(fallback_step);
+                    if !sleep_for.is_zero() {
+                        thread::sleep(sleep_for);
+                    }
                     if done.load(Ordering::Relaxed) {
                         break;
                     }
@@ -758,6 +791,9 @@ impl WryBackend {
                         .send_event(WryUserEvent::PollWait { wait_id })
                         .is_err()
                     {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
                         break;
                     }
                 }

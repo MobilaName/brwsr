@@ -288,3 +288,107 @@ fn mock_engine_handles_dialog_flows_and_auto_dismiss_policy() {
         .expect("auto-dismiss recorded");
     assert_eq!(auto.action, DialogAction::Dismiss);
 }
+
+#[test]
+fn mock_engine_evaluates_extended_wait_conditions_and_timeouts() {
+    let mut engine = MockEngine::new();
+    let tab = engine
+        .create_tab(Some("https://app.example.test/dashboard"))
+        .unwrap();
+    engine
+        .set_tab_snapshot(
+            tab.tab_id,
+            RawSnapshot {
+                url: "https://app.example.test/dashboard".to_owned(),
+                title: "Dashboard".to_owned(),
+                elements: vec![
+                    RawBridgeElement {
+                        bridge_id: "b_ready".to_owned(),
+                        role: "button".to_owned(),
+                        name: Some("Continue".to_owned()),
+                        text: Some("Continue".to_owned()),
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                        frame_id: None,
+                    },
+                    RawBridgeElement {
+                        bridge_id: "b_disabled".to_owned(),
+                        role: "button".to_owned(),
+                        name: Some("Disabled".to_owned()),
+                        text: Some("Loading...".to_owned()),
+                        visible: true,
+                        enabled: false,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                        frame_id: None,
+                    },
+                ],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    // Success cases
+    for condition in [
+        BridgeWaitCondition::TextPresent {
+            text: "Continue".to_owned(),
+        },
+        BridgeWaitCondition::TextGone {
+            text: "NotOnPage".to_owned(),
+        },
+        BridgeWaitCondition::UrlMatches {
+            pattern: "/dashboard".to_owned(),
+        },
+        BridgeWaitCondition::ElementEnabled {
+            element_id: "b_ready".to_owned(),
+        },
+        BridgeWaitCondition::NetworkIdle { idle_ms: 500 },
+    ] {
+        let out = engine
+            .wait(
+                tab.tab_id,
+                &WaitRequest {
+                    condition,
+                    timeout_ms: 250,
+                },
+            )
+            .unwrap();
+        assert!(out.performed);
+    }
+
+    // Timeout cases
+    for condition in [
+        BridgeWaitCondition::TextPresent {
+            text: "Missing".to_owned(),
+        },
+        BridgeWaitCondition::TextGone {
+            text: "Loading...".to_owned(),
+        },
+        BridgeWaitCondition::UrlMatches {
+            pattern: "/login".to_owned(),
+        },
+        BridgeWaitCondition::ElementEnabled {
+            element_id: "b_disabled".to_owned(),
+        },
+    ] {
+        let err = engine
+            .wait(
+                tab.tab_id,
+                &WaitRequest {
+                    condition,
+                    timeout_ms: 250,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.error_code(), "TIMEOUT");
+    }
+}

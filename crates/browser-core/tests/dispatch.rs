@@ -656,6 +656,12 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
         .expect("wait");
     assert!(wait_outcome.performed);
 
+    let wait_enabled = handle
+        .wait_element_enabled(tab.tab_id, element_id, 100)
+        .await
+        .expect("wait_element_enabled");
+    assert!(wait_enabled.performed);
+
     let shot = handle
         .capture_screenshot(
             tab.tab_id,
