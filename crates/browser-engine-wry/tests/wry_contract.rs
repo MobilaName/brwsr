@@ -158,6 +158,18 @@ mod macos_tests {
 </html>
 "#;
 
+    const UA_HTML: &str = r#"<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>User-Agent Check</title></head>
+  <body>
+    <p id="js-ua"></p>
+    <script>
+      document.getElementById('js-ua').textContent = 'js-ua:' + navigator.userAgent;
+    </script>
+  </body>
+</html>
+"#;
+
     struct FixtureServer {
         base_url: String,
         stop: Arc<AtomicBool>,
@@ -193,11 +205,29 @@ mod macos_tests {
                                 .and_then(|line| line.split_whitespace().nth(1))
                                 .unwrap_or("/");
                             let (status, body) = match path {
-                                "/page1" => ("200 OK", PAGE1_HTML),
-                                "/page2" => ("200 OK", PAGE2_HTML),
-                                "/form" => ("200 OK", FORM_HTML),
-                                "/webrtc" => ("200 OK", WEBRTC_HTML),
-                                _ => ("404 Not Found", "<h1>404</h1>"),
+                                "/page1" => ("200 OK", PAGE1_HTML.to_owned()),
+                                "/page2" => ("200 OK", PAGE2_HTML.to_owned()),
+                                "/form" => ("200 OK", FORM_HTML.to_owned()),
+                                "/webrtc" => ("200 OK", WEBRTC_HTML.to_owned()),
+                                "/ua" => {
+                                    let http_ua = req
+                                        .lines()
+                                        .find_map(|line| {
+                                            let (name, val) = line.split_once(':')?;
+                                            if name.eq_ignore_ascii_case("user-agent") {
+                                                Some(val.trim())
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .unwrap_or("");
+                                    let body = UA_HTML.replace(
+                                        "</body>",
+                                        &format!("<p id=\"http-ua\">http-ua:{http_ua}</p></body>"),
+                                    );
+                                    ("200 OK", body)
+                                }
+                                _ => ("404 Not Found", "<h1>404</h1>".to_owned()),
                             };
                             let resp = format!(
                                 "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -315,6 +345,7 @@ mod macos_tests {
                     test_end_to_end_snapshot_and_navigation_invalidation(engine.clone());
                     test_fixture_form_type_click_scroll_wait_and_tracing_redaction(engine.clone());
                     test_webrtc_loopback_over_http(engine.clone());
+                    test_user_agent_identifies_safari_over_http(engine.clone());
                 }));
                 let _ = engine.shutdown();
                 if outcome.is_ok() {
@@ -865,6 +896,43 @@ mod macos_tests {
             Some("ok:pong"),
             "expected WebRTC loopback to echo ping->pong, got {status_text:?}"
         );
+
+        engine.close_tab(tab.tab_id).expect("close_tab");
+    }
+
+    fn test_user_agent_identifies_safari_over_http(mut engine: WryEngine) {
+        let server = FixtureServer::start();
+        let ua_url = server.url("/ua");
+        let tab = engine.create_tab(Some(&ua_url)).expect("create_tab");
+        let raw = wait_for_engine_snapshot(&mut engine, tab.tab_id, &ua_url);
+
+        let js_ua = raw
+            .elements
+            .iter()
+            .find_map(|el| {
+                el.text
+                    .as_deref()
+                    .or(el.name.as_deref())
+                    .and_then(|t| t.strip_prefix("js-ua:"))
+            })
+            .expect("js-ua element in snapshot");
+        let http_ua = raw
+            .elements
+            .iter()
+            .find_map(|el| {
+                el.text
+                    .as_deref()
+                    .or(el.name.as_deref())
+                    .and_then(|t| t.strip_prefix("http-ua:"))
+            })
+            .expect("http-ua element in snapshot");
+
+        for (label, ua) in [("navigator.userAgent", js_ua), ("HTTP User-Agent", http_ua)] {
+            assert!(
+                ua.contains("Version/") && ua.contains("Safari/"),
+                "{label} must include Safari Version/ and Safari/ tokens for sites like Google Meet, got: {ua}"
+            );
+        }
 
         engine.close_tab(tab.tab_id).expect("close_tab");
     }
