@@ -76,7 +76,8 @@ Returns an array:
 - `url`;
 - `title`;
 - `loading`;
-- `active`.
+- `active`;
+- `pending_dialog` (present when a native JS dialog is blocking the tab: `{ kind, message, default_value? }`).
 
 ### `tabs_open`
 Input:
@@ -263,6 +264,19 @@ Return image content using the MCP SDK's supported image content representation.
 
 ### Navigation tools
 `page_back`, `page_forward`, and `page_reload` each accept `tab_id`.
+
+### `page_dialog_respond`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "action": "accept",
+  "prompt_text": "optional answer"
+}
+```
+Resolves an active native JavaScript dialog (`alert`, `confirm`, `prompt`, or `beforeunload`) on `tab_id`. `action` must be `"accept"` or `"dismiss"`. `prompt_text` is optional (used when accepting a `prompt` dialog) and is never logged.
+
+Returns `{ "tab_id": "tab_...", "resolved": true, "action": "accept" }`.
 
 ### `transcription_status`
 Input: none.

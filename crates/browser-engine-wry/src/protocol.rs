@@ -4,7 +4,7 @@
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
-use browser_domain::{BrowserError, TabId};
+use browser_domain::{BrowserError, DialogInfo, DialogResponse, TabId};
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
@@ -47,6 +47,12 @@ pub(crate) enum WryUserEvent {
     ShellMessage(String),
     /// Native browser shortcut triggered via OS menu or keyboard event.
     Shortcut(ShellShortcut),
+    /// Native JavaScript dialog opened on a tab's `WebView`.
+    DialogOpened {
+        tab_id: TabId,
+        dialog: DialogInfo,
+        dialog_id: u64,
+    },
 }
 
 /// Commands executed on the event-loop thread by [`WryBackend`](crate::backend::WryBackend).
@@ -147,6 +153,11 @@ pub(crate) enum WryCommand {
         width: u32,
         height: u32,
         reply: ReplyTx<WindowSize>,
+    },
+    RespondDialog {
+        tab_id: TabId,
+        response: DialogResponse,
+        reply: ReplyTx<()>,
     },
     Shutdown {
         reply: ReplyTx<()>,

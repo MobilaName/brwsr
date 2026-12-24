@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use browser_domain::{
-    BrowserError, Capability, DeterministicRandom, DocumentRevision, EngineCapabilities, OsRandom,
-    RandomSource, TabId, UrlPolicy,
+    BrowserError, Capability, DeterministicRandom, DialogAction, DialogInfo, DialogPolicy,
+    DialogResponse, DocumentRevision, EngineCapabilities, OsRandom, RandomSource, TabId, UrlPolicy,
 };
 use page_bridge::{
     ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, DragRequest,
@@ -41,6 +41,8 @@ struct MockTab {
     history: Vec<String>,
     history_index: usize,
     snapshot: RawSnapshot,
+    pending_dialog: Option<DialogInfo>,
+    last_dialog_response: Option<DialogResponse>,
 }
 
 impl MockTab {
@@ -61,6 +63,7 @@ impl MockTab {
             revision: self.revision,
             can_go_back: self.history_index > 0,
             can_go_forward: self.history_index + 1 < self.history.len(),
+            pending_dialog: self.pending_dialog.clone(),
         }
     }
 }
@@ -74,6 +77,7 @@ pub struct MockEngine {
     tab_order: Vec<TabId>,
     active_tab: Option<TabId>,
     window_size: WindowSize,
+    dialog_policy: DialogPolicy,
 }
 
 impl Default for MockEngine {
@@ -93,6 +97,7 @@ impl MockEngine {
             Capability::Snapshot,
             Capability::Input,
             Capability::Screenshot,
+            Capability::Dialogs,
         ])
     }
 
@@ -109,6 +114,7 @@ impl MockEngine {
                 width: 1280,
                 height: 800,
             },
+            dialog_policy: DialogPolicy::Pending,
         }
     }
 
@@ -142,6 +148,38 @@ impl MockEngine {
         tab.title = snapshot.title.clone();
         tab.snapshot = snapshot;
         Ok(())
+    }
+
+    /// Configures the [`DialogPolicy`] used when [`Self::open_dialog`] is called.
+    pub fn set_dialog_policy(&mut self, policy: DialogPolicy) {
+        self.dialog_policy = policy;
+    }
+
+    /// Simulates a native JavaScript dialog opening on `tab_id`.
+    pub fn open_dialog(&mut self, tab_id: TabId, dialog: DialogInfo) -> Result<(), BrowserError> {
+        let policy = self.dialog_policy;
+        let tab = self.tab_mut(tab_id)?;
+        match policy {
+            DialogPolicy::Pending => {
+                tab.pending_dialog = Some(dialog);
+            }
+            DialogPolicy::AutoDismiss => {
+                tab.pending_dialog = None;
+                tab.last_dialog_response = Some(DialogResponse {
+                    action: DialogAction::Dismiss,
+                    prompt_text: None,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the most recent [`DialogResponse`] recorded for `tab_id`, if any.
+    pub fn last_dialog_response(
+        &self,
+        tab_id: TabId,
+    ) -> Result<Option<&DialogResponse>, BrowserError> {
+        Ok(self.tab(tab_id)?.last_dialog_response.as_ref())
     }
 
     fn require(&self, capability: Capability) -> Result<(), BrowserError> {
@@ -245,6 +283,8 @@ impl BrowserEngine for MockEngine {
                 truncated: false,
                 warnings: Vec::new(),
             },
+            pending_dialog: None,
+            last_dialog_response: None,
         };
         self.tabs.insert(tab_id, tab);
         self.tab_order.push(tab_id);
@@ -362,7 +402,11 @@ impl BrowserEngine for MockEngine {
     ) -> Result<RawSnapshot, BrowserError> {
         self.require(Capability::Snapshot)?;
         let tab = self.tab(tab_id)?;
-        Ok(tab.snapshot.clone())
+        let mut snap = tab.snapshot.clone();
+        if let Some(dialog) = &tab.pending_dialog {
+            snap.warnings.push(dialog.warning_text());
+        }
+        Ok(snap)
     }
 
     fn click(&mut self, tab_id: TabId, _element_id: &str) -> Result<ActionOutcome, BrowserError> {
@@ -455,5 +499,21 @@ impl BrowserEngine for MockEngine {
         let size = validate_window_size(width, height)?;
         self.window_size = size;
         Ok(size)
+    }
+
+    fn respond_dialog(
+        &mut self,
+        tab_id: TabId,
+        response: &DialogResponse,
+    ) -> Result<(), BrowserError> {
+        self.require(Capability::Dialogs)?;
+        let tab = self.tab_mut(tab_id)?;
+        if tab.pending_dialog.take().is_none() {
+            return Err(BrowserError::InvalidArgument {
+                message: format!("no active dialog in tab {tab_id}"),
+            });
+        }
+        tab.last_dialog_response = Some(response.clone());
+        Ok(())
     }
 }

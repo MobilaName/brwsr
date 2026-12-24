@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use browser_domain::{
-    BrowserError, DocumentRevision, ElementId, EngineCapabilities, OsRandom, Snapshot,
-    SnapshotLimits, TabId,
+    BrowserError, DialogResponse, DocumentRevision, ElementId, EngineCapabilities, OsRandom,
+    Snapshot, SnapshotLimits, TabId,
 };
 use browser_engine::{
     EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
@@ -800,6 +800,37 @@ impl BrowserHandle {
         }
     }
 
+    /// Resolves an active native JavaScript dialog on `tab_id`.
+    ///
+    /// Intentionally bypasses `run_on_tab` so a dialog opened synchronously by an
+    /// in-flight interaction (such as `click` or `navigate`) can be resolved
+    /// without deadlocking the per-tab command queue.
+    pub async fn respond_dialog(
+        &self,
+        tab_id: TabId,
+        response: DialogResponse,
+    ) -> Result<(), BrowserError> {
+        if !self.registry.lock().await.tabs.contains_key(&tab_id) {
+            return Err(BrowserError::TabNotFound { tab_id });
+        }
+        match self
+            .send_and_wait(
+                "respond_dialog",
+                EngineCommand::RespondDialog { tab_id, response },
+            )
+            .await?
+        {
+            EngineReply::Unit => {
+                let mut registry = self.registry.lock().await;
+                if let Some(entry) = registry.tabs.get_mut(&tab_id) {
+                    entry.state.pending_dialog = None;
+                }
+                Ok(())
+            }
+            _ => Err(unexpected_reply("respond_dialog")),
+        }
+    }
+
     /// Returns the currently active tab identifier, if any.
     pub async fn active_tab(&self) -> Option<TabId> {
         self.registry.lock().await.active_tab
@@ -815,9 +846,17 @@ impl BrowserHandle {
             .await?
         {
             EngineReply::TabState(engine_state) => {
-                let mut registry = self.registry.lock().await;
-                registry.sync_tab_from_engine(&engine_state);
-                registry.snapshot(tab_id)
+                let (opened, snapshot) = {
+                    let mut registry = self.registry.lock().await;
+                    let opened = registry.sync_tab_from_engine(&engine_state);
+                    (opened, registry.snapshot(tab_id)?)
+                };
+                if let Some(dialog) = opened {
+                    let _ = self
+                        .event_bus
+                        .emit(BrowserEvent::DialogOpened { tab_id, dialog });
+                }
+                Ok(snapshot)
             }
             _ => Err(unexpected_reply("tab_state")),
         }
@@ -830,9 +869,17 @@ impl BrowserHandle {
             .await?
         {
             EngineReply::TabList(engine_tabs) => {
-                let mut registry = self.registry.lock().await;
-                registry.sync_from_engine(&engine_tabs);
-                Ok(registry.list())
+                let (opened, list) = {
+                    let mut registry = self.registry.lock().await;
+                    let opened = registry.sync_from_engine(&engine_tabs);
+                    (opened, registry.list())
+                };
+                for (tab_id, dialog) in opened {
+                    let _ = self
+                        .event_bus
+                        .emit(BrowserEvent::DialogOpened { tab_id, dialog });
+                }
+                Ok(list)
             }
             _ => Err(unexpected_reply("list_tabs")),
         }

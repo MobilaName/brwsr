@@ -1,6 +1,6 @@
 //! Shared request and response types for [`BrowserEngine`](crate::BrowserEngine).
 
-use browser_domain::{BrowserError, DocumentRevision, ScreenshotLimits, TabId};
+use browser_domain::{BrowserError, DialogInfo, DocumentRevision, ScreenshotLimits, TabId};
 
 /// Minimum allowed browser window width in logical pixels.
 pub const MIN_WINDOW_WIDTH: u32 = 320;
@@ -62,6 +62,8 @@ pub struct TabState {
     pub can_go_back: bool,
     /// Whether `go_forward` can navigate to a forward history entry.
     pub can_go_forward: bool,
+    /// Pending native JavaScript dialog blocking this tab, if any.
+    pub pending_dialog: Option<DialogInfo>,
 }
 
 /// Result of a navigation, reload, back, or forward operation.

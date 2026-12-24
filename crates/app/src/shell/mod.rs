@@ -478,6 +478,7 @@ impl ShellController {
                 }
                 true
             }
+            BrowserEvent::DialogOpened { .. } => false,
         }
     }
 

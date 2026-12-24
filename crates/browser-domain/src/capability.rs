@@ -37,13 +37,14 @@ pub enum Capability {
     /// Read and write supported cookies, where the platform permits.
     Cookies,
     /// Manage downloads, where supported.
-    /// Manage downloads, where supported.
     Downloads,
+    /// Intercept and respond to native JavaScript dialogs (`alert`, `confirm`, `prompt`, `beforeunload`).
+    Dialogs,
 }
 
 impl Capability {
     /// Number of capabilities; also the discriminant one past the last.
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 10;
 }
 /// The single source of truth for the capability vocabulary: each
 /// capability paired with its stable wire name, in canonical
@@ -59,6 +60,7 @@ const WIRE: [(Capability, &str); Capability::COUNT] = [
     (Capability::Screenshot, "screenshot"),
     (Capability::Cookies, "cookies"),
     (Capability::Downloads, "downloads"),
+    (Capability::Dialogs, "dialogs"),
 ];
 /// [`EngineCapabilities`].
 const _: () = {
@@ -75,7 +77,7 @@ impl Capability {
     /// All capabilities, in canonical (declaration) order.
     pub const ALL: [Capability; Capability::COUNT] = [
         WIRE[0].0, WIRE[1].0, WIRE[2].0, WIRE[3].0, WIRE[4].0, WIRE[5].0, WIRE[6].0, WIRE[7].0,
-        WIRE[8].0,
+        WIRE[8].0, WIRE[9].0,
     ];
 
     /// The stable wire name, used for serialization and `Display`.
@@ -87,7 +89,7 @@ impl Capability {
     /// [`WIRE`]. Private because it only feeds the serde error text.
     const WIRE_NAMES: [&'static str; Capability::COUNT] = [
         WIRE[0].1, WIRE[1].1, WIRE[2].1, WIRE[3].1, WIRE[4].1, WIRE[5].1, WIRE[6].1, WIRE[7].1,
-        WIRE[8].1,
+        WIRE[8].1, WIRE[9].1,
     ];
 }
 
@@ -213,6 +215,7 @@ mod tests {
             Capability::Input,
             Capability::Cookies,
             Capability::Downloads,
+            Capability::Dialogs,
         ] {
             assert!(!caps.has(absent), "unexpected capability {}", absent.name());
         }
@@ -293,6 +296,7 @@ mod tests {
             (Capability::Screenshot, "screenshot"),
             (Capability::Cookies, "cookies"),
             (Capability::Downloads, "downloads"),
+            (Capability::Dialogs, "dialogs"),
         ] {
             assert_eq!(cap.to_string(), wire);
             assert_eq!(

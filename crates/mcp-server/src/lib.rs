@@ -6,11 +6,13 @@
 //! error codes, and never log secrets.
 
 mod credential_handlers;
+mod dialog_handlers;
 mod handlers;
 pub mod manifest;
 mod middleware;
 pub mod registry;
 mod skills;
+mod transcription_handlers;
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{Arc, RwLock};

@@ -28,7 +28,7 @@ mod windows;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use browser_domain::{BrowserError, Capability, EngineCapabilities};
+use browser_domain::{BrowserError, Capability, DialogPolicy, EngineCapabilities};
 use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::ControlFlow;
@@ -115,6 +115,7 @@ pub fn platform_descriptor(platform: TargetPlatform) -> PlatformDescriptor {
                 Capability::Snapshot,
                 Capability::Input,
                 Capability::Screenshot,
+                Capability::Dialogs,
             ]),
         },
         TargetPlatform::Linux => PlatformDescriptor {
@@ -154,6 +155,8 @@ pub struct WryConfig {
     pub command_timeout: Duration,
     /// Top inset in logical pixels reserved for desktop shell chrome.
     pub content_top_inset: f64,
+    /// Policy controlling how newly opened JavaScript dialogs are handled.
+    pub dialog_policy: DialogPolicy,
 }
 
 impl Default for WryConfig {
@@ -165,6 +168,7 @@ impl Default for WryConfig {
             visible: true,
             command_timeout: DEFAULT_WRY_COMMAND_TIMEOUT,
             content_top_inset: 0.0,
+            dialog_policy: DialogPolicy::Pending,
         }
     }
 }
@@ -225,7 +229,12 @@ where
     let proxy = event_loop.create_proxy();
     let _shortcut_guard = platform::install_shortcuts(proxy.clone(), config.visible);
     let engine = WryEngine::new(proxy.clone(), config.command_timeout);
-    let mut backend = Some(WryBackend::new(window, proxy, config.content_top_inset));
+    let mut backend = Some(WryBackend::new(
+        window,
+        proxy,
+        config.content_top_inset,
+        config.dialog_policy,
+    ));
     let worker = spawn_worker(engine);
     let mut modifiers = ModifiersState::empty();
 
@@ -309,6 +318,13 @@ where
                             }
                             WryUserEvent::WaitCheckResult { wait_id, result } => {
                                 state.handle_wait_check_result(wait_id, result);
+                            }
+                            WryUserEvent::DialogOpened {
+                                tab_id,
+                                dialog,
+                                dialog_id,
+                            } => {
+                                state.handle_dialog_opened(tab_id, dialog, dialog_id);
                             }
                             WryUserEvent::ShellMessage(_) | WryUserEvent::Shortcut(_) => {}
                         }

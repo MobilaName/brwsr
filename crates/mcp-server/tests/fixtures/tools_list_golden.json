@@ -524,6 +524,37 @@
     }
   },
   {
+    "name": "page_dialog_respond",
+    "description": "Accept or dismiss an active native JavaScript dialog (alert, confirm, prompt, or beforeunload) in a tab.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "How to resolve the active dialog.",
+          "enum": [
+            "accept",
+            "dismiss"
+          ],
+          "type": "string"
+        },
+        "prompt_text": {
+          "description": "Optional text to submit when accepting a prompt dialog.",
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "transcription_status",
     "description": "Return transcription readiness, pinned whisper model status, and active session details.",
     "inputSchema": {

@@ -213,6 +213,15 @@ impl BrowserEngine for SpyMockEngine {
         self.record("resize_window", None);
         self.inner.resize_window(width, height)
     }
+
+    fn respond_dialog(
+        &mut self,
+        tab_id: TabId,
+        response: &browser_domain::DialogResponse,
+    ) -> Result<(), BrowserError> {
+        self.record("respond_dialog", Some(tab_id));
+        self.inner.respond_dialog(tab_id, response)
+    }
 }
 
 #[tokio::test]
@@ -842,6 +851,13 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
         ) -> Result<browser_engine::WindowSize, BrowserError> {
             self.inner.resize_window(width, height)
         }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
     }
 
     let (handle, actor_thread) = EngineActor::spawn_thread(16, || LinkClickEngine {
@@ -1136,6 +1152,276 @@ async fn drag_validates_target_delta_and_revisions() {
         )
         .await;
     assert!(matches!(stale, Err(BrowserError::StaleElement { .. })));
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_resolves() {
+    use browser_core::BrowserEvent;
+    use browser_domain::{DialogAction, DialogInfo, DialogKind, DialogResponse};
+    use page_bridge::RawBridgeElement;
+
+    struct DialogTriggerEngine {
+        inner: MockEngine,
+    }
+    impl BrowserEngine for DialogTriggerEngine {
+        fn capabilities(&self) -> browser_domain::EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> browser_engine::EngineInfo {
+            self.inner.engine_info()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.inner.create_tab(initial_url)?;
+            self.inner.set_tab_snapshot(
+                state.tab_id,
+                RawSnapshot {
+                    url: state.url.clone(),
+                    title: "Dialog Test".to_owned(),
+                    elements: vec![RawBridgeElement {
+                        bridge_id: "b_btn".to_owned(),
+                        role: "button".to_owned(),
+                        name: Some("Open".to_owned()),
+                        text: Some("Open".to_owned()),
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                        frame_id: None,
+                    }],
+                    truncated: false,
+                    warnings: Vec::new(),
+                },
+            )?;
+            Ok(state)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            _element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.open_dialog(
+                tab_id,
+                DialogInfo::new(DialogKind::Confirm, "Proceed?", None),
+            )?;
+            Ok(ActionOutcome {
+                performed: true,
+                navigation_observed: false,
+                dom_changed: false,
+            })
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
+    }
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, || DialogTriggerEngine {
+        inner: MockEngine::new(),
+    })
+    .expect("valid actor");
+    let mut events = handle.event_bus().subscribe();
+    let tab = handle
+        .create_tab(Some("https://dialog.test"))
+        .await
+        .unwrap();
+    let _ = events.recv().await.unwrap(); // TabCreated
+
+    // Respond when no dialog is active -> INVALID_ARGUMENT.
+    let err = handle
+        .respond_dialog(
+            tab.tab_id,
+            DialogResponse {
+                action: DialogAction::Dismiss,
+                prompt_text: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // Snapshot and click the button to open a confirm dialog.
+    let snap = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 100,
+                max_text_len: 200,
+                max_depth: 16,
+            },
+        )
+        .await
+        .unwrap();
+    let el_id = snap.elements[0].element_id;
+    handle
+        .click(tab.tab_id, el_id, snap.document_revision)
+        .await
+        .unwrap();
+
+    // list_tabs surfaces pending_dialog and emits BrowserEvent::DialogOpened.
+    let tabs = handle.list_tabs().await.unwrap();
+    assert_eq!(tabs.len(), 1);
+    let pending = tabs[0].pending_dialog.as_ref().expect("pending_dialog");
+    assert_eq!(pending.kind, DialogKind::Confirm);
+    assert_eq!(pending.message, "Proceed?");
+
+    let ev = events.recv().await.unwrap();
+    assert!(matches!(
+        ev,
+        BrowserEvent::DialogOpened {
+            tab_id,
+            dialog: DialogInfo {
+                kind: DialogKind::Confirm,
+                ..
+            },
+        } if tab_id == tab.tab_id
+    ));
+
+    // capture_snapshot surfaces pending dialog in warnings.
+    let snap_with_dialog = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 100,
+                max_text_len: 200,
+                max_depth: 16,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(snap_with_dialog
+        .warnings
+        .iter()
+        .any(|w| w.contains("pending_dialog") && w.contains("Proceed?")));
+
+    // Resolving the dialog clears pending_dialog.
+    handle
+        .respond_dialog(
+            tab.tab_id,
+            DialogResponse {
+                action: DialogAction::Accept,
+                prompt_text: None,
+            },
+        )
+        .await
+        .unwrap();
+    let tabs_after = handle.list_tabs().await.unwrap();
+    assert!(tabs_after[0].pending_dialog.is_none());
 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");

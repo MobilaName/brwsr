@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use browser_domain::{BrowserError, EngineCapabilities, TabId};
+use browser_domain::{BrowserError, DialogResponse, EngineCapabilities, TabId};
 use browser_engine::{
     BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest,
     TabState, WindowSize,
@@ -158,6 +158,13 @@ pub enum EngineCommand {
         /// Requested height in logical pixels.
         height: u32,
     },
+    /// Resolve an active native JavaScript dialog on `tab_id`.
+    RespondDialog {
+        /// Target tab identifier.
+        tab_id: TabId,
+        /// Dialog resolution action and optional prompt input.
+        response: DialogResponse,
+    },
 }
 
 /// Typed reply returned by [`EngineActor`] to [`BrowserHandle`].
@@ -262,6 +269,9 @@ fn dispatch_to_engine<E: BrowserEngine>(
         EngineCommand::ResizeWindow { width, height } => engine
             .resize_window(width, height)
             .map(EngineReply::WindowSize),
+        EngineCommand::RespondDialog { tab_id, response } => engine
+            .respond_dialog(tab_id, &response)
+            .map(|()| EngineReply::Unit),
     }
 }
 

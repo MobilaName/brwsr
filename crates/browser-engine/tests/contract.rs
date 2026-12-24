@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use browser_domain::{
-    BrowserError, Capability, DeterministicRandom, DocumentRevision, EngineCapabilities,
-    ScreenshotLimits, TabId,
+    BrowserError, Capability, DeterministicRandom, DialogAction, DialogInfo, DialogKind,
+    DialogPolicy, DialogResponse, DocumentRevision, EngineCapabilities, ScreenshotLimits, TabId,
 };
 use browser_engine::{
     BrowserEngine, MockEngine, ScreenshotFormat, ScreenshotOptions, SelectRequest,
@@ -195,6 +195,18 @@ fn every_capability_gated_op_returns_unsupported_capability() {
                 .unwrap_err(),
             Capability::Screenshot,
         ),
+        (
+            empty
+                .respond_dialog(
+                    tab,
+                    &DialogResponse {
+                        action: DialogAction::Dismiss,
+                        prompt_text: None,
+                    },
+                )
+                .unwrap_err(),
+            Capability::Dialogs,
+        ),
     ];
 
     for (err, expected_cap) in cases {
@@ -206,4 +218,73 @@ fn every_capability_gated_op_returns_unsupported_capability() {
         );
         assert_eq!(err.error_code(), "UNSUPPORTED_CAPABILITY");
     }
+}
+
+#[test]
+fn mock_engine_handles_dialog_flows_and_auto_dismiss_policy() {
+    let mut engine = MockEngine::new();
+    let tab = engine.create_tab(Some("https://dialog.test")).unwrap();
+
+    // Prompt dialog surfaces in tab_state and snapshot warnings, then clears on respond.
+    engine
+        .open_dialog(
+            tab.tab_id,
+            DialogInfo::new(DialogKind::Prompt, "Enter code", Some("1234".to_owned())),
+        )
+        .unwrap();
+
+    let state = engine.tab_state(tab.tab_id).unwrap();
+    let pending = state.pending_dialog.expect("pending dialog");
+    assert_eq!(pending.kind, DialogKind::Prompt);
+    assert_eq!(pending.message, "Enter code");
+    assert_eq!(pending.default_value.as_deref(), Some("1234"));
+
+    let snap = engine
+        .capture_snapshot(tab.tab_id, &default_snapshot_request())
+        .unwrap();
+    assert!(snap
+        .warnings
+        .iter()
+        .any(|w| w.contains("pending_dialog") && w.contains("Enter code")));
+
+    engine
+        .respond_dialog(
+            tab.tab_id,
+            &DialogResponse {
+                action: DialogAction::Accept,
+                prompt_text: Some("secret-answer".to_owned()),
+            },
+        )
+        .unwrap();
+
+    assert!(engine
+        .tab_state(tab.tab_id)
+        .unwrap()
+        .pending_dialog
+        .is_none());
+    let last = engine
+        .last_dialog_response(tab.tab_id)
+        .unwrap()
+        .expect("recorded response");
+    assert_eq!(last.action, DialogAction::Accept);
+    assert_eq!(last.prompt_text.as_deref(), Some("secret-answer"));
+
+    // AutoDismiss policy resolves immediately without leaving pending_dialog set.
+    engine.set_dialog_policy(DialogPolicy::AutoDismiss);
+    engine
+        .open_dialog(
+            tab.tab_id,
+            DialogInfo::new(DialogKind::BeforeUnload, "Leave page?", None),
+        )
+        .unwrap();
+    assert!(engine
+        .tab_state(tab.tab_id)
+        .unwrap()
+        .pending_dialog
+        .is_none());
+    let auto = engine
+        .last_dialog_response(tab.tab_id)
+        .unwrap()
+        .expect("auto-dismiss recorded");
+    assert_eq!(auto.action, DialogAction::Dismiss);
 }

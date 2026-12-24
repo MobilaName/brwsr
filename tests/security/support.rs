@@ -296,4 +296,11 @@ impl BrowserEngine for UrlSnapshotMockEngine {
     ) -> Result<browser_engine::WindowSize, BrowserError> {
         self.inner.resize_window(width, height)
     }
+    fn respond_dialog(
+        &mut self,
+        tab_id: TabId,
+        response: &browser_domain::DialogResponse,
+    ) -> Result<(), BrowserError> {
+        self.inner.respond_dialog(tab_id, response)
+    }
 }
