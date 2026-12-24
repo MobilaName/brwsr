@@ -404,7 +404,7 @@
   },
   {
     "name": "page_wait",
-    "description": "Wait for a bounded page condition (navigation_complete, dom_ready, or element_visible).",
+    "description": "Wait for a bounded page condition (navigation_complete, dom_ready, element_visible, element_enabled, text_present, text_gone, url_matches, or network_idle).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -413,17 +413,39 @@
           "enum": [
             "navigation_complete",
             "dom_ready",
-            "element_visible"
+            "element_visible",
+            "element_enabled",
+            "text_present",
+            "text_gone",
+            "url_matches",
+            "network_idle"
           ],
           "type": "string"
         },
         "element_id": {
-          "description": "Opaque element identifier, required when condition is element_visible.",
+          "description": "Opaque element identifier, required when condition is element_visible or element_enabled.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "idle_ms": {
+          "default": 500,
+          "description": "Quiet period in milliseconds with zero in-flight fetch/XHR requests when condition is network_idle.",
+          "maximum": 5000,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "pattern": {
+          "description": "URL substring or prefix pattern, required when condition is url_matches.",
           "minLength": 1,
           "type": "string"
         },
         "tab_id": {
           "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "description": "Target text, required when condition is text_present or text_gone.",
           "minLength": 1,
           "type": "string"
         },

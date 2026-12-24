@@ -239,14 +239,22 @@ Input:
   "tab_id": "tab_...",
   "condition": "dom_ready",
   "element_id": "el_...",
+  "text": "Loading...",
+  "pattern": "/dashboard",
+  "idle_ms": 500,
   "timeout_ms": 10000
 }
 ```
 
-Supported conditions for MVP:
+Supported conditions:
 - `navigation_complete`;
 - `dom_ready`;
-- `element_visible` (`element_id` is optional in the schema and required when `condition` is `element_visible`).
+- `element_visible` (`element_id` is required);
+- `element_enabled` (`element_id` is required);
+- `text_present` (`text` is required, bounded to `1..=1024` bytes);
+- `text_gone` (`text` is required, bounded to `1..=1024` bytes);
+- `url_matches` (`pattern` substring/prefix is required, bounded to `1..=2048` bytes);
+- `network_idle` (`idle_ms` quiet period with zero in-flight `fetch`/`XMLHttpRequest` requests, bounded `100..=5000`, default `500`).
 
 Use bounded timeouts (`timeout_ms`: `1..=30000`, default `10000`).
 

@@ -17,6 +17,7 @@ use credentials::CredentialService;
 use page_bridge::{
     ActionOutcome, BridgeWaitCondition, DragRequest, KeyModifier, PressKeyRequest, ScrollDirection,
     ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    DEFAULT_NETWORK_IDLE_MS, MAX_NETWORK_IDLE_MS,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
@@ -160,6 +161,9 @@ struct PageWaitArgs {
     tab_id: String,
     condition: String,
     element_id: Option<String>,
+    text: Option<String>,
+    pattern: Option<String>,
+    idle_ms: Option<u64>,
     timeout_ms: Option<u64>,
 }
 
@@ -779,6 +783,12 @@ async fn handle_page_scroll(
     Ok(action_result(tab_id, None, outcome))
 }
 
+fn require_wait_arg<T>(value: Option<T>, field: &str, condition: &str) -> Result<T, BrowserError> {
+    value.ok_or_else(|| BrowserError::InvalidArgument {
+        message: format!("{field} is required when condition is {condition}"),
+    })
+}
+
 async fn handle_page_wait(
     handle: Option<&BrowserHandle>,
     arguments: Option<JsonObject>,
@@ -790,46 +800,60 @@ async fn handle_page_wait(
     let handle = require_handle(handle)?;
 
     let (element_id, outcome) = match args.condition.as_str() {
-        "dom_ready" => {
-            let outcome = handle
-                .wait(
-                    tab_id,
-                    WaitRequest {
-                        condition: BridgeWaitCondition::DomReady,
-                        timeout_ms,
-                    },
-                )
-                .await?;
-            (None, outcome)
-        }
-        "navigation_complete" => {
-            let outcome = handle
-                .wait(
-                    tab_id,
-                    WaitRequest {
-                        condition: BridgeWaitCondition::NavigationComplete,
-                        timeout_ms,
-                    },
-                )
-                .await?;
-            (None, outcome)
-        }
         "element_visible" => {
-            let raw_id = args
-                .element_id
-                .ok_or_else(|| BrowserError::InvalidArgument {
-                    message: "element_id is required when condition is element_visible".to_owned(),
-                })?;
+            let raw_id = require_wait_arg(args.element_id, "element_id", "element_visible")?;
             let el_id = ElementId::parse(&raw_id)?;
             let outcome = handle
                 .wait_element_visible(tab_id, el_id, timeout_ms)
                 .await?;
             (Some(el_id), outcome)
         }
-        other => {
-            return Err(BrowserError::InvalidArgument {
-                message: format!("invalid wait condition: {other}"),
-            });
+        "element_enabled" => {
+            let raw_id = require_wait_arg(args.element_id, "element_id", "element_enabled")?;
+            let el_id = ElementId::parse(&raw_id)?;
+            let outcome = handle
+                .wait_element_enabled(tab_id, el_id, timeout_ms)
+                .await?;
+            (Some(el_id), outcome)
+        }
+        cond => {
+            let condition = match cond {
+                "dom_ready" => BridgeWaitCondition::DomReady,
+                "navigation_complete" => BridgeWaitCondition::NavigationComplete,
+                "text_present" => BridgeWaitCondition::TextPresent {
+                    text: require_wait_arg(args.text, "text", "text_present")?,
+                },
+                "text_gone" => BridgeWaitCondition::TextGone {
+                    text: require_wait_arg(args.text, "text", "text_gone")?,
+                },
+                "url_matches" => BridgeWaitCondition::UrlMatches {
+                    pattern: require_wait_arg(args.pattern, "pattern", "url_matches")?,
+                },
+                "network_idle" => {
+                    let idle_u64 = args
+                        .idle_ms
+                        .unwrap_or_else(|| u64::from(DEFAULT_NETWORK_IDLE_MS));
+                    let idle_ms =
+                        u32::try_from(idle_u64).map_err(|_| BrowserError::ResourceLimit {
+                            limit: format!(
+                                "idle_ms must be at most {MAX_NETWORK_IDLE_MS}, got {idle_u64}"
+                            ),
+                        })?;
+                    BridgeWaitCondition::NetworkIdle { idle_ms }
+                }
+                other => {
+                    return Err(BrowserError::InvalidArgument {
+                        message: format!("invalid wait condition: {other}"),
+                    });
+                }
+            };
+            let request = WaitRequest {
+                condition,
+                timeout_ms,
+            };
+            request.validate()?;
+            let outcome = handle.wait(tab_id, request).await?;
+            (None, outcome)
         }
     };
 

@@ -798,6 +798,105 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         "ELEMENT_NOT_FOUND"
     );
 
+    // 5b. Extended page_wait conditions (text_present, text_gone, url_matches, element_enabled, network_idle)
+    for (label, args) in [
+        (
+            "text_present",
+            json!({ "tab_id": tab_id, "condition": "text_present", "text": "Submit" }),
+        ),
+        (
+            "text_gone",
+            json!({ "tab_id": tab_id, "condition": "text_gone", "text": "Loading..." }),
+        ),
+        (
+            "url_matches",
+            json!({ "tab_id": tab_id, "condition": "url_matches", "pattern": "example.com" }),
+        ),
+        (
+            "element_enabled",
+            json!({ "tab_id": tab_id, "condition": "element_enabled", "element_id": btn_el }),
+        ),
+        (
+            "network_idle default",
+            json!({ "tab_id": tab_id, "condition": "network_idle" }),
+        ),
+        (
+            "network_idle explicit",
+            json!({ "tab_id": tab_id, "condition": "network_idle", "idle_ms": 250, "timeout_ms": 3000 }),
+        ),
+    ] {
+        let res = mcp.call_tool("page_wait", args).await?;
+        assert_eq!(res["isError"], false, "{label} should succeed: {res}");
+        assert_eq!(res["structuredContent"]["performed"], true);
+    }
+
+    // Extended page_wait timeout paths
+    for (label, args) in [
+        (
+            "text_present timeout",
+            json!({ "tab_id": tab_id, "condition": "text_present", "text": "NeverAppears", "timeout_ms": 50 }),
+        ),
+        (
+            "text_gone timeout",
+            json!({ "tab_id": tab_id, "condition": "text_gone", "text": "Submit", "timeout_ms": 50 }),
+        ),
+        (
+            "url_matches timeout",
+            json!({ "tab_id": tab_id, "condition": "url_matches", "pattern": "/nope", "timeout_ms": 50 }),
+        ),
+    ] {
+        let res = mcp.call_tool("page_wait", args).await?;
+        assert_eq!(
+            res["structuredContent"]["code"], "TIMEOUT",
+            "{label}: {res}"
+        );
+    }
+
+    // Extended page_wait validation & element_not_found errors
+    for (label, args, expected_code) in [
+        (
+            "text_present missing text",
+            json!({ "tab_id": tab_id, "condition": "text_present" }),
+            "INVALID_ARGUMENT",
+        ),
+        (
+            "text_gone missing text",
+            json!({ "tab_id": tab_id, "condition": "text_gone" }),
+            "INVALID_ARGUMENT",
+        ),
+        (
+            "url_matches missing pattern",
+            json!({ "tab_id": tab_id, "condition": "url_matches" }),
+            "INVALID_ARGUMENT",
+        ),
+        (
+            "element_enabled missing element_id",
+            json!({ "tab_id": tab_id, "condition": "element_enabled" }),
+            "INVALID_ARGUMENT",
+        ),
+        (
+            "element_enabled unknown element_id",
+            json!({ "tab_id": tab_id, "condition": "element_enabled", "element_id": "el_0000000000000000" }),
+            "ELEMENT_NOT_FOUND",
+        ),
+        (
+            "network_idle too small",
+            json!({ "tab_id": tab_id, "condition": "network_idle", "idle_ms": 50 }),
+            "INVALID_ARGUMENT",
+        ),
+        (
+            "network_idle too large",
+            json!({ "tab_id": tab_id, "condition": "network_idle", "idle_ms": 5001 }),
+            "RESOURCE_LIMIT",
+        ),
+    ] {
+        let res = mcp.call_tool("page_wait", args).await?;
+        assert_eq!(
+            res["structuredContent"]["code"], expected_code,
+            "{label}: {res}"
+        );
+    }
+
     // 6. page_screenshot (png default + jpeg + invalid format)
     let shot_png = mcp
         .call_tool("page_screenshot", json!({ "tab_id": tab_id }))
