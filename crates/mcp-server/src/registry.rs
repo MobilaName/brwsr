@@ -343,6 +343,28 @@ pub fn mvp_tools() -> Vec<Tool> {
             tab_id_only_schema("Opaque identifier of the target tab."),
         ),
         tool(
+            "page_dialog_respond",
+            "Accept or dismiss an active native JavaScript dialog (alert, confirm, prompt, or beforeunload) in a tab.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "action",
+                        enum_prop(
+                            "How to resolve the active dialog.",
+                            &["accept", "dismiss"],
+                            None,
+                        ),
+                    ),
+                    (
+                        "prompt_text",
+                        string_prop("Optional text to submit when accepting a prompt dialog."),
+                    ),
+                ],
+                &["tab_id", "action"],
+            ),
+        ),
+        tool(
             "transcription_status",
             "Return transcription readiness, pinned whisper model status, and active session details.",
             object_schema(Vec::new(), &[]),

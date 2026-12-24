@@ -533,6 +533,14 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         ) -> Result<browser_engine::WindowSize, BrowserError> {
             self.0.resize_window(width, height)
         }
+
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.0.respond_dialog(tab_id, response)
+        }
     }
 
     let (handle, _actor_join) = EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, || {
@@ -1000,6 +1008,14 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
         ) -> Result<browser_engine::WindowSize, BrowserError> {
             self.inner.resize_window(width, height)
         }
+
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
     }
 
     let (handle, _join) =
@@ -1420,6 +1436,14 @@ async fn credential_fill_types_username_password_otp_and_enforces_origin_and_rev
             height: u32,
         ) -> Result<browser_engine::WindowSize, BrowserError> {
             self.inner.resize_window(width, height)
+        }
+
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
         }
     }
 
@@ -1904,6 +1928,14 @@ async fn page_select_option_validates_criteria_and_revision(
         ) -> Result<browser_engine::WindowSize, BrowserError> {
             self.0.resize_window(width, height)
         }
+
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.0.respond_dialog(tab_id, response)
+        }
     }
 
     let (handle, actor) = EngineActor::spawn_thread(32, || SelectMockEngine(MockEngine::new()))?;
@@ -2188,6 +2220,14 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
         ) -> Result<browser_engine::WindowSize, BrowserError> {
             self.0.resize_window(width, height)
         }
+
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.0.respond_dialog(tab_id, response)
+        }
     }
 
     let (handle, actor) = EngineActor::spawn_thread(16, || DragMockEngine(MockEngine::new()))?;
@@ -2267,6 +2307,312 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
         .await?;
     assert_eq!(stale["isError"], true);
     assert_eq!(stale["structuredContent"]["code"], "STALE_ELEMENT");
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_dialog_respond_surfaces_pending_dialog_resolves_and_redacts_prompt_text(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use browser_core::BrowserEvent;
+    use browser_domain::{DialogAction, DialogInfo, DialogKind, DialogResponse};
+    use std::sync::{Arc, Mutex};
+
+    struct DialogMockEngine {
+        inner: MockEngine,
+        recorded: Arc<Mutex<Vec<DialogResponse>>>,
+    }
+    impl BrowserEngine for DialogMockEngine {
+        fn capabilities(&self) -> browser_domain::EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> browser_engine::EngineInfo {
+            self.inner.engine_info()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.inner.create_tab(initial_url)?;
+            self.inner.set_tab_snapshot(
+                state.tab_id,
+                RawSnapshot {
+                    url: state.url.clone(),
+                    title: "Dialog".to_owned(),
+                    elements: vec![RawBridgeElement {
+                        bridge_id: "b_prompt".to_owned(),
+                        role: "button".to_owned(),
+                        name: Some("Ask".to_owned()),
+                        text: Some("Ask".to_owned()),
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                        frame_id: None,
+                    }],
+                    truncated: false,
+                    warnings: Vec::new(),
+                },
+            )?;
+            Ok(state)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            let outcome = self.inner.click(tab_id, element_id)?;
+            self.inner.open_dialog(
+                tab_id,
+                DialogInfo::new(
+                    DialogKind::Prompt,
+                    "Enter verification code",
+                    Some("0000".to_owned()),
+                ),
+            )?;
+            Ok(outcome)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &DialogResponse,
+        ) -> Result<(), BrowserError> {
+            if let Ok(mut guard) = self.recorded.lock() {
+                guard.push(response.clone());
+            }
+            self.inner.respond_dialog(tab_id, response)
+        }
+    }
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let recorded_clone = Arc::clone(&recorded);
+    let (handle, actor) = EngineActor::spawn_thread(16, move || DialogMockEngine {
+        inner: MockEngine::new(),
+        recorded: recorded_clone,
+    })?;
+
+    let mut events = handle.event_bus().subscribe();
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://dialog.test" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("tab_id")?
+        .to_owned();
+    let _ = events.recv().await.ok_or("TabCreated event")?;
+
+    // Snapshot and click the button to trigger a prompt dialog.
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("document_revision")?;
+    let el_id = snap["structuredContent"]["elements"][0]["element_id"]
+        .as_str()
+        .ok_or("element_id")?
+        .to_owned();
+
+    let click_res = mcp
+        .call_tool(
+            "page_click",
+            json!({ "tab_id": tab_id, "element_id": el_id, "expected_revision": rev }),
+        )
+        .await?;
+    assert_eq!(click_res["isError"], false);
+
+    // tabs_list surfaces pending_dialog and emits BrowserEvent::DialogOpened.
+    let list = mcp.call_tool("tabs_list", json!({})).await?;
+    assert_eq!(list["isError"], false);
+    assert_eq!(
+        list["structuredContent"]["tabs"][0]["pending_dialog"]["kind"],
+        "prompt"
+    );
+    assert_eq!(
+        list["structuredContent"]["tabs"][0]["pending_dialog"]["message"],
+        "Enter verification code"
+    );
+    assert_eq!(
+        list["structuredContent"]["tabs"][0]["pending_dialog"]["default_value"],
+        "0000"
+    );
+
+    let ev = events.recv().await.ok_or("DialogOpened event")?;
+    assert!(matches!(
+        ev,
+        BrowserEvent::DialogOpened {
+            dialog: DialogInfo {
+                kind: DialogKind::Prompt,
+                ..
+            },
+            ..
+        }
+    ));
+
+    // page_snapshot surfaces pending dialog in warnings.
+    let snap_with_dialog = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let warnings = snap_with_dialog["structuredContent"]["warnings"]
+        .as_array()
+        .ok_or("warnings")?;
+    assert!(warnings.iter().any(|w| {
+        w.as_str()
+            .is_some_and(|s| s.contains("pending_dialog") && s.contains("Enter verification code"))
+    }));
+
+    // Invalid action -> INVALID_ARGUMENT.
+    let bad_action = mcp
+        .call_tool(
+            "page_dialog_respond",
+            json!({ "tab_id": tab_id, "action": "ignore" }),
+        )
+        .await?;
+    assert_eq!(bad_action["isError"], true);
+    assert_eq!(bad_action["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Resolve with prompt_text and verify redaction in Debug.
+    let secret = "top-secret-otp-999";
+    let resolved = mcp
+        .call_tool(
+            "page_dialog_respond",
+            json!({ "tab_id": tab_id, "action": "accept", "prompt_text": secret }),
+        )
+        .await?;
+    assert_eq!(resolved["isError"], false);
+    assert_eq!(resolved["structuredContent"]["resolved"], true);
+    assert_eq!(resolved["structuredContent"]["action"], "accept");
+
+    {
+        let recorded_guard = recorded.lock().map_err(|_| "recorded mutex poisoned")?;
+        assert_eq!(recorded_guard.len(), 1);
+        assert_eq!(recorded_guard[0].action, DialogAction::Accept);
+        assert_eq!(recorded_guard[0].prompt_text.as_deref(), Some(secret));
+        let debug_str = format!("{:?}", recorded_guard[0]);
+        assert!(
+            !debug_str.contains(secret),
+            "DialogResponse Debug must redact prompt_text: {debug_str}"
+        );
+        assert!(debug_str.contains("<redacted>"));
+    }
+
+    // Subsequent tabs_list has no pending_dialog.
+    let list_after = mcp.call_tool("tabs_list", json!({})).await?;
+    assert!(list_after["structuredContent"]["tabs"][0]
+        .get("pending_dialog")
+        .is_none());
 
     server.shutdown().await;
     drop(mcp);
