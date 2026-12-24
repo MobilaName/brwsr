@@ -515,7 +515,6 @@ mod macos_e2e {
                 "tab_id": tab_id,
                 "element_id": name_id,
                 "text": "Bob",
-                "clear_first": true,
                 "expected_revision": rev,
             }),
         )
