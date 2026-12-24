@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use browser_domain::{BrowserError, DocumentRevision, TabId};
+use browser_domain::{BrowserError, DialogInfo, DocumentRevision, TabId};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
@@ -59,6 +59,14 @@ pub enum BrowserEvent {
         revision: DocumentRevision,
         /// Stable MCP error code describing the failure (never raw details).
         error_code: String,
+    },
+    /// A native JavaScript dialog (`alert`, `confirm`, `prompt`, `beforeunload`)
+    /// opened on `tab_id` and is awaiting resolution.
+    DialogOpened {
+        /// Identifier of the tab that opened the dialog.
+        tab_id: TabId,
+        /// Bounded metadata describing the pending dialog.
+        dialog: DialogInfo,
     },
 }
 

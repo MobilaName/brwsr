@@ -108,25 +108,40 @@ impl TabRegistry {
         Ok(entry.queue.gate)
     }
 
-    pub(crate) fn sync_tab_from_engine(&mut self, engine_state: &TabState) {
-        let Some(entry) = self.tabs.get_mut(&engine_state.tab_id) else {
-            return;
-        };
+    pub(crate) fn sync_tab_from_engine(
+        &mut self,
+        engine_state: &TabState,
+    ) -> Option<browser_domain::DialogInfo> {
+        let entry = self.tabs.get_mut(&engine_state.tab_id)?;
         if engine_state.revision > entry.state.revision {
             self.elements
                 .invalidate_tab(engine_state.tab_id, engine_state.revision);
         }
+        let mut opened = None;
         if engine_state.revision >= entry.state.revision {
+            if let Some(ref dialog) = engine_state.pending_dialog {
+                if entry.state.pending_dialog.as_ref() != Some(dialog) {
+                    opened = Some(dialog.clone());
+                }
+            }
             let active = entry.state.active;
             entry.state = engine_state.clone();
             entry.state.active = active;
         }
+        opened
     }
 
-    pub(crate) fn sync_from_engine(&mut self, engine_tabs: &[TabState]) {
+    pub(crate) fn sync_from_engine(
+        &mut self,
+        engine_tabs: &[TabState],
+    ) -> Vec<(TabId, browser_domain::DialogInfo)> {
+        let mut opened = Vec::new();
         for engine_state in engine_tabs {
-            self.sync_tab_from_engine(engine_state);
+            if let Some(dialog) = self.sync_tab_from_engine(engine_state) {
+                opened.push((engine_state.tab_id, dialog));
+            }
         }
+        opened
     }
 }
 

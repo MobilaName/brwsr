@@ -381,6 +381,7 @@ where
         visible: config.visible,
         command_timeout: Duration::from_secs(30),
         content_top_inset: CHROME_HEIGHT,
+        ..WryConfig::default()
     };
 
     run_event_loop_with_shell(
