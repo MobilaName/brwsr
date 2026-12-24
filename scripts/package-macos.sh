@@ -49,11 +49,11 @@ plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
 plutil -lint "$ENTITLEMENTS_SRC" >/dev/null
 
 if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
-    SIGN_ARGS=(--force --deep --options runtime --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY")
     if [[ "$MACOS_SIGN_IDENTITY" != "-" ]]; then
-        SIGN_ARGS+=(--timestamp)
+        codesign --force --deep --options runtime --timestamp --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY" "$APP_BUNDLE"
+    else
+        codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS_SRC" --sign "$MACOS_SIGN_IDENTITY" "$APP_BUNDLE"
     fi
-    codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE"
     codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
     echo "Built and signed: $APP_BUNDLE (identity: $MACOS_SIGN_IDENTITY)"
 else

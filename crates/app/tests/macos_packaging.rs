@@ -266,10 +266,8 @@ mod macos_tests {
             "macOS packaging step must invoke ./scripts/package-macos.sh"
         );
         assert!(
-            macos_step.contains("COPYFILE_DISABLE=1 tar -czf")
-                && macos_step.contains("target/${{ matrix.target }}/release/bundle/macos")
-                && macos_step.contains("\"Brwsr.app\""),
-            "macOS packaging step must archive Brwsr.app from target/<target>/release/bundle/macos"
+            macos_step.contains("DMG_PATH") && macos_step.contains("hdiutil attach"),
+            "macOS packaging step must build and verify a .dmg containing Brwsr.app"
         );
         assert!(
             !macos_step.contains("${{ matrix.bin_name }}"),
@@ -282,7 +280,7 @@ mod macos_tests {
         ] {
             assert!(
                 macos_step.contains(required),
-                "macOS packaging step must verify {required} inside the tarball"
+                "macOS packaging step must verify {required} inside the DMG"
             );
         }
     }

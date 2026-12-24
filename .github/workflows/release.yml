@@ -169,7 +169,7 @@ jobs:
 
           echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY_SECRET" >> "$GITHUB_ENV"
 
-      - name: Package, sign, and notarize artifact (macOS)
+      - name: Package artifact (macOS)
         if: matrix.os == 'macos'
         shell: bash
         env:
