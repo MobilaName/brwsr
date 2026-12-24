@@ -61,7 +61,13 @@ impl SnapshotBuilder {
         registry.begin_snapshot(tab_id, revision)?;
 
         let mut truncated = raw.truncated;
-        let mut warnings = raw.warnings;
+        let mut warnings = Vec::with_capacity(raw.warnings.len());
+        for w in raw.warnings {
+            let trimmed = w.trim();
+            if !trimmed.is_empty() {
+                push_warning_once(&mut warnings, trimmed);
+            }
+        }
         let mut text_truncated_warned = false;
         let mut total_chars: usize = 0;
         let mut total_bytes: usize = 0;
