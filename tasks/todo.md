@@ -1,106 +1,62 @@
-# Todo: Persistent & Queryable Audio Transcription (Option 2)
+# Todo: Fix Windows `about:blank` Black Screen (`bring_webview_to_front`)
 
-## Task 1: SQLite migration v5 and `TranscriptionRepo` in `crates/persistence`
+## Task 1: Add `windows` target dependency and implement `bring_webview_to_front` in `crates/browser-engine-wry`
 
-**Description:** Add schema migration v5 (`transcription_sessions` and `transcription_segments` tables with time-range index) and implement `TranscriptionRepo` in `crates/persistence` with unit tests.
+**Description:** Enable the `windows` crate (`0.62`) for `cfg(target_os = "windows")` in `crates/browser-engine-wry/Cargo.toml` and implement `bring_webview_to_front` in `crates/browser-engine-wry/src/windows.rs` using `WebViewExtWindows::hwnd` and `SetWindowPos(..., Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)`. Update the doc comment on `browser_engine_wry::bring_webview_to_front` in `crates/browser-engine-wry/src/lib.rs`.
 
 **Acceptance criteria:**
-- [x] `LATEST_SCHEMA_VERSION` bumped to `5`; `transcription_sessions` and `transcription_segments` tables created with `idx_transcription_segments_session_time (session_id, start_ms, end_ms)`.
-- [x] `schema_contains_no_secret_columns` test passes with the new tables.
-- [x] `TranscriptionRepo` supports `max_session_number`, `create_session`, `mark_session_state`, `get_session`, `list_sessions`, `delete_session`, `prune_sessions(max_sessions, max_age_secs, now_unix_secs)`, `insert_segment` (with optional `max_segments` cap), `count_segments`, and `query_segments` (`since_seq`, `start_ms`, `end_ms`, case-insensitive `query`, `limit` + `has_more`).
-- [x] `prune_sessions` only deletes non-active (`state = 'idle'`) sessions and cascades segment deletion via `ON DELETE CASCADE`.
-- [x] `Db::transcription(&self)` and public types are exported from `crates/persistence/src/lib.rs`.
+- [x] `crates/browser-engine-wry/Cargo.toml` adds `[target.'cfg(target_os = "windows")'.dependencies]` with `windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }`.
+- [x] `crates/browser-engine-wry/src/windows.rs` implements `bring_webview_to_front` using `SetWindowPos` with `HWND_TOP` and `SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE` (no `unwrap()`/`expect()`).
+- [x] `crates/browser-engine-wry/src/lib.rs` doc comment on `bring_webview_to_front` accurately describes both macOS (`NSView`) and Windows (`HWND_TOP`).
 
 **Verification:**
-- [x] `cargo test -p persistence`
+- [x] `cargo fmt --all -- --check`
+- [x] `cargo clippy -p browser-engine-wry --all-targets -- -D warnings`
+- [x] `cargo test -p browser-engine-wry`
 
 **Dependencies:** None
 
 **Files likely touched:**
-- `crates/persistence/src/migrations.rs`
-- `crates/persistence/src/transcription.rs` (new)
-- `crates/persistence/src/db.rs`
-- `crates/persistence/src/lib.rs`
+- `crates/browser-engine-wry/Cargo.toml`
+- `crates/browser-engine-wry/src/windows.rs`
+- `crates/browser-engine-wry/src/lib.rs`
 
-**Estimated scope:** Medium (4 files)
+**Estimated scope:** Small (3 files)
 
 ---
 
-## Task 2: SQLite-backed `TranscriptionWorker` and filtered `TranscriptionHandle`
+## Checkpoint: Implementation
+- [x] `cargo fmt --all -- --check` passes
+- [x] `cargo clippy -p browser-engine-wry --all-targets -- -D warnings` passes
+- [x] `cargo test -p browser-engine-wry` passes on macOS
 
-**Description:** Replace `VecDeque<TranscriptSegment>` in `crates/transcription` with `persistence::Db`, initialize `session_counter` from existing DB sessions, and add time-range, keyword, and compact text query support.
+---
+
+## Task 2: Add Windows `bring_to_front` regression test and update `docs/PLATFORMS.md`
+
+**Description:** Add a `#[cfg(target_os = "windows")]` test module to `crates/browser-engine-wry/tests/bring_to_front.rs` that creates a chrome child `WebView` and a tab `WebView`, calls `bring_webview_to_front`, and asserts via Win32 `GetParent` + `GetTopWindow` that the chrome `HWND` is the topmost child window. Update `docs/PLATFORMS.md` to note the Windows `bring_webview_to_front` implementation (still unverified on a Windows host).
 
 **Acceptance criteria:**
-- [x] `WorkerConfig` has `db_path: Option<PathBuf>` (`None` uses `Db::open_in_memory()`), `max_segments: Option<usize>` (`None` = unlimited retention), `retention_max_sessions: Option<usize>` (default `Some(20)`), and `retention_max_age_secs: Option<u64>` (default `Some(30 * 24 * 3600)`).
-- [x] `TranscriptionWorker::spawn` opens `Db` before spawning the thread (surfacing DB errors cleanly), runs `prune_sessions` on startup and `start_session`, and initializes `session_counter` from `max_session_number()`.
-- [x] `TranscriptionStatus` includes `recent_sessions` summary list; `TranscriptionReadResult` supports `format: TranscriptFormat` (`Segments` | `Text`) with optional `text` field.
-- [x] `TranscriptionHandle::read_filtered(TranscriptionReadQuery)` supports `since_seq`, `start_ms`, `end_ms`, `query`, `format`, and `limit`, and can query any persisted session (active, stopped, or from a prior worker run).
-- [x] `TranscriptionHandle::delete_session(session_id)` deletes a stopped/past session (rejecting an active session with `InvalidArgument`).
-- [x] Existing `TranscriptionHandle::read(session_id, since_seq, limit)` remains backwards-compatible.
+- [x] `crates/browser-engine-wry/tests/bring_to_front.rs` has `#[cfg(target_os = "windows")] mod windows_test` verifying `GetTopWindow(parent) == Ok(chrome_hwnd)` (or matching `windows 0.62` return type).
+- [x] `docs/PLATFORMS.md` reflects the Windows `bring_webview_to_front` (`SetWindowPos` / `HWND_TOP`) note under Platform Gating Notes.
+- [x] All macOS workspace checks pass (`cargo fmt`, `cargo clippy`, `cargo test -p browser-engine-wry`, `cargo test -p app --test shell_controller`).
 
 **Verification:**
-- [x] `cargo test -p transcription`
+- [x] `cargo fmt --all -- --check`
+- [x] `cargo clippy --workspace --all-targets -- -D warnings`
+- [x] `cargo test -p browser-engine-wry`
+- [x] `cargo test -p app --test shell_controller`
 
 **Dependencies:** Task 1
 
 **Files likely touched:**
-- `crates/transcription/Cargo.toml`
-- `crates/transcription/src/lib.rs`
-- `crates/transcription/src/handle.rs`
-- `crates/transcription/src/worker.rs`
-- `crates/transcription/tests/session_lifecycle.rs`
+- `crates/browser-engine-wry/tests/bring_to_front.rs`
+- `docs/PLATFORMS.md`
 
-**Estimated scope:** Medium (5 files)
+**Estimated scope:** Small (2 files)
 
 ---
 
-## Task 3: Wire `db_path` in `crates/app`, extend `transcription_read`, and add `transcription_delete` MCP tool
-
-**Description:** Configure `AppRuntime` to pass `brwsr.db` to `TranscriptionWorker`, extend `transcription_read` in `crates/mcp-server` with `start_ms`, `end_ms`, `query`, and `format`, add `transcription_delete` for explicit session cleanup, and update the golden schema fixture and docs.
-
-**Acceptance criteria:**
-- [x] `AppRuntime::boot_with_options` passes `db_path: Some(db_path.clone())` in `WorkerConfig`.
-- [x] `transcription_read` schema and `TranscriptionReadArgs` accept optional `start_ms`, `end_ms`, `query`, and `format` (`"segments" | "text"`), validating `start_ms <= end_ms` and non-empty `query`.
-- [x] `transcription_delete` (`session_id`) deletes a persisted stopped session and its segments (rejects unknown or currently active sessions).
-- [x] `crates/mcp-server/tests/fixtures/tools_list_golden.json`, `MCP_SPEC.md`, and `crates/mcp-server/skills/brwsr/SKILL.md` are updated to match.
-- [x] Integration tests in `crates/mcp-server/tests/transcription_handlers.rs` verify time-range, keyword, compact text, session deletion, and invalid-argument handling.
-
-**Verification:**
-- [x] `cargo test -p mcp-server`
-- [x] `cargo test -p app --test app_lifecycle`
-
-**Dependencies:** Task 2
-
-**Files likely touched:**
-- `crates/app/src/lifecycle.rs`
-- `crates/mcp-server/src/handlers.rs`
-- `crates/mcp-server/src/registry.rs`
-- `crates/mcp-server/tests/transcription_handlers.rs`
-- `crates/mcp-server/tests/fixtures/tools_list_golden.json`
-- `crates/mcp-server/skills/brwsr/SKILL.md`
-- `MCP_SPEC.md`
-
-**Estimated scope:** Medium-Large (7 files; mostly small schema/doc updates alongside handler)
-
----
-
-## Task 4: Security, formatting, and clippy verification
-
-**Description:** Verify no transcript text or search queries are logged, and run formatting, clippy, and security tests across affected crates while keeping `target/debug` disk usage bounded.
-
-**Acceptance criteria:**
-- [x] `cargo fmt --all -- --check` passes.
-- [x] `cargo clippy -p persistence -p transcription -p mcp-server -p app --all-targets -- -D warnings` passes.
-- [x] `cargo test --test logs_and_masking` (or workspace security test) passes, confirming transcript text and query strings are not logged.
-
-**Verification:**
-- [x] `cargo fmt --all -- --check`
-- [x] `cargo clippy -p persistence -p transcription -p mcp-server -p app --all-targets -- -D warnings`
-- [x] `cargo test --test logs_and_masking`
-
-**Dependencies:** Task 3
-
-**Files likely touched:**
-- None (verification only; fix any lint/test issues if found)
-
-**Estimated scope:** XS
+## Checkpoint: Complete
+- [x] All acceptance criteria met
+- [x] Ready for review and publish
