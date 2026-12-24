@@ -104,6 +104,7 @@ fn security_password_and_secret_values_never_appear_in_snapshots(
                 sensitive: false,
                 input_type: Some("password".to_owned()),
                 value: Some(secret_pw.to_owned()),
+                frame_id: None,
             },
             RawBridgeElement {
                 bridge_id: "b_cc".to_owned(),
@@ -117,6 +118,7 @@ fn security_password_and_secret_values_never_appear_in_snapshots(
                 sensitive: false,
                 input_type: Some("text".to_owned()),
                 value: Some(secret_cc.to_owned()),
+                frame_id: None,
             },
             RawBridgeElement {
                 bridge_id: "b_hid".to_owned(),
@@ -130,6 +132,7 @@ fn security_password_and_secret_values_never_appear_in_snapshots(
                 sensitive: false,
                 input_type: Some("hidden".to_owned()),
                 value: Some(secret_hidden.to_owned()),
+                frame_id: None,
             },
         ],
         truncated: false,
@@ -185,6 +188,7 @@ async fn security_secrets_absent_from_logs_manifest_and_error_reports(
                 sensitive: true,
                 input_type: Some("password".to_owned()),
                 value: Some(secret_form_password.clone()),
+                frame_id: None,
             }],
             truncated: false,
             warnings: vec![],

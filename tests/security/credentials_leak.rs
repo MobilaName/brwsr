@@ -143,6 +143,7 @@ async fn security_credential_secrets_never_leak_via_mcp_errors_debug_or_logs(
                 value: None,
                 input_type: Some("password".to_owned()),
                 sensitive: true,
+                frame_id: None,
             }],
         },
     );

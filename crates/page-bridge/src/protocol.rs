@@ -420,6 +420,9 @@ pub struct RawBridgeElement {
     pub input_type: Option<String>,
     /// Current input value, if non-sensitive; redacted in `Debug` output.
     pub value: Option<String>,
+    /// Optional bridge-local frame identifier when the element belongs to an iframe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_id: Option<String>,
 }
 
 impl fmt::Debug for RawBridgeElement {
@@ -436,6 +439,7 @@ impl fmt::Debug for RawBridgeElement {
             .field("sensitive", &self.sensitive)
             .field("input_type", &self.input_type)
             .field("value", &self.value.as_ref().map(|_| "<redacted>"))
+            .field("frame_id", &self.frame_id)
             .finish()
     }
 }

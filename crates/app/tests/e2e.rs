@@ -46,6 +46,8 @@ mod macos_e2e {
     const SPA_HTML: &str = include_str!("../../../tests/fixtures/spa.html");
     const DELAYED_HTML: &str = include_str!("../../../tests/fixtures/delayed.html");
     const SHADOW_DOM_HTML: &str = include_str!("../../../tests/fixtures/shadow_dom.html");
+    const IFRAME_HTML: &str = include_str!("../../../tests/fixtures/iframe.html");
+    const IFRAME_CHILD_HTML: &str = include_str!("../../../tests/fixtures/iframe_child.html");
 
     struct FixtureServer {
         base_url: String,
@@ -122,6 +124,12 @@ mod macos_e2e {
             "/page2" => ("200 OK", PAGE2_HTML.to_owned()),
             "/spa" | "/spa/settings" => ("200 OK", SPA_HTML.to_owned()),
             "/shadow-dom" => ("200 OK", SHADOW_DOM_HTML.to_owned()),
+            "/iframe" => ("200 OK", IFRAME_HTML.to_owned()),
+            "/iframe-child" => ("200 OK", IFRAME_CHILD_HTML.to_owned()),
+            "/iframe-child-reloaded" => (
+                "200 OK",
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>Reloaded</title></head><body><button id=\"reloaded-btn\" type=\"button\">Reloaded Frame</button></body></html>".to_owned(),
+            ),
             "/delayed" => {
                 thread::sleep(Duration::from_millis(150));
                 ("200 OK", DELAYED_HTML.to_owned())
@@ -570,6 +578,197 @@ mod macos_e2e {
         let _nested = find_element(&after, "Nested Clicked");
     }
 
+    async fn wait_for_snapshot_element(mcp: &mut McpClient, tab_id: &str, label: &str) -> Value {
+        for _ in 0..40 {
+            let snap = mcp
+                .call_tool_ok("page_snapshot", json!({ "tab_id": tab_id }))
+                .await;
+            let found = snap["elements"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter().any(|el| {
+                        el["name"].as_str() == Some(label) || el["text"].as_str() == Some(label)
+                    })
+                })
+                .unwrap_or(false);
+            if found {
+                return snap;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("timed out waiting for snapshot element '{label}'");
+    }
+
+    async fn verify_iframes(mcp: &mut McpClient, tab_id: &str, iframe_url: &str) {
+        mcp.call_tool_ok(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": iframe_url }),
+        )
+        .await;
+        let _ = wait_and_snapshot(mcp, tab_id).await;
+        let snap = wait_for_snapshot_element(mcp, tab_id, "Nested Frame Action").await;
+        let snap_raw = snap.to_string();
+        assert!(
+            !snap_raw.contains("iframe-pw-secret"),
+            "iframe password value must be masked: {snap_raw}"
+        );
+        assert!(
+            !snap_raw.contains("Cross Secret"),
+            "cross-origin/sandboxed iframe content must not be traversed: {snap_raw}"
+        );
+        let warnings = snap["warnings"].as_array().expect("snapshot.warnings");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.as_str() == Some("cross_origin_iframe_skipped: 1")),
+            "expected cross_origin_iframe_skipped: 1 warning in {warnings:?}"
+        );
+
+        let rev = snap["document_revision"].as_u64().expect("revision");
+        let pw_el = find_element(&snap, "Frame Password");
+        assert_eq!(pw_el["sensitive"], json!(true));
+        assert!(pw_el.get("value").is_none() || pw_el["value"].is_null());
+
+        let user_id = find_element(&snap, "Frame User")["element_id"]
+            .as_str()
+            .expect("frame user id")
+            .to_owned();
+        let role_id = find_element(&snap, "Frame Role")["element_id"]
+            .as_str()
+            .expect("frame role id")
+            .to_owned();
+        let hover_id = find_element(&snap, "Hover Frame")["element_id"]
+            .as_str()
+            .expect("frame hover id")
+            .to_owned();
+        let submit_id = find_element(&snap, "Submit Frame")["element_id"]
+            .as_str()
+            .expect("frame submit id")
+            .to_owned();
+        let nested_id = find_element(&snap, "Nested Frame Action")["element_id"]
+            .as_str()
+            .expect("nested frame id")
+            .to_owned();
+        let show_delayed_id = find_element(&snap, "Show Delayed")["element_id"]
+            .as_str()
+            .expect("show delayed id")
+            .to_owned();
+        let delayed_id = find_element(&snap, "Delayed Frame Btn")["element_id"]
+            .as_str()
+            .expect("delayed frame btn id")
+            .to_owned();
+
+        mcp.call_tool_ok(
+            "page_type",
+            json!({
+                "tab_id": tab_id,
+                "element_id": user_id,
+                "text": "Carol",
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_select_option",
+            json!({
+                "tab_id": tab_id,
+                "element_id": role_id,
+                "label": "Author",
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        let hover_res = mcp
+            .call_tool_ok(
+                "page_hover",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": hover_id,
+                    "expected_revision": rev,
+                }),
+            )
+            .await;
+        assert_eq!(hover_res["dom_changed"], json!(true));
+
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": submit_id,
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": nested_id,
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": show_delayed_id,
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_wait",
+            json!({
+                "tab_id": tab_id,
+                "condition": "element_visible",
+                "element_id": delayed_id,
+                "timeout_ms": 2000,
+            }),
+        )
+        .await;
+
+        let after = mcp
+            .call_tool_ok(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "include_non_interactive": true }),
+            )
+            .await;
+        let _status = find_element(&after, "frame-submitted:Carol:author");
+        let _nested = find_element(&after, "Nested Frame Clicked");
+
+        // Navigate the iframe and verify old iframe handles are invalidated.
+        let after_rev = after["document_revision"].as_u64().expect("after revision");
+        let nav_id = find_element(&after, "Navigate Frame")["element_id"]
+            .as_str()
+            .expect("navigate frame id")
+            .to_owned();
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": nav_id,
+                "expected_revision": after_rev,
+            }),
+        )
+        .await;
+        let _reloaded = wait_for_snapshot_element(mcp, tab_id, "Reloaded Frame").await;
+        let stale_err = mcp
+            .call_tool_err(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": submit_id,
+                    "expected_revision": rev,
+                }),
+            )
+            .await;
+        assert!(
+            !stale_err.to_string().is_empty(),
+            "stale iframe handle must fail after iframe navigation"
+        );
+    }
+
     async fn verify_navigation_and_history(
         mcp: &mut McpClient,
         tab_id: &str,
@@ -905,6 +1104,7 @@ mod macos_e2e {
                 .await;
             verify_delayed_and_spa(&mut mcp, &tab_id, &url("/delayed"), &url("/spa")).await;
             verify_shadow_dom(&mut mcp, &tab_id, &url("/shadow-dom")).await;
+            verify_iframes(&mut mcp, &tab_id, &url("/iframe")).await;
             verify_screenshot(&mut mcp, &tab_id).await;
             verify_large_dom_and_tab_close(&mut mcp, &tab_id, &url("/large?count=2200")).await;
 

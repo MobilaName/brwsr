@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>E2E Iframe Playground</title>
+  </head>
+  <body>
+    <h1>Iframe Playground</h1>
+    <iframe id="same-frame" title="Same Origin Frame" src="/iframe-child" width="600" height="320"></iframe>
+    <iframe
+      id="cross-frame"
+      title="Cross Origin Frame"
+      sandbox="allow-scripts"
+      srcdoc="<!doctype html><html><body><button type='button'>Cross Secret</button></body></html>"
+      width="300"
+      height="80"
+    ></iframe>
+  </body>
+</html>

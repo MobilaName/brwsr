@@ -132,6 +132,7 @@ fn responses_and_events_round_trip() -> Result<(), BridgeError> {
                 sensitive: false,
                 input_type: None,
                 value: None,
+                frame_id: None,
             }],
             truncated: false,
             warnings: vec![],
@@ -208,9 +209,43 @@ fn raw_bridge_element_debug_redacts_value() {
         sensitive: true,
         input_type: Some("password".to_string()),
         value: Some("hunter2".to_string()),
+        frame_id: None,
     };
     let debug_str = format!("{elem:?}");
     assert!(!debug_str.contains("hunter2"));
+}
+
+#[test]
+fn raw_bridge_element_frame_id_round_trips_and_omits_when_none() -> Result<(), BridgeError> {
+    let msg = BridgeMessage::response(BridgeResponse {
+        request_id: "req_frame".to_string(),
+        revision: DocumentRevision::first(),
+        result: BridgeResult::Snapshot(RawSnapshot {
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_1".to_string(),
+                role: "button".to_string(),
+                name: Some("In Frame".to_string()),
+                text: Some("In Frame".to_string()),
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+                frame_id: Some("f_1".to_string()),
+            }],
+            truncated: false,
+            warnings: vec![],
+        }),
+    });
+    let json = msg.to_json()?;
+    assert!(json.contains("\"frame_id\":\"f_1\""));
+    let decoded = BridgeMessage::from_json(&json)?;
+    assert_eq!(decoded, msg);
+    Ok(())
 }
 
 #[test]

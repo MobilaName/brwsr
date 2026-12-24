@@ -23,6 +23,7 @@ fn single_button_snapshot(url: &str, bridge_id: &str, label: &str) -> RawSnapsho
             sensitive: false,
             input_type: None,
             value: None,
+            frame_id: None,
         }],
         truncated: false,
         warnings: vec![],

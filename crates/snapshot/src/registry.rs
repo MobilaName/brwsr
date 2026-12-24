@@ -13,9 +13,15 @@ use browser_domain::{BrowserError, DocumentRevision, ElementId, RandomSource, Ta
 const MAX_STALE_IDS_PER_TAB: usize = 4_096;
 
 #[derive(Debug)]
+struct RegisteredElement {
+    bridge_id: String,
+    frame_id: Option<String>,
+}
+
+#[derive(Debug)]
 struct TabRegistry {
     current_revision: DocumentRevision,
-    active: HashMap<ElementId, String>,
+    active: HashMap<ElementId, RegisteredElement>,
     stale_set: HashSet<ElementId>,
     stale_order: VecDeque<ElementId>,
 }
@@ -30,17 +36,34 @@ impl TabRegistry {
         }
     }
 
-    fn invalidate_active(&mut self, next_revision: DocumentRevision) {
-        self.current_revision = next_revision;
-        for (id, _) in self.active.drain() {
-            if self.stale_set.insert(id) {
-                self.stale_order.push_back(id);
-                if self.stale_order.len() > MAX_STALE_IDS_PER_TAB {
-                    if let Some(evicted) = self.stale_order.pop_front() {
-                        self.stale_set.remove(&evicted);
-                    }
+    fn push_stale(&mut self, id: ElementId) {
+        if self.stale_set.insert(id) {
+            self.stale_order.push_back(id);
+            if self.stale_order.len() > MAX_STALE_IDS_PER_TAB {
+                if let Some(evicted) = self.stale_order.pop_front() {
+                    self.stale_set.remove(&evicted);
                 }
             }
+        }
+    }
+
+    fn invalidate_active(&mut self, next_revision: DocumentRevision) {
+        self.current_revision = next_revision;
+        let drained: Vec<ElementId> = self.active.drain().map(|(id, _)| id).collect();
+        for id in drained {
+            self.push_stale(id);
+        }
+    }
+
+    fn invalidate_frame(&mut self, frame_id: &str) {
+        let matching: Vec<ElementId> = self
+            .active
+            .iter()
+            .filter_map(|(id, entry)| (entry.frame_id.as_deref() == Some(frame_id)).then_some(*id))
+            .collect();
+        for id in matching {
+            self.active.remove(&id);
+            self.push_stale(id);
         }
     }
 }
@@ -68,6 +91,13 @@ impl ElementRegistry {
         }
     }
 
+    /// Invalidates all active element IDs belonging to `frame_id` in `tab_id`
+    /// without bumping the tab's main document revision.
+    pub fn invalidate_frame(&mut self, tab_id: TabId, frame_id: &str) {
+        if let Some(tab) = self.tabs.get_mut(&tab_id) {
+            tab.invalidate_frame(frame_id);
+        }
+    }
     /// Prepares `tab_id` for a fresh snapshot at `revision`, invalidating any
     /// previously active elements for that tab.
     pub fn begin_snapshot(
@@ -106,6 +136,19 @@ impl ElementRegistry {
         bridge_id: impl Into<String>,
         rng: &mut dyn RandomSource,
     ) -> Result<ElementId, BrowserError> {
+        self.register_in_frame(tab_id, revision, bridge_id, None::<String>, rng)
+    }
+
+    /// Mints a fresh opaque [`ElementId`] for `bridge_id` scoped to
+    /// `(tab_id, revision)` and an optional internal `frame_id`.
+    pub fn register_in_frame(
+        &mut self,
+        tab_id: TabId,
+        revision: DocumentRevision,
+        bridge_id: impl Into<String>,
+        frame_id: Option<impl Into<String>>,
+        rng: &mut dyn RandomSource,
+    ) -> Result<ElementId, BrowserError> {
         let tab = self
             .tabs
             .entry(tab_id)
@@ -128,8 +171,39 @@ impl ElementRegistry {
         while tab.active.contains_key(&element_id) || tab.stale_set.contains(&element_id) {
             element_id = ElementId::generate(rng);
         }
-        tab.active.insert(element_id, bridge_id.into());
+        tab.active.insert(
+            element_id,
+            RegisteredElement {
+                bridge_id: bridge_id.into(),
+                frame_id: frame_id.map(Into::into),
+            },
+        );
         Ok(element_id)
+    }
+
+    fn resolve_entry(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+    ) -> Result<&RegisteredElement, BrowserError> {
+        let Some(tab) = self.tabs.get(&tab_id) else {
+            return Err(BrowserError::ElementNotFound { tab_id, element_id });
+        };
+
+        if tab.current_revision != expected_revision {
+            return Err(BrowserError::StaleElement { tab_id, element_id });
+        }
+
+        if let Some(entry) = tab.active.get(&element_id) {
+            return Ok(entry);
+        }
+
+        if tab.stale_set.contains(&element_id) {
+            return Err(BrowserError::StaleElement { tab_id, element_id });
+        }
+
+        Err(BrowserError::ElementNotFound { tab_id, element_id })
     }
 
     /// Resolves `element_id` for `(tab_id, expected_revision)` back to its
@@ -140,23 +214,20 @@ impl ElementRegistry {
         element_id: ElementId,
         expected_revision: DocumentRevision,
     ) -> Result<&str, BrowserError> {
-        let Some(tab) = self.tabs.get(&tab_id) else {
-            return Err(BrowserError::ElementNotFound { tab_id, element_id });
-        };
+        self.resolve_entry(tab_id, element_id, expected_revision)
+            .map(|entry| entry.bridge_id.as_str())
+    }
 
-        if tab.current_revision != expected_revision {
-            return Err(BrowserError::StaleElement { tab_id, element_id });
-        }
-
-        if let Some(bridge_id) = tab.active.get(&element_id) {
-            return Ok(bridge_id.as_str());
-        }
-
-        if tab.stale_set.contains(&element_id) {
-            return Err(BrowserError::StaleElement { tab_id, element_id });
-        }
-
-        Err(BrowserError::ElementNotFound { tab_id, element_id })
+    /// Resolves the optional internal frame identifier associated with
+    /// `element_id` for `(tab_id, expected_revision)`.
+    pub fn resolve_frame(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+    ) -> Result<Option<&str>, BrowserError> {
+        self.resolve_entry(tab_id, element_id, expected_revision)
+            .map(|entry| entry.frame_id.as_deref())
     }
 
     /// Removes all active and stale state for `tab_id` (e.g. on tab close).

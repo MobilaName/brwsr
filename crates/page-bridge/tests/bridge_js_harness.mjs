@@ -1242,6 +1242,266 @@ const elemLimitSnap = JSON.parse(elemLimitSnapRaw).payload.result;
 assert.equal(elemLimitSnap.truncated, true);
 assert.ok(elemLimitSnap.warnings.includes('element limit reached'), 'max_elements truncation must emit warning');
 
+// 13. Same-origin and cross-origin iframe traversal, interactions, depth bound, and reload invalidation
+const frameListeners = new Map();
+function createFrameDocument(url, title, children = []) {
+    const frameBody = createElement('body');
+    for (const child of children) {
+        frameBody.appendChild(child);
+    }
+    const fDoc = {
+        URL: url,
+        title,
+        readyState: 'complete',
+        body: frameBody,
+        documentElement: frameBody,
+        defaultView: {
+            getComputedStyle: sandbox.getComputedStyle,
+            MutationObserver: sandbox.MutationObserver,
+            Event: sandbox.Event,
+            MouseEvent: sandbox.MouseEvent,
+            PointerEvent: sandbox.PointerEvent,
+        },
+        querySelectorAll(selector) {
+            if (selector === 'label') {
+                return children.filter((c) => c.tagName === 'LABEL');
+            }
+            return [];
+        },
+        getElementById(id) {
+            return children.find((c) => c.attributes && c.attributes.id === id) || null;
+        },
+    };
+    for (const child of children) {
+        child.ownerDocument = fDoc;
+        child.getRootNode = () => fDoc;
+    }
+    return fDoc;
+}
+
+const frameLabel = createElement('label', { for: 'frame-name' }, { textContent: 'Frame Name' });
+const frameNameInput = createElement('input', { id: 'frame-name', type: 'text' }, { value: '' });
+const framePwInput = createElement('input', { id: 'frame-pw', type: 'password', name: 'password' }, { value: 'frame-secret-pw' });
+const frameSelectOpt0 = createElement('option', { value: 'x' }, { value: 'x', text: 'X-Ray', textContent: 'X-Ray', selected: true });
+const frameSelectOpt1 = createElement('option', { value: 'y' }, { value: 'y', text: 'Yankee', textContent: 'Yankee', selected: false });
+const frameSelect = createElement('select', { id: 'frame-select', 'aria-label': 'Frame Choice' }, {
+    value: 'x',
+    selectedIndex: 0,
+    multiple: false,
+    options: [frameSelectOpt0, frameSelectOpt1],
+});
+frameSelect.appendChild(frameSelectOpt0);
+frameSelect.appendChild(frameSelectOpt1);
+const frameHoverBtn = createElement('button', { id: 'frame-hover-btn' }, { textContent: 'Frame Hover' });
+const frameWaitBtn = createElement('button', { id: 'frame-wait-btn' }, { textContent: 'Frame Wait', hidden: true });
+const nestedFrameBtn = createElement('button', { id: 'nested-frame-btn' }, { textContent: 'Nested Frame Btn' });
+const nestedFrameDoc = createFrameDocument('https://checkout.example.test/nested-frame', 'Nested Frame', [nestedFrameBtn]);
+const nestedIframeEl = createElement('iframe', { id: 'nested-frame' });
+nestedIframeEl.contentDocument = nestedFrameDoc;
+
+// Build depth 3 -> 4 -> 5 chain to test MAX_FRAME_DEPTH = 4
+const depth5Btn = createElement('button', { id: 'depth5-btn' }, { textContent: 'Depth 5 Hidden' });
+const depth5Doc = createFrameDocument('https://checkout.example.test/d5', 'D5', [depth5Btn]);
+const depth5Iframe = createElement('iframe', { id: 'd5-frame' });
+depth5Iframe.contentDocument = depth5Doc;
+
+const depth4Btn = createElement('button', { id: 'depth4-btn' }, { textContent: 'Depth 4 Visible' });
+const depth4Doc = createFrameDocument('https://checkout.example.test/d4', 'D4', [depth4Btn, depth5Iframe]);
+const depth4Iframe = createElement('iframe', { id: 'd4-frame' });
+depth4Iframe.contentDocument = depth4Doc;
+
+const depth3Doc = createFrameDocument('https://checkout.example.test/d3', 'D3', [depth4Iframe]);
+const depth3Iframe = createElement('iframe', { id: 'd3-frame' });
+depth3Iframe.contentDocument = depth3Doc;
+nestedFrameDoc.body.appendChild(depth3Iframe);
+depth3Iframe.ownerDocument = nestedFrameDoc;
+
+const sameFrameDoc = createFrameDocument('https://checkout.example.test/frame1', 'Frame 1', [
+    frameLabel,
+    frameNameInput,
+    framePwInput,
+    frameSelect,
+    frameHoverBtn,
+    frameWaitBtn,
+    nestedIframeEl,
+]);
+const sameIframeEl = createElement('iframe', { id: 'same-frame' });
+sameIframeEl.contentDocument = sameFrameDoc;
+sameIframeEl.addEventListener = (ev, cb) => {
+    frameListeners.set(ev, cb);
+};
+
+// Cross-origin iframes: one with null contentDocument, one throwing SecurityError
+const crossNullIframe = createElement('iframe', { id: 'cross-null' });
+crossNullIframe.contentDocument = null;
+const crossThrowIframe = createElement('iframe', { id: 'cross-throw' });
+Object.defineProperty(crossThrowIframe, 'contentDocument', {
+    get() {
+        throw new Error('Blocked a frame with origin "https://evil.example" from accessing a cross-origin frame.');
+    },
+});
+
+originalDoc.body.appendChild(sameIframeEl);
+originalDoc.body.appendChild(crossNullIframe);
+originalDoc.body.appendChild(crossThrowIframe);
+
+const iframeSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 200,
+            max_text_len: 100,
+            max_depth: 32,
+        },
+    },
+});
+emitted.push(iframeSnapRaw);
+const iframeSnap = JSON.parse(iframeSnapRaw).payload.result;
+
+assert.ok(
+    iframeSnap.warnings.includes('cross_origin_iframe_skipped: 2'),
+    `expected cross_origin_iframe_skipped: 2 warning, got: ${JSON.stringify(iframeSnap.warnings)}`
+);
+assert.ok(
+    iframeSnap.warnings.includes('max frame depth reached'),
+    `expected max frame depth reached warning, got: ${JSON.stringify(iframeSnap.warnings)}`
+);
+assert.equal(iframeSnap.truncated, true);
+
+const frameNameEl = iframeSnap.elements.find((e) => e.name === 'Frame Name');
+assert.ok(frameNameEl && frameNameEl.frame_id, 'input inside iframe must have frame_id');
+const framePwEl = iframeSnap.elements.find((e) => e.input_type === 'password' && e.frame_id === frameNameEl.frame_id);
+assert.ok(framePwEl && framePwEl.sensitive === true && framePwEl.value === null, 'password in iframe must be masked');
+assert.ok(!iframeSnapRaw.includes('frame-secret-pw'), 'iframe password value must never appear in bridge output');
+
+const nestedFrameBtnEl = iframeSnap.elements.find((e) => e.name === 'Nested Frame Btn');
+assert.ok(nestedFrameBtnEl && nestedFrameBtnEl.frame_id !== frameNameEl.frame_id, 'nested iframe must have distinct frame_id');
+
+const depth4El = iframeSnap.elements.find((e) => e.name === 'Depth 4 Visible');
+assert.ok(depth4El, 'depth 4 iframe element must be traversed');
+const depth5El = iframeSnap.elements.find((e) => e.name === 'Depth 5 Hidden');
+assert.equal(depth5El, undefined, 'depth 5 iframe element must not be traversed');
+
+// Interactions inside same-origin iframe: type, select, click, hover, wait(element_visible)
+const frameTypeRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_type',
+        revision: 2,
+        op: { op: 'type', element_id: frameNameEl.bridge_id, text: 'bob-frame', clear_first: true },
+    },
+});
+assert.equal(JSON.parse(frameTypeRaw).payload.result.performed, true);
+assert.equal(frameNameInput.value, 'bob-frame');
+
+const frameSelectEl = iframeSnap.elements.find((e) => e.name === 'Frame Choice');
+const frameSelectRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_select',
+        revision: 2,
+        op: { op: 'select', element_id: frameSelectEl.bridge_id, label: 'Yankee' },
+    },
+});
+assert.equal(JSON.parse(frameSelectRaw).payload.result.performed, true);
+assert.equal(frameSelect.value, 'y');
+
+nestedFrameBtn.clickedCount = 0;
+const frameClickRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_click',
+        revision: 2,
+        op: { op: 'click', element_id: nestedFrameBtnEl.bridge_id },
+    },
+});
+assert.equal(JSON.parse(frameClickRaw).payload.result.performed, true);
+assert.equal(nestedFrameBtn.clickedCount, 1);
+
+const frameHoverEl = iframeSnap.elements.find((e) => e.name === 'Frame Hover');
+let observedFrameHoverRoot = null;
+const origMO2 = sandbox.MutationObserver;
+sandbox.MutationObserver = class FrameTrackingObserver extends origMO2 {
+    observe(target, opts) {
+        observedFrameHoverRoot = target;
+        super.observe(target, opts);
+    }
+};
+const origFrameHoverDispatch = frameHoverBtn.dispatchEvent.bind(frameHoverBtn);
+frameHoverBtn.dispatchEvent = (ev) => {
+    origFrameHoverDispatch(ev);
+    if (ev.type === 'mouseenter' && sandbox.__activeHoverObserver) {
+        sandbox.__activeHoverObserver.records.push({ type: 'childList' });
+    }
+};
+const frameHoverRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_hover',
+        revision: 2,
+        op: { op: 'hover', element_id: frameHoverEl.bridge_id },
+    },
+});
+sandbox.MutationObserver = origMO2;
+assert.equal(JSON.parse(frameHoverRaw).payload.result.dom_changed, true);
+assert.equal(observedFrameHoverRoot, sameFrameDoc.body, 'hover observer must observe iframe document body');
+
+const frameWaitEl = iframeSnap.elements.find((e) => e.name === 'Frame Wait');
+const frameWaitHiddenRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_wait_hidden',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'element_visible', element_id: frameWaitEl.bridge_id }, timeout_ms: 10 },
+    },
+});
+assert.equal(JSON.parse(frameWaitHiddenRaw).payload.result.code, 'timeout');
+frameWaitBtn.hidden = false;
+const frameWaitVisibleRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_wait_visible',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'element_visible', element_id: frameWaitEl.bridge_id }, timeout_ms: 10 },
+    },
+});
+assert.equal(JSON.parse(frameWaitVisibleRaw).payload.result.performed, true);
+
+// Invalidation on iframe reload/navigation: replace contentDocument
+sameIframeEl.contentDocument = createFrameDocument('https://checkout.example.test/frame2', 'Frame 2', []);
+const staleFrameClickRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_stale_click',
+        revision: 2,
+        op: { op: 'click', element_id: frameHoverEl.bridge_id },
+    },
+});
+assert.equal(JSON.parse(staleFrameClickRaw).payload.result.code, 'element_not_interactable');
+
+const staleFrameWaitRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_iframe_stale_wait',
+        revision: 2,
+        op: { op: 'wait', condition: { condition: 'element_visible', element_id: frameWaitEl.bridge_id }, timeout_ms: 10 },
+    },
+});
+assert.equal(JSON.parse(staleFrameWaitRaw).payload.result.code, 'timeout');
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
 }

@@ -158,6 +158,9 @@ mod macos_tests {
 </html>
 "#;
 
+    const IFRAME_HTML: &str = include_str!("../../../tests/fixtures/iframe.html");
+    const IFRAME_CHILD_HTML: &str = include_str!("../../../tests/fixtures/iframe_child.html");
+
     const UA_HTML: &str = r#"<!doctype html>
 <html>
   <head><meta charset="utf-8"><title>User-Agent Check</title></head>
@@ -208,6 +211,12 @@ mod macos_tests {
                                 "/page1" => ("200 OK", PAGE1_HTML.to_owned()),
                                 "/page2" => ("200 OK", PAGE2_HTML.to_owned()),
                                 "/form" => ("200 OK", FORM_HTML.to_owned()),
+                                "/iframe" => ("200 OK", IFRAME_HTML.to_owned()),
+                                "/iframe-child" => ("200 OK", IFRAME_CHILD_HTML.to_owned()),
+                                "/iframe-child-reloaded" => (
+                                    "200 OK",
+                                    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Reloaded</title></head><body><button id=\"reloaded-btn\" type=\"button\">Reloaded Frame</button></body></html>".to_owned(),
+                                ),
                                 "/webrtc" => ("200 OK", WEBRTC_HTML.to_owned()),
                                 "/ua" => {
                                     let http_ua = req
@@ -346,6 +355,7 @@ mod macos_tests {
                     test_fixture_form_type_click_scroll_wait_and_tracing_redaction(engine.clone());
                     test_webrtc_loopback_over_http(engine.clone());
                     test_user_agent_identifies_safari_over_http(engine.clone());
+                    test_same_origin_and_cross_origin_iframes(engine.clone());
                 }));
                 let _ = engine.shutdown();
                 if outcome.is_ok() {
@@ -933,6 +943,163 @@ mod macos_tests {
                 "{label} must include Safari Version/ and Safari/ tokens for sites like Google Meet, got: {ua}"
             );
         }
+
+        engine.close_tab(tab.tab_id).expect("close_tab");
+    }
+
+    fn wait_for_iframe_element(
+        engine: &mut WryEngine,
+        tab_id: TabId,
+        expected_name: &str,
+    ) -> page_bridge::RawSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let opts = SnapshotRequest {
+            include_non_interactive: true,
+            max_elements: 200,
+            max_text_len: 200,
+            max_depth: 32,
+        };
+        while Instant::now() < deadline {
+            if let Ok(raw) = engine.capture_snapshot(tab_id, &opts) {
+                if raw.elements.iter().any(|el| {
+                    el.name.as_deref() == Some(expected_name)
+                        || el.text.as_deref() == Some(expected_name)
+                }) {
+                    return raw;
+                }
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let last = engine
+            .capture_snapshot(tab_id, &opts)
+            .expect("final snapshot");
+        assert!(
+            last.elements.iter().any(|el| {
+                el.name.as_deref() == Some(expected_name)
+                    || el.text.as_deref() == Some(expected_name)
+            }),
+            "timed out waiting for iframe element '{expected_name}'"
+        );
+        last
+    }
+
+    fn find_raw_bridge_id<'a>(raw: &'a page_bridge::RawSnapshot, label: &str) -> &'a str {
+        raw.elements
+            .iter()
+            .find(|el| {
+                el.role != "label"
+                    && (el.name.as_deref() == Some(label) || el.text.as_deref() == Some(label))
+            })
+            .expect("expected element in snapshot")
+            .bridge_id
+            .as_str()
+    }
+
+    fn test_same_origin_and_cross_origin_iframes(mut engine: WryEngine) {
+        let server = FixtureServer::start();
+        let iframe_url = server.url("/iframe");
+        let tab = engine.create_tab(Some(&iframe_url)).expect("create_tab");
+        let _ = wait_for_engine_snapshot(&mut engine, tab.tab_id, &iframe_url);
+        let raw = wait_for_iframe_element(&mut engine, tab.tab_id, "Nested Frame Action");
+
+        assert!(
+            raw.warnings
+                .iter()
+                .any(|w| w == "cross_origin_iframe_skipped: 1"),
+            "expected cross_origin_iframe_skipped: 1 warning, got: {:?}",
+            raw.warnings
+        );
+        assert!(
+            !raw.elements
+                .iter()
+                .any(|el| el.name.as_deref() == Some("Cross Secret")),
+            "cross-origin/sandboxed iframe content must not be traversed"
+        );
+        let pw_el = raw
+            .elements
+            .iter()
+            .find(|el| el.name.as_deref() == Some("Frame Password") && el.role == "textbox")
+            .expect("Frame Password element");
+        assert!(pw_el.sensitive, "iframe password must be marked sensitive");
+        assert_eq!(pw_el.value, None, "iframe password value must be masked");
+        assert!(
+            pw_el.frame_id.is_some(),
+            "iframe element must have frame_id"
+        );
+
+        let user_id = find_raw_bridge_id(&raw, "Frame User").to_owned();
+        let role_id = find_raw_bridge_id(&raw, "Frame Role").to_owned();
+        let hover_id = find_raw_bridge_id(&raw, "Hover Frame").to_owned();
+        let submit_id = find_raw_bridge_id(&raw, "Submit Frame").to_owned();
+        let nested_id = find_raw_bridge_id(&raw, "Nested Frame Action").to_owned();
+        let show_delayed_id = find_raw_bridge_id(&raw, "Show Delayed").to_owned();
+        let delayed_id = find_raw_bridge_id(&raw, "Delayed Frame Btn").to_owned();
+
+        engine
+            .type_text(
+                tab.tab_id,
+                &TypeRequest {
+                    element_id: user_id,
+                    text: "Carol".to_owned(),
+                    clear_first: true,
+                },
+            )
+            .expect("type inside iframe");
+        engine
+            .select(
+                tab.tab_id,
+                &SelectRequest {
+                    element_id: role_id,
+                    value: None,
+                    label: Some("Author".to_owned()),
+                    index: None,
+                },
+            )
+            .expect("select inside iframe");
+        let hover_outcome = engine
+            .hover(tab.tab_id, &hover_id)
+            .expect("hover inside iframe");
+        assert!(
+            hover_outcome.dom_changed,
+            "hover inside iframe should report dom_changed"
+        );
+        engine
+            .click(tab.tab_id, &submit_id)
+            .expect("click submit inside iframe");
+        engine
+            .click(tab.tab_id, &nested_id)
+            .expect("click inside nested iframe");
+        engine
+            .click(tab.tab_id, &show_delayed_id)
+            .expect("click show delayed inside iframe");
+        engine
+            .wait(
+                tab.tab_id,
+                &WaitRequest {
+                    condition: BridgeWaitCondition::ElementVisible {
+                        element_id: delayed_id,
+                    },
+                    timeout_ms: 2_000,
+                },
+            )
+            .expect("wait element_visible inside iframe");
+
+        let after =
+            wait_for_iframe_element(&mut engine, tab.tab_id, "frame-submitted:Carol:author");
+        let _ = find_raw_bridge_id(&after, "Nested Frame Clicked");
+
+        // Navigate the iframe and verify old iframe handles are invalidated.
+        let nav_id_2 = find_raw_bridge_id(&after, "Navigate Frame").to_owned();
+        let submit_id_2 = find_raw_bridge_id(&after, "Submit Frame").to_owned();
+        engine
+            .click(tab.tab_id, &nav_id_2)
+            .expect("click navigate frame");
+        let _reloaded = wait_for_iframe_element(&mut engine, tab.tab_id, "Reloaded Frame");
+        let stale_res = engine.click(tab.tab_id, &submit_id_2);
+        assert!(
+            stale_res.is_err(),
+            "stale iframe handle must fail after iframe navigation, got: {stale_res:?}"
+        );
 
         engine.close_tab(tab.tab_id).expect("close_tab");
     }

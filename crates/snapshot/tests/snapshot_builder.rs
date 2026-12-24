@@ -21,6 +21,7 @@ fn raw_el(bridge_id: &str, role: &str) -> RawBridgeElement {
         sensitive: false,
         input_type: None,
         value: None,
+        frame_id: None,
     }
 }
 
@@ -441,5 +442,57 @@ fn deduplicates_bridge_warnings_and_preserves_shadow_dom_masking() {
             .resolve(tab_id, snap.elements[1].element_id, rev)
             .expect("resolve shadow button"),
         "b_11"
+    );
+}
+
+#[test]
+fn registers_iframe_metadata_internally_without_exposing_it_in_snapshot_json() {
+    let builder = SnapshotBuilder::new(SnapshotLimits::default());
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(101);
+    let tab_id = tab(4);
+    let rev = DocumentRevision::first();
+
+    let mut main_btn = raw_el("b_1", "button");
+    main_btn.name = Some("Main Button".to_owned());
+
+    let mut frame_btn = raw_el("b_2", "button");
+    frame_btn.name = Some("Frame Button".to_owned());
+    frame_btn.frame_id = Some("f_1".to_owned());
+
+    let raw = RawSnapshot {
+        url: "https://example.com/iframe".to_owned(),
+        title: "Iframe Host".to_owned(),
+        elements: vec![main_btn, frame_btn],
+        truncated: false,
+        warnings: vec!["cross_origin_iframe_skipped: 1".to_owned()],
+    };
+
+    let snap = builder
+        .build(tab_id, rev, raw, &mut registry, &mut rng)
+        .expect("build snapshot");
+
+    assert_eq!(
+        snap.warnings,
+        vec!["cross_origin_iframe_skipped: 1".to_owned()]
+    );
+    assert_eq!(
+        registry
+            .resolve_frame(tab_id, snap.elements[0].element_id, rev)
+            .expect("main element frame"),
+        None
+    );
+    assert_eq!(
+        registry
+            .resolve_frame(tab_id, snap.elements[1].element_id, rev)
+            .expect("iframe element frame"),
+        Some("f_1")
+    );
+
+    let json = serde_json::to_string(&snap).expect("serialize snapshot");
+    assert!(!json.contains("frame_id"), "frame_id must remain internal");
+    assert!(
+        !json.contains("f_1"),
+        "internal frame_id must not leak to wire"
     );
 }

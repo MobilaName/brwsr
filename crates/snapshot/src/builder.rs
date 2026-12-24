@@ -103,7 +103,13 @@ impl SnapshotBuilder {
                 break;
             }
 
-            let element_id = registry.register(tab_id, revision, raw_el.bridge_id, rng)?;
+            let element_id = registry.register_in_frame(
+                tab_id,
+                revision,
+                raw_el.bridge_id,
+                raw_el.frame_id,
+                rng,
+            )?;
             let element = prepared.into_element(element_id);
 
             total_chars = total_chars.saturating_add(el_chars);
