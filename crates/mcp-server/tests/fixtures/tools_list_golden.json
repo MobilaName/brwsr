@@ -194,6 +194,53 @@
     }
   },
   {
+    "name": "page_drag",
+    "description": "Drag a source element onto a target element or by bounded pixel offsets (delta_x/delta_y) at expected_revision.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "delta_x": {
+          "description": "Optional horizontal drag offset in pixels (-4000..=4000, mutually exclusive with target_element_id).",
+          "maximum": 4000,
+          "minimum": -4000,
+          "type": "integer"
+        },
+        "delta_y": {
+          "description": "Optional vertical drag offset in pixels (-4000..=4000, mutually exclusive with target_element_id).",
+          "maximum": 4000,
+          "minimum": -4000,
+          "type": "integer"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_element_id": {
+          "description": "Opaque identifier of the source element to drag.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "target_element_id": {
+          "description": "Optional opaque identifier of the target element to drop onto (mutually exclusive with delta_x/delta_y).",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "source_element_id",
+        "expected_revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "page_type",
     "description": "Type text into an element identified by element_id at expected_revision.",
     "inputSchema": {

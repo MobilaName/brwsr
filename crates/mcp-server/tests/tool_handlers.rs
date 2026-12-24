@@ -473,6 +473,13 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         ) -> Result<ActionOutcome, BrowserError> {
             self.0.hover(tab_id, element_id)
         }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.drag(tab_id, request)
+        }
         fn type_text(
             &mut self,
             tab_id: TabId,
@@ -927,6 +934,13 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
         ) -> Result<ActionOutcome, BrowserError> {
             self.inner.hover(tab_id, element_id)
         }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
         fn type_text(
             &mut self,
             _tab_id: TabId,
@@ -1343,6 +1357,13 @@ async fn credential_fill_types_username_password_otp_and_enforces_origin_and_rev
             element_id: &str,
         ) -> Result<ActionOutcome, BrowserError> {
             self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
         }
         fn type_text(
             &mut self,
@@ -1811,6 +1832,13 @@ async fn page_select_option_validates_criteria_and_revision(
         ) -> Result<ActionOutcome, BrowserError> {
             self.0.hover(tab_id, element_id)
         }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.drag(tab_id, request)
+        }
         fn type_text(
             &mut self,
             tab_id: TabId,
@@ -1963,6 +1991,268 @@ async fn page_select_option_validates_criteria_and_revision(
                 "tab_id": tab_id,
                 "element_id": select_id,
                 "index": 0,
+                "expected_revision": rev + 1
+            }),
+        )
+        .await?;
+    assert_eq!(stale["isError"], true);
+    assert_eq!(stale["structuredContent"]["code"], "STALE_ELEMENT");
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn std::error::Error>> {
+    struct DragMockEngine(MockEngine);
+    impl BrowserEngine for DragMockEngine {
+        fn engine_info(&self) -> EngineInfo {
+            self.0.engine_info()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            self.0.capabilities()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let tab = self.0.create_tab(initial_url)?;
+            let _ = self.0.set_tab_snapshot(
+                tab.tab_id,
+                RawSnapshot {
+                    url: tab.url.clone(),
+                    title: "Drag Fixture".to_owned(),
+                    elements: vec![
+                        RawBridgeElement {
+                            bridge_id: "b_item".to_owned(),
+                            role: "listitem".to_owned(),
+                            name: Some("Task A".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: None,
+                            value: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_zone".to_owned(),
+                            role: "region".to_owned(),
+                            name: Some("Done List".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: None,
+                            value: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_slider".to_owned(),
+                            role: "slider".to_owned(),
+                            name: Some("Volume".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: Some("range".to_owned()),
+                            value: Some("20".to_owned()),
+                        },
+                    ],
+                    truncated: false,
+                    warnings: vec![],
+                },
+            );
+            Ok(tab)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.0.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.0.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.0.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.0.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.0.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.0.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
+    }
+
+    let (handle, actor) = EngineActor::spawn_thread(16, || DragMockEngine(MockEngine::new()))?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("tab_id")?
+        .to_owned();
+
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("document_revision")?;
+    let elements = snap["structuredContent"]["elements"]
+        .as_array()
+        .ok_or("elements")?;
+    let item_id = elements
+        .iter()
+        .find(|e| e["name"] == "Task A")
+        .and_then(|e| e["element_id"].as_str())
+        .ok_or("item_id")?
+        .to_owned();
+    let zone_id = elements
+        .iter()
+        .find(|e| e["name"] == "Done List")
+        .and_then(|e| e["element_id"].as_str())
+        .ok_or("zone_id")?
+        .to_owned();
+    let slider_id = elements
+        .iter()
+        .find(|e| e["role"] == "slider")
+        .and_then(|e| e["element_id"].as_str())
+        .ok_or("slider_id")?
+        .to_owned();
+
+    // Valid target_element_id drag and delta_x drag
+    for args in [
+        json!({ "tab_id": tab_id, "source_element_id": item_id, "target_element_id": zone_id, "expected_revision": rev }),
+        json!({ "tab_id": tab_id, "source_element_id": slider_id, "delta_x": 50, "expected_revision": rev }),
+    ] {
+        let ok = mcp.call_tool("page_drag", args).await?;
+        assert_eq!(ok["isError"], false, "unexpected error: {ok}");
+        assert_eq!(ok["structuredContent"]["performed"], true);
+    }
+
+    // Invalid combinations and out-of-range delta -> INVALID_ARGUMENT
+    for bad_args in [
+        json!({ "tab_id": tab_id, "source_element_id": item_id, "expected_revision": rev }),
+        json!({ "tab_id": tab_id, "source_element_id": item_id, "target_element_id": zone_id, "delta_x": 10, "expected_revision": rev }),
+        json!({ "tab_id": tab_id, "source_element_id": slider_id, "delta_x": 4001, "expected_revision": rev }),
+        json!({ "tab_id": tab_id, "source_element_id": slider_id, "delta_y": -4001, "expected_revision": rev }),
+    ] {
+        let err = mcp.call_tool("page_drag", bad_args).await?;
+        assert_eq!(err["isError"], true);
+        assert_eq!(err["structuredContent"]["code"], "INVALID_ARGUMENT");
+    }
+
+    // Stale revision -> STALE_ELEMENT
+    let stale = mcp
+        .call_tool(
+            "page_drag",
+            json!({
+                "tab_id": tab_id,
+                "source_element_id": item_id,
+                "target_element_id": zone_id,
                 "expected_revision": rev + 1
             }),
         )

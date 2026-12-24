@@ -12,6 +12,7 @@ use credentials::service::{
     MAX_ALLOWED_DOMAINS, MAX_DOMAIN_LEN, MAX_LABEL_LEN, MAX_PASSWORD_LEN, MAX_TOTP_SECRET_LEN,
     MAX_USERNAME_LEN,
 };
+use page_bridge::MAX_DRAG_DELTA;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use transcription::{DEFAULT_READ_LIMIT, MAX_READ_LIMIT};
@@ -120,6 +121,49 @@ pub fn mvp_tools() -> Vec<Tool> {
             "page_hover",
             "Hover over an element identified by element_id at expected_revision to trigger hover menus or tooltips.",
             element_revision_schema(),
+        ),
+        tool(
+            "page_drag",
+            "Drag a source element onto a target element or by bounded pixel offsets (delta_x/delta_y) at expected_revision.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "source_element_id",
+                        non_empty_string_prop("Opaque identifier of the source element to drag."),
+                    ),
+                    (
+                        "target_element_id",
+                        non_empty_string_prop("Optional opaque identifier of the target element to drop onto (mutually exclusive with delta_x/delta_y)."),
+                    ),
+                    (
+                        "delta_x",
+                        signed_int_prop(
+                            "Optional horizontal drag offset in pixels (-4000..=4000, mutually exclusive with target_element_id).",
+                            i64::from(-MAX_DRAG_DELTA),
+                            i64::from(MAX_DRAG_DELTA),
+                        ),
+                    ),
+                    (
+                        "delta_y",
+                        signed_int_prop(
+                            "Optional vertical drag offset in pixels (-4000..=4000, mutually exclusive with target_element_id).",
+                            i64::from(-MAX_DRAG_DELTA),
+                            i64::from(MAX_DRAG_DELTA),
+                        ),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id", "source_element_id", "expected_revision"],
+            ),
         ),
         tool(
             "page_type",
@@ -671,6 +715,15 @@ fn int_prop(description: &str, minimum: u64, maximum: Option<u64>, default: Opti
         Value::String(description.to_owned()),
     );
     Value::Object(obj)
+}
+
+fn signed_int_prop(description: &str, minimum: i64, maximum: i64) -> Value {
+    json!({
+        "type": "integer",
+        "minimum": minimum,
+        "maximum": maximum,
+        "description": description,
+    })
 }
 
 fn enum_prop(description: &str, variants: &[&str], default: Option<&str>) -> Value {

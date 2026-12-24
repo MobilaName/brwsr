@@ -156,6 +156,29 @@ Input:
 
 Scrolls the target element into view and dispatches pointer and mouse hover events (`pointerover`, `pointerenter`, `mouseover`, `mouseenter`, `mousemove`). Rejects stale revisions with `STALE_ELEMENT` and reports `dom_changed` when hovering reveals new elements or mutates the DOM.
 
+### `page_drag`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "source_element_id": "el_7f31",
+  "target_element_id": "el_8a12",
+  "expected_revision": 12
+}
+```
+Or with bounded pixel offsets (`-4000..=4000`) instead of `target_element_id`:
+```json
+{
+  "tab_id": "tab_...",
+  "source_element_id": "el_9c04",
+  "delta_x": 50,
+  "delta_y": 0,
+  "expected_revision": 12
+}
+```
+
+Drags `source_element_id` onto `target_element_id` or by bounded `delta_x`/`delta_y` offsets using pointer and HTML5 drag lifecycle events (and updates `<input type="range">` sliders). Rejects invalid combinations (both or neither target/delta specified, or out-of-range deltas) with `INVALID_ARGUMENT` and stale revisions with `STALE_ELEMENT`.
+
 ### `page_type`
 Input:
 ```json

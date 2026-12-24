@@ -15,7 +15,7 @@ use browser_engine::{
 };
 use credentials::CredentialService;
 use page_bridge::{
-    ActionOutcome, BridgeWaitCondition, KeyModifier, PressKeyRequest, ScrollDirection,
+    ActionOutcome, BridgeWaitCondition, DragRequest, KeyModifier, PressKeyRequest, ScrollDirection,
     ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use rmcp::model::{
@@ -135,6 +135,17 @@ impl std::fmt::Debug for PagePressKeyArgs {
             .field("expected_revision", &self.expected_revision)
             .finish()
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageDragArgs {
+    tab_id: String,
+    source_element_id: String,
+    target_element_id: Option<String>,
+    delta_x: Option<i32>,
+    delta_y: Option<i32>,
+    expected_revision: DocumentRevision,
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,6 +336,7 @@ async fn dispatch_page_tool(
         "page_snapshot" => handle_page_snapshot(handle, arguments).await,
         "page_click" => handle_element_action(handle, arguments, ElementActionKind::Click).await,
         "page_hover" => handle_element_action(handle, arguments, ElementActionKind::Hover).await,
+        "page_drag" => handle_page_drag(handle, arguments).await,
         "page_type" => handle_page_type(handle, arguments).await,
         "page_press_key" => handle_page_press_key(handle, arguments).await,
         "page_select_option" => handle_page_select_option(handle, arguments).await,
@@ -645,6 +657,38 @@ async fn handle_page_select_option(
         .select(tab_id, element_id, args.expected_revision, req)
         .await?;
     Ok(action_result(tab_id, Some(element_id), outcome))
+}
+
+async fn handle_page_drag(
+    handle: Option<&BrowserHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: PageDragArgs = parse_args(arguments)?;
+    let tab_id = TabId::parse(&args.tab_id)?;
+    let source_element_id = ElementId::parse(&args.source_element_id)?;
+    let target_element_id = args
+        .target_element_id
+        .as_deref()
+        .map(ElementId::parse)
+        .transpose()?;
+    let req = DragRequest {
+        source_element_id: String::new(),
+        target_element_id: target_element_id.map(|_| String::new()),
+        delta_x: args.delta_x,
+        delta_y: args.delta_y,
+    };
+    req.validate()?;
+    let handle = require_handle(handle)?;
+    let outcome = handle
+        .drag(
+            tab_id,
+            source_element_id,
+            target_element_id,
+            args.expected_revision,
+            req,
+        )
+        .await?;
+    Ok(action_result(tab_id, Some(source_element_id), outcome))
 }
 
 const ALLOWED_NAMED_KEYS: &[&str] = &[
