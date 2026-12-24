@@ -45,6 +45,7 @@ mod macos_e2e {
     const PAGE2_HTML: &str = include_str!("../../../tests/fixtures/page2.html");
     const SPA_HTML: &str = include_str!("../../../tests/fixtures/spa.html");
     const DELAYED_HTML: &str = include_str!("../../../tests/fixtures/delayed.html");
+    const SHADOW_DOM_HTML: &str = include_str!("../../../tests/fixtures/shadow_dom.html");
 
     struct FixtureServer {
         base_url: String,
@@ -120,6 +121,7 @@ mod macos_e2e {
             "/form" => ("200 OK", FORM_HTML.to_owned()),
             "/page2" => ("200 OK", PAGE2_HTML.to_owned()),
             "/spa" | "/spa/settings" => ("200 OK", SPA_HTML.to_owned()),
+            "/shadow-dom" => ("200 OK", SHADOW_DOM_HTML.to_owned()),
             "/delayed" => {
                 thread::sleep(Duration::from_millis(150));
                 ("200 OK", DELAYED_HTML.to_owned())
@@ -445,6 +447,128 @@ mod macos_e2e {
         let _status_el = find_element(&snap_dyn, "submitted:Alice");
 
         (tab_id, submit_id, rev1)
+    }
+
+    async fn verify_shadow_dom(mcp: &mut McpClient, tab_id: &str, shadow_url: &str) {
+        mcp.call_tool_ok(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": shadow_url }),
+        )
+        .await;
+        let snap = wait_and_snapshot(mcp, tab_id).await;
+        let snap_raw = snap.to_string();
+        assert!(
+            !snap_raw.contains("shadow-pw-secret"),
+            "shadow password value must be masked: {snap_raw}"
+        );
+        assert!(
+            !snap_raw.contains("Closed Secret"),
+            "closed shadow DOM content should not be pierced: {snap_raw}"
+        );
+        let warnings = snap["warnings"].as_array().expect("snapshot.warnings");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.as_str() == Some("closed shadow DOM skipped")),
+            "expected closed shadow DOM warning in {warnings:?}"
+        );
+
+        let elements = snap["elements"].as_array().expect("snapshot.elements");
+        let slotted_count = elements
+            .iter()
+            .filter(|el| el["name"].as_str() == Some("Slotted Extra"))
+            .count();
+        assert_eq!(
+            slotted_count, 1,
+            "slotted element must be registered exactly once: {snap}"
+        );
+
+        let rev = snap["document_revision"].as_u64().expect("revision");
+        let pw_el = find_element(&snap, "Shadow Password");
+        assert_eq!(pw_el["sensitive"], json!(true));
+        assert!(pw_el.get("value").is_none() || pw_el["value"].is_null());
+
+        let name_id = find_element(&snap, "Shadow Customer")["element_id"]
+            .as_str()
+            .expect("shadow customer id")
+            .to_owned();
+        let role_id = find_element(&snap, "Shadow Role")["element_id"]
+            .as_str()
+            .expect("shadow role id")
+            .to_owned();
+        let hover_id = find_element(&snap, "Hover Shadow")["element_id"]
+            .as_str()
+            .expect("shadow hover id")
+            .to_owned();
+        let submit_id = find_element(&snap, "Submit Shadow")["element_id"]
+            .as_str()
+            .expect("shadow submit id")
+            .to_owned();
+        let nested_id = find_element(&snap, "Nested Action")["element_id"]
+            .as_str()
+            .expect("nested action id")
+            .to_owned();
+
+        mcp.call_tool_ok(
+            "page_type",
+            json!({
+                "tab_id": tab_id,
+                "element_id": name_id,
+                "text": "Bob",
+                "clear_first": true,
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_select_option",
+            json!({
+                "tab_id": tab_id,
+                "element_id": role_id,
+                "label": "Editor",
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        let hover_res = mcp
+            .call_tool_ok(
+                "page_hover",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": hover_id,
+                    "expected_revision": rev,
+                }),
+            )
+            .await;
+        assert_eq!(hover_res["dom_changed"], json!(true));
+
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": submit_id,
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_click",
+            json!({
+                "tab_id": tab_id,
+                "element_id": nested_id,
+                "expected_revision": rev,
+            }),
+        )
+        .await;
+
+        let after = mcp
+            .call_tool_ok(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "include_non_interactive": true }),
+            )
+            .await;
+        let _status = find_element(&after, "shadow-submitted:Bob:editor");
+        let _nested = find_element(&after, "Nested Clicked");
     }
 
     async fn verify_navigation_and_history(
@@ -781,6 +905,7 @@ mod macos_e2e {
             verify_navigation_and_history(&mut mcp, &tab_id, &url("/page2"), &submit_id, rev1)
                 .await;
             verify_delayed_and_spa(&mut mcp, &tab_id, &url("/delayed"), &url("/spa")).await;
+            verify_shadow_dom(&mut mcp, &tab_id, &url("/shadow-dom")).await;
             verify_screenshot(&mut mcp, &tab_id).await;
             verify_large_dom_and_tab_close(&mut mcp, &tab_id, &url("/large?count=2200")).await;
 

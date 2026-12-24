@@ -10,8 +10,18 @@ const interactionsPath = path.resolve(__dirname, '../../../assets/bridge/bridge-
 const bridgeSource =
     fs.readFileSync(bridgePath, 'utf8') + '\n' + fs.readFileSync(interactionsPath, 'utf8');
 
+class MockElement {
+    attachShadow(init) {
+        const root = { children: [], querySelectorAll() { return []; }, getElementById() { return null; } };
+        if (!init || init.mode === 'open') {
+            this.shadowRoot = root;
+        }
+        return root;
+    }
+}
+
 function createElement(tagName, attrs = {}, props = {}) {
-    const el = {
+    const el = Object.assign(new MockElement(), {
         tagName: tagName.toUpperCase(),
         attributes: { ...attrs },
         children: [],
@@ -63,7 +73,8 @@ function createElement(tagName, attrs = {}, props = {}) {
             this.children.push(child);
             return child;
         },
-    };
+    // Close the object literal
+    });
     return el;
 }
 
@@ -223,6 +234,8 @@ const allElements = [
 const sandbox = {
     Map,
     Set,
+    WeakSet,
+    Element: MockElement,
     Number,
     String,
     Boolean,
@@ -1042,6 +1055,192 @@ const dragStaleRaw = bridge.handleRequest({
     },
 });
 assert.equal(JSON.parse(dragStaleRaw).payload.result.code, 'stale_revision');
+
+// 12. Open Shadow DOM traversal (nested shadow roots, slotted elements without duplicates, shadow label lookup)
+const slottedActionBtn = createElement('button', { slot: 'action' }, { textContent: 'Slotted Action' });
+const shadowHost = createElement('my-widget', { id: 'widget-host' });
+shadowHost.appendChild(slottedActionBtn);
+
+const shadowLabel = createElement('label', { for: 'shadow-user' }, { textContent: 'Shadow User' });
+const shadowUserInput = createElement('input', { id: 'shadow-user', type: 'text' }, { value: '' });
+const shadowPwInput = createElement('input', { id: 'shadow-pw', type: 'password', name: 'password' }, { value: 'shadow-secret-pw' });
+const shadowSelectOpt0 = createElement('option', { value: 'a' }, { value: 'a', text: 'Alpha', textContent: 'Alpha', selected: true });
+const shadowSelectOpt1 = createElement('option', { value: 'b' }, { value: 'b', text: 'Beta', textContent: 'Beta', selected: false });
+const shadowSelect = createElement('select', { id: 'shadow-select', 'aria-label': 'Shadow Choice' }, {
+    value: 'a',
+    selectedIndex: 0,
+    multiple: false,
+    options: [shadowSelectOpt0, shadowSelectOpt1],
+});
+shadowSelect.appendChild(shadowSelectOpt0);
+shadowSelect.appendChild(shadowSelectOpt1);
+const shadowHoverBtn = createElement('button', { id: 'shadow-hover-btn' }, { textContent: 'Shadow Hover' });
+const nestedShadowHost = createElement('nested-panel', {});
+const nestedShadowBtn = createElement('button', {}, { textContent: 'Nested Shadow Btn' });
+const nestedShadowRoot = {
+    children: [nestedShadowBtn],
+    querySelectorAll() { return []; },
+    getElementById() { return null; },
+};
+nestedShadowHost.shadowRoot = nestedShadowRoot;
+nestedShadowBtn.getRootNode = () => nestedShadowRoot;
+
+const actionSlot = createElement('slot', { name: 'action' });
+actionSlot.assignedElements = () => [slottedActionBtn];
+
+const shadowRoot = {
+    children: [actionSlot, shadowLabel, shadowUserInput, shadowPwInput, shadowSelect, shadowHoverBtn, nestedShadowHost],
+    querySelectorAll(selector) {
+        return selector === 'label' ? [shadowLabel] : [];
+    },
+    getElementById(id) {
+        return id === 'shadow-user' ? shadowUserInput : null;
+    },
+};
+shadowHost.shadowRoot = shadowRoot;
+shadowLabel.getRootNode = () => shadowRoot;
+shadowUserInput.getRootNode = () => shadowRoot;
+shadowPwInput.getRootNode = () => shadowRoot;
+shadowSelect.getRootNode = () => shadowRoot;
+shadowHoverBtn.getRootNode = () => shadowRoot;
+nestedShadowHost.getRootNode = () => shadowRoot;
+actionSlot.getRootNode = () => shadowRoot;
+slottedActionBtn.getRootNode = () => originalDoc;
+
+const closedShadowHost = createElement('closed-widget', { id: 'closed-host' });
+closedShadowHost.attachShadow({ mode: 'closed' });
+
+originalDoc.body.appendChild(shadowHost);
+originalDoc.body.appendChild(closedShadowHost);
+
+const shadowSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 100,
+            max_text_len: 100,
+            max_depth: 16,
+        },
+    },
+});
+emitted.push(shadowSnapRaw);
+const shadowSnap = JSON.parse(shadowSnapRaw).payload.result;
+const slottedMatches = shadowSnap.elements.filter((e) => e.name === 'Slotted Action');
+assert.equal(slottedMatches.length, 1, 'slotted element must be registered exactly once');
+const shadowUserEl = shadowSnap.elements.find((e) => e.name === 'Shadow User');
+assert.ok(shadowUserEl, 'input inside shadowRoot must resolve label from shadowRoot');
+const nestedShadowBtnEl = shadowSnap.elements.find((e) => e.name === 'Nested Shadow Btn');
+assert.ok(nestedShadowBtnEl, 'button inside nested shadowRoot must be discovered');
+const shadowPwEl = shadowSnap.elements.find((e) => e.input_type === 'password');
+assert.ok(shadowPwEl && shadowPwEl.sensitive === true && shadowPwEl.value === null, 'password inside shadowRoot must be masked');
+assert.ok(!shadowSnapRaw.includes('shadow-secret-pw'), 'shadow password value must never appear in bridge output');
+assert.ok(shadowSnap.warnings.includes('closed shadow DOM skipped'), 'closed shadow host must emit non-fatal warning');
+
+// Interactions inside open shadowRoot: type, click, select, hover
+const shadowTypeRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_type',
+        revision: 2,
+        op: { op: 'type', element_id: shadowUserEl.bridge_id, text: 'alice-shadow', clear_first: true },
+    },
+});
+emitted.push(shadowTypeRaw);
+assert.equal(JSON.parse(shadowTypeRaw).payload.result.performed, true);
+assert.equal(shadowUserInput.value, 'alice-shadow');
+
+nestedShadowBtn.clickedCount = 0;
+const shadowClickRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_click',
+        revision: 2,
+        op: { op: 'click', element_id: nestedShadowBtnEl.bridge_id },
+    },
+});
+emitted.push(shadowClickRaw);
+assert.equal(JSON.parse(shadowClickRaw).payload.result.performed, true);
+assert.equal(nestedShadowBtn.clickedCount, 1);
+
+const shadowSelectEl = shadowSnap.elements.find((e) => e.name === 'Shadow Choice');
+assert.ok(shadowSelectEl, 'select inside shadowRoot must be in snapshot');
+const shadowSelectRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_select',
+        revision: 2,
+        op: { op: 'select', element_id: shadowSelectEl.bridge_id, label: 'Beta' },
+    },
+});
+emitted.push(shadowSelectRaw);
+assert.equal(JSON.parse(shadowSelectRaw).payload.result.performed, true);
+assert.equal(shadowSelect.value, 'b');
+
+const shadowHoverEl = shadowSnap.elements.find((e) => e.name === 'Shadow Hover');
+assert.ok(shadowHoverEl, 'hover button inside shadowRoot must be in snapshot');
+let observedRootDuringHover = null;
+const origMO = sandbox.MutationObserver;
+sandbox.MutationObserver = class ShadowTrackingObserver extends origMO {
+    observe(target, opts) {
+        observedRootDuringHover = target;
+        super.observe(target, opts);
+    }
+};
+const origShadowHoverDispatch = shadowHoverBtn.dispatchEvent.bind(shadowHoverBtn);
+shadowHoverBtn.dispatchEvent = (ev) => {
+    origShadowHoverDispatch(ev);
+    if (ev.type === 'mouseenter' && sandbox.__activeHoverObserver) {
+        sandbox.__activeHoverObserver.records.push({ type: 'childList' });
+    }
+};
+const shadowHoverRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_hover',
+        revision: 2,
+        op: { op: 'hover', element_id: shadowHoverEl.bridge_id },
+    },
+});
+sandbox.MutationObserver = origMO;
+emitted.push(shadowHoverRaw);
+assert.equal(JSON.parse(shadowHoverRaw).payload.result.dom_changed, true);
+assert.equal(observedRootDuringHover, shadowRoot, 'hover observer must observe element rootNode (shadowRoot)');
+
+// Host limits inside shadow DOM: max_depth and max_elements emit warnings
+const depthLimitSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_depth_limit',
+        revision: 2,
+        op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_text_len: 100, max_depth: 1 },
+    },
+});
+const depthLimitSnap = JSON.parse(depthLimitSnapRaw).payload.result;
+assert.equal(depthLimitSnap.truncated, true);
+assert.ok(depthLimitSnap.warnings.includes('max depth reached'), 'max_depth truncation must emit warning');
+
+const elemLimitSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_shadow_elem_limit',
+        revision: 2,
+        op: { op: 'snapshot', include_non_interactive: false, max_elements: 2, max_text_len: 100, max_depth: 16 },
+    },
+});
+const elemLimitSnap = JSON.parse(elemLimitSnapRaw).payload.result;
+assert.equal(elemLimitSnap.truncated, true);
+assert.ok(elemLimitSnap.warnings.includes('element limit reached'), 'max_elements truncation must emit warning');
 
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
