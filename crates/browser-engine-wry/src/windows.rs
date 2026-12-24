@@ -32,6 +32,12 @@ pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
 }
 
+/// Returns `None` on Windows (`WebView2`), as Chromium/Edge already includes a
+/// standard browser `User-Agent`.
+pub(crate) fn default_user_agent() -> Option<&'static str> {
+    None
+}
+
 /// Configures Windows `WebView2` `WebView` settings after creation.
 ///
 /// Unverified on Windows (`WebView2`); Chromium/`WebView2` enables WebRTC by

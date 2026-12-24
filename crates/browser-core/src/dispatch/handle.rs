@@ -556,6 +556,26 @@ impl BrowserHandle {
         .await
     }
 
+    /// Hovers over an element in `tab_id` after verifying `expected_revision`.
+    pub async fn hover(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.resolve_and_send_action(
+            tab_id,
+            element_id,
+            expected_revision,
+            "hover",
+            |bridge_id| EngineCommand::Hover {
+                tab_id,
+                element_id: bridge_id,
+            },
+        )
+        .await
+    }
+
     /// Types text into an element in `tab_id` after verifying `expected_revision`.
     pub async fn type_text(
         &self,

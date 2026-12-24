@@ -15,6 +15,10 @@ pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
 }
 
+pub(crate) fn default_user_agent() -> Option<&'static str> {
+    None
+}
+
 pub(crate) fn configure_webview(_webview: &WebView) {}
 
 pub(crate) fn bring_webview_to_front(_webview: &WebView) {}

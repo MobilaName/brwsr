@@ -95,6 +95,13 @@ pub enum EngineCommand {
         /// Bridge-local element ID.
         element_id: String,
     },
+    /// Hover over an element identified by its bridge-local ID.
+    Hover {
+        /// Target tab identifier.
+        tab_id: TabId,
+        /// Bridge-local element ID.
+        element_id: String,
+    },
     /// Type text into an element identified by its bridge-local ID.
     TypeText {
         /// Target tab identifier.
@@ -220,6 +227,9 @@ fn dispatch_to_engine<E: BrowserEngine>(
             .map(EngineReply::Snapshot),
         EngineCommand::Click { tab_id, element_id } => {
             engine.click(tab_id, &element_id).map(EngineReply::Action)
+        }
+        EngineCommand::Hover { tab_id, element_id } => {
+            engine.hover(tab_id, &element_id).map(EngineReply::Action)
         }
         EngineCommand::TypeText { tab_id, request } => {
             engine.type_text(tab_id, &request).map(EngineReply::Action)

@@ -37,6 +37,16 @@ pub(crate) fn build_event_loop() -> tao::event_loop::EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
 }
 
+/// Default `User-Agent` for macOS `WKWebView` tabs.
+///
+/// `WKWebView` omits `Version/... Safari/...` from its default `User-Agent`,
+/// causing sites such as Google Meet to reject it as an unsupported browser.
+pub(crate) fn default_user_agent() -> Option<&'static str> {
+    Some(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+    )
+}
+
 /// Configures macOS `WKWebView` settings after creation.
 ///
 /// `WKWebView` enables `RTCPeerConnection` and `RTCDataChannel` by default,

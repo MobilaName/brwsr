@@ -33,6 +33,11 @@ pub(crate) fn build_event_loop() -> EventLoop<WryUserEvent> {
     EventLoopBuilder::<WryUserEvent>::with_user_event().build()
 }
 
+/// Returns `None` on Linux (`WebKitGTK`), leaving the native default `User-Agent`.
+pub(crate) fn default_user_agent() -> Option<&'static str> {
+    None
+}
+
 /// Configures Linux `WebKitGTK` `WebView` settings after creation.
 ///
 /// `WebKitGTK` disables WebRTC and `getUserMedia` by default; enabling both

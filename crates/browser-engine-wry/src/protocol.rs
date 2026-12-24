@@ -103,6 +103,11 @@ pub(crate) enum WryCommand {
         element_id: String,
         reply: ReplyTx<ActionOutcome>,
     },
+    Hover {
+        tab_id: TabId,
+        element_id: String,
+        reply: ReplyTx<ActionOutcome>,
+    },
     TypeText {
         tab_id: TabId,
         request: TypeRequest,

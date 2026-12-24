@@ -114,25 +114,12 @@ pub fn mvp_tools() -> Vec<Tool> {
         tool(
             "page_click",
             "Click an element identified by element_id at expected_revision.",
-            object_schema(
-                vec![
-                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
-                    (
-                        "element_id",
-                        non_empty_string_prop("Opaque element identifier from the latest snapshot."),
-                    ),
-                    (
-                        "expected_revision",
-                        int_prop(
-                            "Expected document revision for stale-element protection.",
-                            0,
-                            None,
-                            None,
-                        ),
-                    ),
-                ],
-                &["tab_id", "element_id", "expected_revision"],
-            ),
+            element_revision_schema(),
+        ),
+        tool(
+            "page_hover",
+            "Hover over an element identified by element_id at expected_revision to trigger hover menus or tooltips.",
+            element_revision_schema(),
         ),
         tool(
             "page_type",
@@ -728,4 +715,29 @@ fn enum_array_prop(description: &str, variants: &[&str]) -> Value {
         Value::String(description.to_owned()),
     );
     Value::Object(obj)
+}
+
+fn element_revision_schema() -> Map<String, Value> {
+    object_schema(
+        vec![
+            (
+                "tab_id",
+                non_empty_string_prop("Opaque identifier of the target tab."),
+            ),
+            (
+                "element_id",
+                non_empty_string_prop("Opaque element identifier from the latest snapshot."),
+            ),
+            (
+                "expected_revision",
+                int_prop(
+                    "Expected document revision for stale-element protection.",
+                    0,
+                    None,
+                    None,
+                ),
+            ),
+        ],
+        &["tab_id", "element_id", "expected_revision"],
+    )
 }

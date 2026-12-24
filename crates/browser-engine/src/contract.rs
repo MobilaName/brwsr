@@ -329,6 +329,7 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
 
     if engine.capabilities().has(Capability::Input) {
         assert!(engine.click(tab.tab_id, "b1").is_ok_and(|r| r.performed));
+        assert!(engine.hover(tab.tab_id, "b1").is_ok_and(|r| r.performed));
         assert!(engine
             .type_text(tab.tab_id, &type_req)
             .is_ok_and(|r| r.performed));
@@ -350,11 +351,16 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
             engine.click(unknown, "b1"),
             Err(BrowserError::TabNotFound { tab_id: unknown })
         );
+        assert_eq!(
+            engine.hover(unknown, "b1"),
+            Err(BrowserError::TabNotFound { tab_id: unknown })
+        );
     } else {
         let unsupported = Err(BrowserError::UnsupportedCapability {
             capability: Capability::Input,
         });
         assert_eq!(engine.click(tab.tab_id, "b1"), unsupported);
+        assert_eq!(engine.hover(tab.tab_id, "b1"), unsupported);
         assert_eq!(engine.type_text(tab.tab_id, &type_req), unsupported);
         assert_eq!(engine.press_key(tab.tab_id, &press_key_req), unsupported);
         assert_eq!(engine.scroll(tab.tab_id, &scroll_req), unsupported);

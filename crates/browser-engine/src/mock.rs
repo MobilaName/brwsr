@@ -335,6 +335,7 @@ impl BrowserEngine for MockEngine {
         let result = match &request.op {
             BridgeOp::Snapshot(_) => BridgeResult::Snapshot(tab.snapshot.clone()),
             BridgeOp::Click(_)
+            | BridgeOp::Hover(_)
             | BridgeOp::Type(_)
             | BridgeOp::PressKey(_)
             | BridgeOp::Scroll(_)
@@ -363,6 +364,10 @@ impl BrowserEngine for MockEngine {
     }
 
     fn click(&mut self, tab_id: TabId, _element_id: &str) -> Result<ActionOutcome, BrowserError> {
+        self.mock_input_action(tab_id, false)
+    }
+
+    fn hover(&mut self, tab_id: TabId, _element_id: &str) -> Result<ActionOutcome, BrowserError> {
         self.mock_input_action(tab_id, false)
     }
 

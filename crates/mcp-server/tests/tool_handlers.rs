@@ -466,6 +466,13 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         ) -> Result<ActionOutcome, BrowserError> {
             self.0.click(tab_id, element_id)
         }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.hover(tab_id, element_id)
+        }
         fn type_text(
             &mut self,
             tab_id: TabId,
@@ -604,6 +611,64 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         .await?;
     assert_eq!(clicked["isError"], false);
     assert_eq!(clicked["structuredContent"]["performed"], true);
+
+    // 3a. page_hover success, ELEMENT_NOT_FOUND, INVALID_ARGUMENT, STALE_ELEMENT
+    let hovered = mcp
+        .call_tool(
+            "page_hover",
+            json!({
+                "tab_id": tab_id,
+                "element_id": btn_el,
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(hovered["isError"], false);
+    assert_eq!(hovered["structuredContent"]["performed"], true);
+
+    let hover_missing = mcp
+        .call_tool(
+            "page_hover",
+            json!({
+                "tab_id": tab_id,
+                "element_id": "el_0000000000000000",
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(hover_missing["isError"], true);
+    assert_eq!(
+        hover_missing["structuredContent"]["code"],
+        "ELEMENT_NOT_FOUND"
+    );
+
+    let hover_zero_rev = mcp
+        .call_tool(
+            "page_hover",
+            json!({
+                "tab_id": tab_id,
+                "element_id": btn_el,
+                "expected_revision": 0
+            }),
+        )
+        .await?;
+    assert_eq!(
+        hover_zero_rev["structuredContent"]["code"],
+        "INVALID_ARGUMENT"
+    );
+
+    let hover_stale = mcp
+        .call_tool(
+            "page_hover",
+            json!({
+                "tab_id": tab_id,
+                "element_id": btn_el,
+                "expected_revision": rev + 1
+            }),
+        )
+        .await?;
+    assert_eq!(hover_stale["isError"], true);
+    assert_eq!(hover_stale["structuredContent"]["code"], "STALE_ELEMENT");
 
     // 3b. page_press_key with element_id + modifiers
     let pressed = mcp
@@ -854,6 +919,13 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
             element_id: &str,
         ) -> Result<ActionOutcome, BrowserError> {
             self.inner.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
         }
         fn type_text(
             &mut self,
@@ -1264,6 +1336,13 @@ async fn credential_fill_types_username_password_otp_and_enforces_origin_and_rev
             element_id: &str,
         ) -> Result<ActionOutcome, BrowserError> {
             self.inner.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
         }
         fn type_text(
             &mut self,
@@ -1724,6 +1803,13 @@ async fn page_select_option_validates_criteria_and_revision(
             element_id: &str,
         ) -> Result<ActionOutcome, BrowserError> {
             self.0.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.hover(tab_id, element_id)
         }
         fn type_text(
             &mut self,

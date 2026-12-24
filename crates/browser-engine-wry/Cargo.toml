@@ -50,3 +50,7 @@ harness = false
 [[test]]
 name = "select_contract"
 harness = false
+
+[[test]]
+name = "hover_contract"
+harness = false

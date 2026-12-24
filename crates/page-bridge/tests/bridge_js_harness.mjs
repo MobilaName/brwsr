@@ -254,11 +254,37 @@ const sandbox = {
             this.cancelable = Boolean(opts.cancelable);
         }
     },
+    PointerEvent: class MockPointerEvent {
+        constructor(type, opts = {}) {
+            this.type = type;
+            this.bubbles = Boolean(opts.bubbles);
+            this.cancelable = Boolean(opts.cancelable);
+            this.composed = Boolean(opts.composed);
+            this.clientX = opts.clientX || 0;
+            this.clientY = opts.clientY || 0;
+        }
+    },
+    MouseEvent: class MockMouseEvent {
+        constructor(type, opts = {}) {
+            this.type = type;
+            this.bubbles = Boolean(opts.bubbles);
+            this.cancelable = Boolean(opts.cancelable);
+            this.composed = Boolean(opts.composed);
+            this.clientX = opts.clientX || 0;
+            this.clientY = opts.clientY || 0;
+        }
+    },
     MutationObserver: class MockMutationObserver {
         constructor(cb) {
             mutationCallback = cb;
+            this.records = [];
+            sandbox.__activeHoverObserver = this;
         }
         observe() {}
+        takeRecords() {
+            return this.records.splice(0, this.records.length);
+        }
+        disconnect() {}
     },
     addEventListener(name, fn) {
         listeners.set(name, fn);
@@ -815,6 +841,95 @@ assert.deepEqual(
 );
 
 sandbox.document = originalDoc;
+
+// 10. Hover dispatches pointer/mouse events, scrolls into view, and detects dom_changed
+const hoverTarget = allElements.find((e) => e.getAttribute('id') === 'submit-btn') || submitBtn;
+hoverTarget.scrolledIntoView = false;
+hoverTarget.dispatchedEvents.length = 0;
+hoverTarget.dispatchedEventObjects.length = 0;
+hoverTarget.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 40 });
+
+const hoverSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_hover_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 50,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+const hoverSnap = JSON.parse(hoverSnapRaw).payload.result;
+const submitHoverEl = hoverSnap.elements.find((e) => e.name === 'Pay Now');
+assert.ok(submitHoverEl, 'submit button must be present in snapshot for hover');
+
+const hoverNoChangeRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_hover_1',
+        revision: 2,
+        op: { op: 'hover', element_id: submitHoverEl.bridge_id },
+    },
+});
+emitted.push(hoverNoChangeRaw);
+const hoverNoChange = JSON.parse(hoverNoChangeRaw).payload.result;
+assert.equal(hoverNoChange.status, 'action', JSON.stringify(hoverNoChange));
+assert.equal(hoverNoChange.performed, true);
+assert.equal(hoverNoChange.dom_changed, false);
+assert.equal(hoverTarget.scrolledIntoView, true);
+assert.deepEqual(
+    hoverTarget.dispatchedEvents,
+    ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']
+);
+assert.equal(hoverTarget.dispatchedEventObjects[0].bubbles, true);
+assert.equal(hoverTarget.dispatchedEventObjects[1].bubbles, false);
+assert.equal(hoverTarget.dispatchedEventObjects[2].bubbles, true);
+assert.equal(hoverTarget.dispatchedEventObjects[3].bubbles, false);
+assert.equal(hoverTarget.dispatchedEventObjects[4].bubbles, true);
+assert.equal(hoverTarget.dispatchedEventObjects[0].clientX, 60);
+assert.equal(hoverTarget.dispatchedEventObjects[0].clientY, 40);
+
+// Hover that triggers a DOM mutation reports dom_changed: true
+const origDispatch = hoverTarget.dispatchEvent.bind(hoverTarget);
+hoverTarget.dispatchEvent = (ev) => {
+    origDispatch(ev);
+    if (ev.type === 'mouseenter' && sandbox.__activeHoverObserver) {
+        sandbox.__activeHoverObserver.records.push({ type: 'childList' });
+    }
+};
+const hoverChangedRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_hover_2',
+        revision: 2,
+        op: { op: 'hover', element_id: submitHoverEl.bridge_id },
+    },
+});
+emitted.push(hoverChangedRaw);
+const hoverChanged = JSON.parse(hoverChangedRaw).payload.result;
+assert.equal(hoverChanged.status, 'action');
+assert.equal(hoverChanged.performed, true);
+assert.equal(hoverChanged.dom_changed, true);
+
+// Hover on unknown element_id returns element_not_found
+const hoverMissingRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_hover_missing',
+        revision: 2,
+        op: { op: 'hover', element_id: 'b_nonexistent' },
+    },
+});
+emitted.push(hoverMissingRaw);
+assert.equal(JSON.parse(hoverMissingRaw).payload.result.code, 'element_not_found');
 
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);

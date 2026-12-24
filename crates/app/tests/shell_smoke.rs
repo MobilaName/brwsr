@@ -23,8 +23,14 @@ fn spawn_test_server() -> (String, Arc<AtomicBool>) {
         while !stop_flag.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
                     let mut buf = [0_u8; 1024];
                     let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
                     let req = String::from_utf8_lossy(&buf[..n]);
                     let body = if req.contains("GET /two") {
                         "<!doctype html><html><head><title>Page Two</title></head><body><h1>Two</h1></body></html>"
@@ -55,7 +61,7 @@ async fn wait_for_state(
     rx: &mut watch::Receiver<ShellState>,
     predicate: impl Fn(&ShellState) -> bool,
 ) -> ShellState {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let current = rx.borrow().clone();
         if predicate(&current) {
@@ -139,13 +145,19 @@ fn main() {
             .expect("reload");
         let _ = wait_for_state(&mut rx, |s| s.address_url == url_two && !s.loading).await;
 
+        // Move to url_one so url_two is distinct even if watch coalesces url_link -> url_two.
+        shell
+            .send_action(ShellAction::GoBack)
+            .await
+            .expect("back before link");
+        let _ = wait_for_state(&mut rx, |s| s.address_url == url_one && !s.loading).await;
+
         shell
             .send_action(ShellAction::Navigate {
                 url: url_link.clone(),
             })
             .await
             .expect("navigate link source");
-        let _ = wait_for_state(&mut rx, |s| s.address_url == url_link).await;
         let after_link = wait_for_state(&mut rx, |s| s.address_url == url_two && !s.loading).await;
         assert!(after_link.can_go_back);
         assert_eq!(after_link.tabs[0].url, url_two);

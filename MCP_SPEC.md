@@ -144,6 +144,18 @@ Input:
 
 Reject stale element IDs. Return a structured action result and whether navigation or a major DOM change was observed.
 
+### `page_hover`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "element_id": "el_7f31",
+  "expected_revision": 12
+}
+```
+
+Scrolls the target element into view and dispatches pointer and mouse hover events (`pointerover`, `pointerenter`, `mouseover`, `mouseenter`, `mousemove`). Rejects stale revisions with `STALE_ELEMENT` and reports `dom_changed` when hovering reveals new elements or mutates the DOM.
+
 ### `page_type`
 Input:
 ```json

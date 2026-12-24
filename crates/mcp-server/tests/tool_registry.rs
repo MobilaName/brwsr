@@ -113,8 +113,8 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
 
     assert_eq!(
         actual_tools.as_array().map(Vec::len),
-        Some(26),
-        "expected exactly 26 tools"
+        Some(27),
+        "expected exactly 27 tools"
     );
     assert_eq!(
         actual_tools, &expected_tools,
@@ -122,7 +122,6 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
     );
 
     let future_tools = [
-        "page_hover",
         "page_downloads",
         "browser_profile_create",
         "browser_profile_switch",

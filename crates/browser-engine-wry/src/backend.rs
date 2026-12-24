@@ -16,7 +16,7 @@ use browser_engine::{
 };
 use page_bridge::{
     ActionOutcome, BridgeMessage, BridgeOp, BridgeRequest, BridgeResponse, BridgeWaitCondition,
-    ClickRequest, RawSnapshot, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
+    ClickRequest, HoverRequest, RawSnapshot, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
 };
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
@@ -206,6 +206,18 @@ impl WryBackend {
                     reply,
                 );
             }
+            WryCommand::Hover {
+                tab_id,
+                element_id,
+                reply,
+            } => {
+                self.run_interaction(
+                    tab_id,
+                    "hover",
+                    BridgeOp::Hover(HoverRequest { element_id }),
+                    reply,
+                );
+            }
             WryCommand::TypeText {
                 tab_id,
                 request,
@@ -345,7 +357,7 @@ impl WryBackend {
         let tab_id = TabId::generate(&mut self.rng);
         let load_proxy = self.proxy.clone();
 
-        let builder = WebViewBuilder::new()
+        let mut builder = WebViewBuilder::new()
             .with_url(&url)
             .with_visible(true)
             .with_initialization_script(BRIDGE_JS_V1)
@@ -365,6 +377,9 @@ impl WryBackend {
                     url: loaded_url,
                 });
             });
+        if let Some(user_agent) = platform::default_user_agent() {
+            builder = builder.with_user_agent(user_agent);
+        }
 
         let webview = if self.content_top_inset > 0.0 {
             builder
