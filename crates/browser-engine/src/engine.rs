@@ -2,8 +2,8 @@
 
 use browser_domain::{BrowserError, EngineCapabilities, TabId};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
-    SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
+    ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::types::{
@@ -72,6 +72,10 @@ pub trait BrowserEngine {
 
     /// Hovers over an element identified by its bridge-local ID.
     fn hover(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError>;
+
+    /// Drags an element onto another element or by a bounded pixel offset.
+    fn drag(&mut self, tab_id: TabId, request: &DragRequest)
+        -> Result<ActionOutcome, BrowserError>;
 
     /// Types text into an element identified by its bridge-local ID.
     fn type_text(

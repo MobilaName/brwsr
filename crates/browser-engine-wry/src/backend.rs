@@ -218,6 +218,13 @@ impl WryBackend {
                     reply,
                 );
             }
+            WryCommand::Drag {
+                tab_id,
+                request,
+                reply,
+            } => {
+                self.run_interaction(tab_id, "drag", BridgeOp::Drag(request), reply);
+            }
             WryCommand::TypeText {
                 tab_id,
                 request,

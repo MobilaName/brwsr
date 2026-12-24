@@ -7,8 +7,8 @@ use std::time::Duration;
 use browser_domain::{BrowserError, TabId};
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
-    SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
+    ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -106,6 +106,11 @@ pub(crate) enum WryCommand {
     Hover {
         tab_id: TabId,
         element_id: String,
+        reply: ReplyTx<ActionOutcome>,
+    },
+    Drag {
+        tab_id: TabId,
+        request: DragRequest,
         reply: ReplyTx<ActionOutcome>,
     },
     TypeText {

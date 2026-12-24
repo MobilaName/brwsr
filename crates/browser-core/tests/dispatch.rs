@@ -142,6 +142,15 @@ impl BrowserEngine for SpyMockEngine {
         self.inner.hover(tab_id, element_id)
     }
 
+    fn drag(
+        &mut self,
+        tab_id: TabId,
+        request: &page_bridge::DragRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.record("drag", Some(tab_id));
+        self.inner.drag(tab_id, request)
+    }
+
     fn type_text(
         &mut self,
         tab_id: TabId,
@@ -775,6 +784,13 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
         ) -> Result<ActionOutcome, BrowserError> {
             self.inner.hover(tab_id, element_id)
         }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
         fn type_text(
             &mut self,
             tab_id: TabId,
@@ -981,6 +997,140 @@ async fn press_key_validates_revision_with_and_without_element_id() {
         stale_with_el,
         Err(BrowserError::StaleElement { .. })
     ));
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn drag_validates_target_delta_and_revisions() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_actor = Arc::clone(&log);
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log_for_actor);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.com".to_owned(),
+            title: "Example".to_owned(),
+            elements: vec![
+                RawBridgeElement {
+                    bridge_id: "b_src".to_owned(),
+                    role: "listitem".to_owned(),
+                    name: Some("Item 1".to_owned()),
+                    text: None,
+                    visible: true,
+                    enabled: true,
+                    checked: None,
+                    selected: None,
+                    sensitive: false,
+                    input_type: None,
+                    value: None,
+                },
+                RawBridgeElement {
+                    bridge_id: "b_dst".to_owned(),
+                    role: "region".to_owned(),
+                    name: Some("Drop Zone".to_owned()),
+                    text: None,
+                    visible: true,
+                    enabled: true,
+                    checked: None,
+                    selected: None,
+                    sensitive: false,
+                    input_type: None,
+                    value: None,
+                },
+            ],
+            truncated: false,
+            warnings: vec![],
+        });
+        spy
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+    let snap = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 50,
+                max_text_len: 100,
+                max_depth: 8,
+            },
+        )
+        .await
+        .expect("snapshot");
+    let el_src = snap.elements[0].element_id;
+    let el_dst = snap.elements[1].element_id;
+
+    let ok_target = handle
+        .drag(
+            tab.tab_id,
+            el_src,
+            Some(el_dst),
+            snap.document_revision,
+            page_bridge::DragRequest {
+                source_element_id: String::new(),
+                target_element_id: None,
+                delta_x: None,
+                delta_y: None,
+            },
+        )
+        .await
+        .expect("drag with target_element_id should succeed");
+    assert!(ok_target.performed);
+
+    let ok_delta = handle
+        .drag(
+            tab.tab_id,
+            el_src,
+            None,
+            snap.document_revision,
+            page_bridge::DragRequest {
+                source_element_id: String::new(),
+                target_element_id: None,
+                delta_x: Some(100),
+                delta_y: Some(-50),
+            },
+        )
+        .await
+        .expect("drag with delta_x/delta_y should succeed");
+    assert!(ok_delta.performed);
+
+    let invalid_both = handle
+        .drag(
+            tab.tab_id,
+            el_src,
+            Some(el_dst),
+            snap.document_revision,
+            page_bridge::DragRequest {
+                source_element_id: String::new(),
+                target_element_id: None,
+                delta_x: Some(10),
+                delta_y: None,
+            },
+        )
+        .await
+        .expect_err("both target and delta should fail");
+    assert_eq!(invalid_both.error_code(), "INVALID_ARGUMENT");
+
+    let stale = handle
+        .drag(
+            tab.tab_id,
+            el_src,
+            None,
+            snap.document_revision.next(),
+            page_bridge::DragRequest {
+                source_element_id: String::new(),
+                target_element_id: None,
+                delta_x: Some(10),
+                delta_y: None,
+            },
+        )
+        .await;
+    assert!(matches!(stale, Err(BrowserError::StaleElement { .. })));
 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");

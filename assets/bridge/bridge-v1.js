@@ -210,6 +210,9 @@
         if (el.isContentEditable) {
             return true;
         }
+        if (getAttr(el, 'draggable') === 'true') {
+            return true;
+        }
         var tabindex = getAttr(el, 'tabindex');
         if (tabindex !== null && !isNaN(Number(tabindex)) && Number(tabindex) >= 0) {
             return true;

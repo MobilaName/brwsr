@@ -11,8 +11,8 @@ use browser_engine::{
     WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeWaitCondition, PressKeyRequest, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeWaitCondition, DragRequest, PressKeyRequest, ScrollRequest,
+    SnapshotRequest, TypeRequest, WaitRequest,
 };
 use snapshot::SnapshotBuilder;
 use tokio::sync::mpsc::error::TrySendError;
@@ -573,6 +573,40 @@ impl BrowserHandle {
                 element_id: bridge_id,
             },
         )
+        .await
+    }
+
+    /// Drags `source_element_id` onto `target_element_id` or by `delta_x`/`delta_y` after verifying `expected_revision`.
+    pub async fn drag(
+        &self,
+        tab_id: TabId,
+        source_element_id: ElementId,
+        target_element_id: Option<ElementId>,
+        expected_revision: DocumentRevision,
+        mut request: DragRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.run_on_tab(tab_id, || async move {
+            let (source_bridge_id, target_bridge_id) = {
+                let registry = self.registry.lock().await;
+                let src = Self::resolve_element_locked(
+                    &registry,
+                    tab_id,
+                    source_element_id,
+                    expected_revision,
+                )?;
+                let dst = target_element_id
+                    .map(|id| {
+                        Self::resolve_element_locked(&registry, tab_id, id, expected_revision)
+                    })
+                    .transpose()?;
+                (src, dst)
+            };
+            request.source_element_id = source_bridge_id;
+            request.target_element_id = target_bridge_id;
+            request.validate()?;
+            self.send_action("drag", EngineCommand::Drag { tab_id, request })
+                .await
+        })
         .await
     }
 

@@ -931,6 +931,118 @@ const hoverMissingRaw = bridge.handleRequest({
 emitted.push(hoverMissingRaw);
 assert.equal(JSON.parse(hoverMissingRaw).payload.result.code, 'element_not_found');
 
+// 11. Drag-and-drop: target_element_id and delta_x/delta_y slider
+const dragSource = createElement('div', { id: 'drag-src', draggable: 'true', 'aria-label': 'Card A' }, { textContent: 'Card A' });
+dragSource.getBoundingClientRect = () => ({ left: 10, top: 10, width: 80, height: 30 });
+const dragTarget = createElement('div', { id: 'drag-dst', role: 'region', 'aria-label': 'Drop Zone', tabindex: '0' }, { textContent: 'Done' });
+dragTarget.getBoundingClientRect = () => ({ left: 200, top: 10, width: 100, height: 100 });
+const rangeSlider = createElement('input', { id: 'vol-slider', type: 'range', min: '0', max: '100', step: '5' }, { value: '20' });
+rangeSlider.getBoundingClientRect = () => ({ left: 0, top: 150, width: 200, height: 20 });
+
+originalDoc.body.appendChild(dragSource);
+originalDoc.body.appendChild(dragTarget);
+originalDoc.body.appendChild(rangeSlider);
+
+const dragSnapRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_drag_snap',
+        revision: 2,
+        op: {
+            op: 'snapshot',
+            include_non_interactive: false,
+            max_elements: 50,
+            max_text_len: 100,
+            max_depth: 10,
+        },
+    },
+});
+const dragSnap = JSON.parse(dragSnapRaw).payload.result;
+const dragSrcSnap = dragSnap.elements.find((e) => e.name === 'Card A' || e.text === 'Card A');
+const dragDstSnap = dragSnap.elements.find((e) => e.name === 'Drop Zone');
+const sliderSnap = dragSnap.elements.find((e) => e.role === 'slider');
+assert.ok(dragSrcSnap, 'draggable element must be included in interactive snapshot');
+assert.ok(dragDstSnap, 'drop target must be in snapshot');
+assert.ok(sliderSnap, 'slider must be in snapshot');
+
+// Drag source -> target
+dragSource.dispatchedEvents.length = 0;
+dragTarget.dispatchedEvents.length = 0;
+const dragToTargetRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_drag_target',
+        revision: 2,
+        op: {
+            op: 'drag',
+            source_element_id: dragSrcSnap.bridge_id,
+            target_element_id: dragDstSnap.bridge_id,
+        },
+    },
+});
+emitted.push(dragToTargetRaw);
+const dragToTarget = JSON.parse(dragToTargetRaw).payload.result;
+assert.equal(dragToTarget.status, 'action', JSON.stringify(dragToTarget));
+assert.equal(dragToTarget.performed, true);
+assert.ok(dragSource.dispatchedEvents.includes('pointerdown'));
+assert.ok(dragSource.dispatchedEvents.includes('dragstart'));
+assert.ok(dragSource.dispatchedEvents.includes('dragend'));
+assert.ok(dragTarget.dispatchedEvents.includes('dragenter'));
+assert.ok(dragTarget.dispatchedEvents.includes('dragover'));
+assert.ok(dragTarget.dispatchedEvents.includes('drop'));
+assert.ok(dragTarget.dispatchedEvents.includes('pointerup'));
+
+// Drag slider by delta_x = 50 on 200px width (min=0, max=100, step=5) -> 20 + 25 = 45
+rangeSlider.dispatchedEvents.length = 0;
+const dragSliderRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_drag_slider',
+        revision: 2,
+        op: {
+            op: 'drag',
+            source_element_id: sliderSnap.bridge_id,
+            delta_x: 50,
+        },
+    },
+});
+emitted.push(dragSliderRaw);
+const dragSlider = JSON.parse(dragSliderRaw).payload.result;
+assert.equal(dragSlider.status, 'action', JSON.stringify(dragSlider));
+assert.equal(dragSlider.performed, true);
+assert.equal(dragSlider.dom_changed, true);
+assert.equal(rangeSlider.value, '45');
+assert.ok(rangeSlider.dispatchedEvents.includes('input'));
+assert.ok(rangeSlider.dispatchedEvents.includes('change'));
+
+// Invalid drag combinations -> invalid_request
+for (const badOp of [
+    { op: 'drag', source_element_id: dragSrcSnap.bridge_id },
+    { op: 'drag', source_element_id: dragSrcSnap.bridge_id, target_element_id: dragDstSnap.bridge_id, delta_x: 10 },
+    { op: 'drag', source_element_id: dragSrcSnap.bridge_id, delta_x: 4001 },
+]) {
+    const badRaw = bridge.handleRequest({
+        version: 1,
+        payload: { kind: 'request', request_id: 'req_drag_bad', revision: 2, op: badOp },
+    });
+    assert.equal(JSON.parse(badRaw).payload.result.code, 'invalid_request');
+}
+
+// Stale revision -> stale_revision
+const dragStaleRaw = bridge.handleRequest({
+    version: 1,
+    payload: {
+        kind: 'request',
+        request_id: 'req_drag_stale',
+        revision: 1,
+        op: { op: 'drag', source_element_id: dragSrcSnap.bridge_id, delta_x: 10 },
+    },
+});
+assert.equal(JSON.parse(dragStaleRaw).payload.result.code, 'stale_revision');
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
 }

@@ -8,8 +8,8 @@ use browser_engine::{
     ScreenshotOptions, SelectRequest, TabState, WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
-    SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -229,6 +229,32 @@ impl BrowserEngine for WryEngine {
             WryCommand::Hover {
                 tab_id,
                 element_id,
+                reply,
+            }
+        })
+    }
+
+    fn drag(
+        &mut self,
+        tab_id: TabId,
+        request: &DragRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.require(Capability::Input)?;
+        request.validate()?;
+        tracing::debug!(
+            operation = "drag",
+            %tab_id,
+            source_element_id = %request.source_element_id,
+            target_element_id = ?request.target_element_id,
+            delta_x = ?request.delta_x,
+            delta_y = ?request.delta_y,
+            "dispatching wry interaction"
+        );
+        let request = request.clone();
+        send_command(&self.proxy, "drag", self.timeout, |reply| {
+            WryCommand::Drag {
+                tab_id,
+                request,
                 reply,
             }
         })

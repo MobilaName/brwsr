@@ -2,9 +2,9 @@ use browser_domain::DocumentRevision;
 use page_bridge::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
     BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
-    BridgeWaitCondition, ClickRequest, HoverRequest, KeyModifier, PressKeyRequest,
+    BridgeWaitCondition, ClickRequest, DragRequest, HoverRequest, KeyModifier, PressKeyRequest,
     RawBridgeElement, RawSnapshot, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
-    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
+    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION, MAX_DRAG_DELTA,
 };
 
 #[test]
@@ -337,4 +337,94 @@ fn select_request_debug_redacts_value_and_label() {
     assert!(val_dbg.contains("<redacted>"));
     assert!(!lbl_dbg.contains("Secret Select Label"));
     assert!(lbl_dbg.contains("<redacted>"));
+}
+
+#[test]
+fn drag_request_round_trips_and_validates_target_or_bounded_delta(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let valid_cases = [
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: Some("b_2".to_string()),
+            delta_x: None,
+            delta_y: None,
+        },
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: None,
+            delta_x: Some(120),
+            delta_y: None,
+        },
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: None,
+            delta_x: None,
+            delta_y: Some(-250),
+        },
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: None,
+            delta_x: Some(MAX_DRAG_DELTA),
+            delta_y: Some(-MAX_DRAG_DELTA),
+        },
+    ];
+
+    for (idx, req) in valid_cases.iter().enumerate() {
+        req.validate()?;
+        let msg = BridgeMessage::request(BridgeRequest {
+            request_id: format!("req_drag_{idx}"),
+            revision: DocumentRevision::first(),
+            op: BridgeOp::Drag(req.clone()),
+        });
+        let json = msg.to_json()?;
+        let decoded = BridgeMessage::from_json(&json)?;
+        assert_eq!(decoded, msg);
+    }
+
+    let invalid_cases = [
+        // Neither target nor delta
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: None,
+            delta_x: None,
+            delta_y: None,
+        },
+        // Both target and delta_x
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: Some("b_2".to_string()),
+            delta_x: Some(10),
+            delta_y: None,
+        },
+        // Both target and delta_y
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: Some("b_2".to_string()),
+            delta_x: None,
+            delta_y: Some(10),
+        },
+        // Out of bounds delta_x
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: None,
+            delta_x: Some(MAX_DRAG_DELTA + 1),
+            delta_y: None,
+        },
+        // Out of bounds delta_y
+        DragRequest {
+            source_element_id: "b_1".to_string(),
+            target_element_id: None,
+            delta_x: None,
+            delta_y: Some(-MAX_DRAG_DELTA - 1),
+        },
+    ];
+
+    for req in invalid_cases {
+        let Err(err) = req.validate() else {
+            return Err("expected validation failure".into());
+        };
+        assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+    }
+
+    Ok(())
 }
