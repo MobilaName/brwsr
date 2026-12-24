@@ -22,5 +22,7 @@ pub use protocol::{
     BridgeOp, BridgePayload, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
     BridgeWaitCondition, ClickRequest, DragRequest, HoverRequest, KeyModifier, PressKeyRequest,
     RawBridgeElement, RawSnapshot, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
-    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION, MAX_DRAG_DELTA,
+    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION, DEFAULT_NETWORK_IDLE_MS, MAX_DRAG_DELTA,
+    MAX_NETWORK_IDLE_MS, MAX_WAIT_TEXT_LEN, MAX_WAIT_TIMEOUT_MS, MAX_WAIT_URL_PATTERN_LEN,
+    MIN_NETWORK_IDLE_MS,
 };

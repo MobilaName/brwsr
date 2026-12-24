@@ -579,6 +579,17 @@
         };
     }
 
+    function documentText(doc) {
+        var root = doc ? (doc.body || doc.documentElement) : null;
+        if (!root) {
+            return null;
+        }
+        if (typeof root.innerText === 'string') {
+            return root.innerText;
+        }
+        return typeof root.textContent === 'string' ? root.textContent : '';
+    }
+
     function checkWaitCondition(condition) {
         var doc = global.document;
         if (!condition || typeof condition.condition !== 'string') {
@@ -601,6 +612,46 @@
                 return { ok: true, satisfied: false };
             }
             return { ok: true, satisfied: isVisible(resolved.element, resolved.doc) };
+        }
+        if (condition.condition === 'element_enabled') {
+            var resolvedEnabled = resolveElement(condition.element_id);
+            if (!resolvedEnabled.ok) {
+                return { ok: true, satisfied: false };
+            }
+            return { ok: true, satisfied: isEnabled(resolvedEnabled.element) };
+        }
+        if (condition.condition === 'text_present' || condition.condition === 'text_gone') {
+            if (typeof condition.text !== 'string' || condition.text.trim().length === 0) {
+                return { ok: false, code: 'invalid_request', message: 'text must not be empty' };
+            }
+            var pageText = documentText(doc);
+            if (pageText === null) {
+                return { ok: true, satisfied: false };
+            }
+            var found = pageText.indexOf(condition.text) !== -1;
+            return {
+                ok: true,
+                satisfied: condition.condition === 'text_present' ? found : !found
+            };
+        }
+        if (condition.condition === 'url_matches') {
+            if (typeof condition.pattern !== 'string' || condition.pattern.trim().length === 0) {
+                return { ok: false, code: 'invalid_request', message: 'pattern must not be empty' };
+            }
+            var url = currentUrl(doc);
+            return { ok: true, satisfied: url.indexOf(condition.pattern) !== -1 };
+        }
+        if (condition.condition === 'network_idle') {
+            var idleMs = condition.idle_ms === undefined ? 500 : Number(condition.idle_ms);
+            if (!Number.isFinite(idleMs) || idleMs < 100 || idleMs > 5000) {
+                return { ok: false, code: 'invalid_request', message: 'idle_ms out of bounds' };
+            }
+            if (state.inFlightRequests > 0) {
+                return { ok: true, satisfied: false };
+            }
+            var idleSince = state.lastNetworkActivityAt || state.initializedAt;
+            var elapsed = Date.now() - idleSince;
+            return { ok: true, satisfied: elapsed >= idleMs };
         }
         return { ok: false, code: 'invalid_request', message: 'unsupported wait condition' };
     }
@@ -774,7 +825,12 @@
                     flush();
                 }
             });
-            observer.observe(doc.body || doc.documentElement, { childList: true, subtree: true });
+            observer.observe(doc.body || doc.documentElement, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['style', 'class', 'hidden', 'disabled', 'aria-disabled', 'aria-hidden']
+            });
         }
     }
 
@@ -810,6 +866,12 @@
         },
         getRevision: function () {
             return state.revision;
+        },
+        getNetworkState: function () {
+            return {
+                in_flight: state.inFlightRequests,
+                last_activity_at: state.lastNetworkActivityAt
+            };
         }
     };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -13,6 +13,24 @@ pub const BRIDGE_PROTOCOL_VERSION: u32 = 1;
 /// Maximum absolute pixel delta allowed for drag offsets (`-4000..=4000`).
 pub const MAX_DRAG_DELTA: i32 = 4_000;
 
+/// Maximum bounded wait timeout in milliseconds (`1..=30000`).
+pub const MAX_WAIT_TIMEOUT_MS: u32 = 30_000;
+
+/// Default quiet period in milliseconds for `network_idle`.
+pub const DEFAULT_NETWORK_IDLE_MS: u32 = 500;
+
+/// Minimum quiet period in milliseconds for `network_idle`.
+pub const MIN_NETWORK_IDLE_MS: u32 = 100;
+
+/// Maximum quiet period in milliseconds for `network_idle`.
+pub const MAX_NETWORK_IDLE_MS: u32 = 5_000;
+
+/// Maximum byte length for `text_present` / `text_gone` target text.
+pub const MAX_WAIT_TEXT_LEN: usize = 1_024;
+
+/// Maximum byte length for `url_matches` pattern.
+pub const MAX_WAIT_URL_PATTERN_LEN: usize = 2_048;
+
 /// Errors produced when encoding or decoding bridge protocol messages.
 #[derive(Debug, Error)]
 pub enum BridgeError {
@@ -329,8 +347,12 @@ impl SelectRequest {
     }
 }
 
+fn default_network_idle_ms() -> u32 {
+    DEFAULT_NETWORK_IDLE_MS
+}
+
 /// Conditions supported by [`BridgeOp::Wait`].
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "condition", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BridgeWaitCondition {
     /// Wait for the document to reach ready state.
@@ -342,6 +364,65 @@ pub enum BridgeWaitCondition {
         /// Bridge-local element identifier.
         element_id: String,
     },
+    /// Wait until a specific bridge-local element is enabled.
+    ElementEnabled {
+        /// Bridge-local element identifier.
+        element_id: String,
+    },
+    /// Wait until `text` appears in the page's visible text.
+    TextPresent {
+        /// Non-empty target text to look for (never logged).
+        text: String,
+    },
+    /// Wait until `text` is no longer present in the page's visible text.
+    TextGone {
+        /// Non-empty target text to wait to disappear (never logged).
+        text: String,
+    },
+    /// Wait until the document URL contains or starts with `pattern`.
+    UrlMatches {
+        /// Non-empty URL substring/prefix pattern (never logged).
+        pattern: String,
+    },
+    /// Wait until zero `fetch`/`XMLHttpRequest` requests are in flight for `idle_ms`.
+    NetworkIdle {
+        /// Quiet period in milliseconds (`100..=5000`, default `500`).
+        #[serde(default = "default_network_idle_ms")]
+        idle_ms: u32,
+    },
+}
+
+impl fmt::Debug for BridgeWaitCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DomReady => f.write_str("DomReady"),
+            Self::NavigationComplete => f.write_str("NavigationComplete"),
+            Self::ElementVisible { element_id } => f
+                .debug_struct("ElementVisible")
+                .field("element_id", element_id)
+                .finish(),
+            Self::ElementEnabled { element_id } => f
+                .debug_struct("ElementEnabled")
+                .field("element_id", element_id)
+                .finish(),
+            Self::TextPresent { .. } => f
+                .debug_struct("TextPresent")
+                .field("text", &"<redacted>")
+                .finish(),
+            Self::TextGone { .. } => f
+                .debug_struct("TextGone")
+                .field("text", &"<redacted>")
+                .finish(),
+            Self::UrlMatches { .. } => f
+                .debug_struct("UrlMatches")
+                .field("pattern", &"<redacted>")
+                .finish(),
+            Self::NetworkIdle { idle_ms } => f
+                .debug_struct("NetworkIdle")
+                .field("idle_ms", idle_ms)
+                .finish(),
+        }
+    }
 }
 
 /// Wait operation parameters.
@@ -352,6 +433,74 @@ pub struct WaitRequest {
     pub condition: BridgeWaitCondition,
     /// Maximum wait duration in milliseconds.
     pub timeout_ms: u32,
+}
+
+fn validate_non_empty_bounded_str(
+    name: &str,
+    value: &str,
+    max_len: usize,
+) -> Result<(), browser_domain::BrowserError> {
+    if value.trim().is_empty() {
+        return Err(browser_domain::BrowserError::InvalidArgument {
+            message: format!("{name} must not be empty"),
+        });
+    }
+    if value.len() > max_len {
+        return Err(browser_domain::BrowserError::ResourceLimit {
+            limit: format!("{name} length {} exceeds max {max_len}", value.len()),
+        });
+    }
+    Ok(())
+}
+
+fn validate_bounded_u32_range(
+    name: &str,
+    value: u32,
+    min: u32,
+    max: u32,
+) -> Result<(), browser_domain::BrowserError> {
+    if value < min {
+        return Err(browser_domain::BrowserError::InvalidArgument {
+            message: format!("{name} must be at least {min}, got {value}"),
+        });
+    }
+    if value > max {
+        return Err(browser_domain::BrowserError::ResourceLimit {
+            limit: format!("{name} must be at most {max}, got {value}"),
+        });
+    }
+    Ok(())
+}
+
+impl WaitRequest {
+    /// Validates wait timeout and condition-specific bounds.
+    pub fn validate(&self) -> Result<(), browser_domain::BrowserError> {
+        validate_bounded_u32_range("wait timeout_ms", self.timeout_ms, 1, MAX_WAIT_TIMEOUT_MS)?;
+        match &self.condition {
+            BridgeWaitCondition::DomReady | BridgeWaitCondition::NavigationComplete => Ok(()),
+            BridgeWaitCondition::ElementVisible { element_id }
+            | BridgeWaitCondition::ElementEnabled { element_id } => {
+                if element_id.trim().is_empty() {
+                    return Err(browser_domain::BrowserError::InvalidArgument {
+                        message: "element_id must not be empty".to_owned(),
+                    });
+                }
+                Ok(())
+            }
+            BridgeWaitCondition::TextPresent { text } | BridgeWaitCondition::TextGone { text } => {
+                validate_non_empty_bounded_str("text", text, MAX_WAIT_TEXT_LEN)
+            }
+            BridgeWaitCondition::UrlMatches { pattern } => {
+                validate_non_empty_bounded_str("pattern", pattern, MAX_WAIT_URL_PATTERN_LEN)
+            }
+            BridgeWaitCondition::NetworkIdle { idle_ms } => validate_bounded_u32_range(
+                "idle_ms",
+                *idle_ms,
+                MIN_NETWORK_IDLE_MS,
+                MAX_NETWORK_IDLE_MS,
+            ),
+        }
+    }
 }
 
 /// A page-to-host response correlated to a [`BridgeRequest`].
