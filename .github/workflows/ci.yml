@@ -30,7 +30,7 @@ env:
 jobs:
   gates:
     name: quality gates (macos-latest)
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-latest
     timeout-minutes: 45
     steps:
       - name: Checkout
