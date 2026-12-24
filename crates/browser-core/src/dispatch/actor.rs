@@ -6,8 +6,8 @@ use browser_engine::{
     TabState, WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, PressKeyRequest, RawSnapshot, ScrollRequest,
-    SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -101,6 +101,13 @@ pub enum EngineCommand {
         tab_id: TabId,
         /// Bridge-local element ID.
         element_id: String,
+    },
+    /// Drag an element onto another element or by a bounded pixel offset.
+    Drag {
+        /// Target tab identifier.
+        tab_id: TabId,
+        /// Drag parameters.
+        request: DragRequest,
     },
     /// Type text into an element identified by its bridge-local ID.
     TypeText {
@@ -230,6 +237,9 @@ fn dispatch_to_engine<E: BrowserEngine>(
         }
         EngineCommand::Hover { tab_id, element_id } => {
             engine.hover(tab_id, &element_id).map(EngineReply::Action)
+        }
+        EngineCommand::Drag { tab_id, request } => {
+            engine.drag(tab_id, &request).map(EngineReply::Action)
         }
         EngineCommand::TypeText { tab_id, request } => {
             engine.type_text(tab_id, &request).map(EngineReply::Action)

@@ -7,9 +7,9 @@ use browser_domain::{
     BrowserError, Capability, DeterministicRandom, DocumentRevision, ScreenshotLimits, TabId,
 };
 use page_bridge::{
-    BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition, ClickRequest, KeyModifier,
-    PressKeyRequest, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
-    WaitRequest,
+    BridgeOp, BridgeRequest, BridgeResult, BridgeWaitCondition, ClickRequest, DragRequest,
+    KeyModifier, PressKeyRequest, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
@@ -322,6 +322,12 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
         label: None,
         index: None,
     };
+    let drag_req = DragRequest {
+        source_element_id: "b1".to_owned(),
+        target_element_id: Some("b2".to_owned()),
+        delta_x: None,
+        delta_y: None,
+    };
     let wait_req = WaitRequest {
         condition: BridgeWaitCondition::DomReady,
         timeout_ms: 500,
@@ -330,6 +336,9 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
     if engine.capabilities().has(Capability::Input) {
         assert!(engine.click(tab.tab_id, "b1").is_ok_and(|r| r.performed));
         assert!(engine.hover(tab.tab_id, "b1").is_ok_and(|r| r.performed));
+        assert!(engine
+            .drag(tab.tab_id, &drag_req)
+            .is_ok_and(|r| r.performed));
         assert!(engine
             .type_text(tab.tab_id, &type_req)
             .is_ok_and(|r| r.performed));
@@ -355,12 +364,17 @@ pub fn assert_interactions_contract<E: BrowserEngine>(engine: &mut E) {
             engine.hover(unknown, "b1"),
             Err(BrowserError::TabNotFound { tab_id: unknown })
         );
+        assert_eq!(
+            engine.drag(unknown, &drag_req),
+            Err(BrowserError::TabNotFound { tab_id: unknown })
+        );
     } else {
         let unsupported = Err(BrowserError::UnsupportedCapability {
             capability: Capability::Input,
         });
         assert_eq!(engine.click(tab.tab_id, "b1"), unsupported);
         assert_eq!(engine.hover(tab.tab_id, "b1"), unsupported);
+        assert_eq!(engine.drag(tab.tab_id, &drag_req), unsupported);
         assert_eq!(engine.type_text(tab.tab_id, &type_req), unsupported);
         assert_eq!(engine.press_key(tab.tab_id, &press_key_req), unsupported);
         assert_eq!(engine.scroll(tab.tab_id, &scroll_req), unsupported);

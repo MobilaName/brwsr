@@ -240,6 +240,13 @@ impl BrowserEngine for UrlSnapshotMockEngine {
     fn hover(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
         self.inner.hover(tab_id, element_id)
     }
+    fn drag(
+        &mut self,
+        tab_id: TabId,
+        request: &page_bridge::DragRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.inner.drag(tab_id, request)
+    }
     fn type_text(
         &mut self,
         tab_id: TabId,

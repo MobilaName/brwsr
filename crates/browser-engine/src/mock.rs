@@ -7,8 +7,9 @@ use browser_domain::{
     RandomSource, TabId, UrlPolicy,
 };
 use page_bridge::{
-    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, PressKeyRequest,
-    RawSnapshot, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, DragRequest,
+    PressKeyRequest, RawSnapshot, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
+    WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
@@ -336,6 +337,7 @@ impl BrowserEngine for MockEngine {
             BridgeOp::Snapshot(_) => BridgeResult::Snapshot(tab.snapshot.clone()),
             BridgeOp::Click(_)
             | BridgeOp::Hover(_)
+            | BridgeOp::Drag(_)
             | BridgeOp::Type(_)
             | BridgeOp::PressKey(_)
             | BridgeOp::Scroll(_)
@@ -369,6 +371,15 @@ impl BrowserEngine for MockEngine {
 
     fn hover(&mut self, tab_id: TabId, _element_id: &str) -> Result<ActionOutcome, BrowserError> {
         self.mock_input_action(tab_id, false)
+    }
+
+    fn drag(
+        &mut self,
+        tab_id: TabId,
+        request: &DragRequest,
+    ) -> Result<ActionOutcome, BrowserError> {
+        request.validate()?;
+        self.mock_input_action(tab_id, true)
     }
 
     fn type_text(
