@@ -581,10 +581,7 @@ mod macos_e2e {
     async fn wait_for_snapshot_element(mcp: &mut McpClient, tab_id: &str, label: &str) -> Value {
         for _ in 0..40 {
             let snap = mcp
-                .call_tool_ok(
-                    "page_snapshot",
-                    json!({ "tab_id": tab_id, "include_non_interactive": true }),
-                )
+                .call_tool_ok("page_snapshot", json!({ "tab_id": tab_id }))
                 .await;
             let found = snap["elements"]
                 .as_array()
