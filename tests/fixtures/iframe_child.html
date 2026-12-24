@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Same Origin Child Frame</title>
+  </head>
+  <body>
+    <label for="frame-user">Frame User</label>
+    <input id="frame-user" type="text" value="" />
+    <label for="frame-pw">Frame Password</label>
+    <input id="frame-pw" type="password" value="iframe-pw-secret" />
+    <select id="frame-role" aria-label="Frame Role">
+      <option value="reader">Reader</option>
+      <option value="author">Author</option>
+    </select>
+    <button id="frame-hover" type="button">Hover Frame</button>
+    <span id="frame-hover-state">hover:idle</span>
+    <button id="frame-submit" type="button">Submit Frame</button>
+    <p id="frame-status">frame:idle</p>
+    <button id="frame-show-delayed" type="button">Show Delayed</button>
+    <button id="frame-delayed-btn" type="button" hidden>Delayed Frame Btn</button>
+    <button id="frame-navigate" type="button">Navigate Frame</button>
+
+    <iframe
+      id="nested-frame"
+      title="Nested Frame"
+      srcdoc="<!doctype html><html><body><button id='nested-frame-btn' type='button'>Nested Frame Action</button><script>document.getElementById('nested-frame-btn').addEventListener('click', function () { this.textContent = 'Nested Frame Clicked'; });</script></body></html>"
+      width="300"
+      height="80"
+    ></iframe>
+
+    <script>
+      const userInput = document.getElementById('frame-user');
+      const roleSelect = document.getElementById('frame-role');
+      const hoverBtn = document.getElementById('frame-hover');
+      const hoverState = document.getElementById('frame-hover-state');
+      const submitBtn = document.getElementById('frame-submit');
+      const statusEl = document.getElementById('frame-status');
+      const showDelayedBtn = document.getElementById('frame-show-delayed');
+      const delayedBtn = document.getElementById('frame-delayed-btn');
+      const navBtn = document.getElementById('frame-navigate');
+
+      hoverBtn.addEventListener('mouseenter', () => {
+        hoverState.textContent = 'hover:active';
+      });
+      submitBtn.addEventListener('click', () => {
+        statusEl.textContent = 'frame-submitted:' + userInput.value + ':' + roleSelect.value;
+      });
+      showDelayedBtn.addEventListener('click', () => {
+        setTimeout(() => {
+          delayedBtn.hidden = false;
+        }, 40);
+      });
+      navBtn.addEventListener('click', () => {
+        window.location.href = '/iframe-child-reloaded';
+      });
+    </script>
+  </body>
+</html>

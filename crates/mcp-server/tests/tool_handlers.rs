@@ -354,6 +354,7 @@ fn sample_raw_snapshot() -> RawSnapshot {
                 sensitive: false,
                 input_type: Some("text".to_owned()),
                 value: Some("alice".to_owned()),
+                frame_id: None,
             },
             RawBridgeElement {
                 bridge_id: "b2".to_owned(),
@@ -367,6 +368,7 @@ fn sample_raw_snapshot() -> RawSnapshot {
                 sensitive: true,
                 input_type: Some("password".to_owned()),
                 value: Some("super-secret-password".to_owned()),
+                frame_id: None,
             },
             RawBridgeElement {
                 bridge_id: "b3".to_owned(),
@@ -380,6 +382,7 @@ fn sample_raw_snapshot() -> RawSnapshot {
                 sensitive: false,
                 input_type: None,
                 value: None,
+                frame_id: None,
             },
         ],
         truncated: false,
@@ -1799,6 +1802,7 @@ async fn page_select_option_validates_criteria_and_revision(
                         sensitive: false,
                         input_type: Some("select".to_owned()),
                         value: Some("us".to_owned()),
+                        frame_id: None,
                     },
                     RawBridgeElement {
                         bridge_id: "b_btn".to_owned(),
@@ -1812,6 +1816,7 @@ async fn page_select_option_validates_criteria_and_revision(
                         sensitive: false,
                         input_type: None,
                         value: None,
+                        frame_id: None,
                     },
                 ],
                 truncated: false,
@@ -2034,6 +2039,7 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
                             sensitive: false,
                             input_type: None,
                             value: None,
+                            frame_id: None,
                         },
                         RawBridgeElement {
                             bridge_id: "b_zone".to_owned(),
@@ -2047,6 +2053,7 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
                             sensitive: false,
                             input_type: None,
                             value: None,
+                            frame_id: None,
                         },
                         RawBridgeElement {
                             bridge_id: "b_slider".to_owned(),
@@ -2060,6 +2067,7 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
                             sensitive: false,
                             input_type: Some("range".to_owned()),
                             value: Some("20".to_owned()),
+                            frame_id: None,
                         },
                     ],
                     truncated: false,

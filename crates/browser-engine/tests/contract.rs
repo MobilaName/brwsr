@@ -71,6 +71,7 @@ fn mock_engine_returns_configured_snapshot_and_enforces_screenshot_limits() {
                     sensitive: false,
                     input_type: None,
                     value: None,
+                    frame_id: None,
                 }],
                 truncated: false,
                 warnings: Vec::new(),

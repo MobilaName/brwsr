@@ -200,6 +200,7 @@ async fn navigating_invalidates_prior_element_ids_with_stale_element() {
                         sensitive: false,
                         input_type: None,
                         value: None,
+                        frame_id: None,
                     }],
                     truncated: false,
                     warnings: Vec::new(),
