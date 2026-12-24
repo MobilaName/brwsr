@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>E2E Shadow DOM Web Components</title>
+  </head>
+  <body>
+    <h1>Shadow DOM Playground</h1>
+    <user-card>
+      <button slot="extra" id="slotted-btn" type="button">Slotted Extra</button>
+    </user-card>
+    <closed-vault></closed-vault>
+
+    <script>
+      class NestedBadge extends HTMLElement {
+        constructor() {
+          super();
+          const shadow = this.attachShadow({ mode: 'open' });
+          shadow.innerHTML = '<button id="nested-btn" type="button">Nested Action</button>';
+          this._btn = shadow.getElementById('nested-btn');
+          this._btn.addEventListener('click', () => {
+            this._btn.textContent = 'Nested Clicked';
+          });
+        }
+      }
+      customElements.define('nested-badge', NestedBadge);
+
+      class UserCard extends HTMLElement {
+        constructor() {
+          super();
+          const shadow = this.attachShadow({ mode: 'open' });
+          shadow.innerHTML = `
+            <div class="card">
+              <slot name="extra"></slot>
+              <label for="shadow-name">Shadow Customer</label>
+              <input id="shadow-name" type="text" value="" />
+              <label for="shadow-pw">Shadow Password</label>
+              <input id="shadow-pw" type="password" value="shadow-pw-secret" />
+              <select id="shadow-role" aria-label="Shadow Role">
+                <option value="viewer">Viewer</option>
+                <option value="editor">Editor</option>
+              </select>
+              <button id="shadow-hover" type="button">Hover Shadow</button>
+              <span id="shadow-hover-state">hover:idle</span>
+              <button id="shadow-submit" type="button">Submit Shadow</button>
+              <p id="shadow-status">shadow:idle</p>
+              <nested-badge></nested-badge>
+            </div>
+          `;
+          const nameInput = shadow.getElementById('shadow-name');
+          const roleSelect = shadow.getElementById('shadow-role');
+          const hoverBtn = shadow.getElementById('shadow-hover');
+          const hoverState = shadow.getElementById('shadow-hover-state');
+          const submitBtn = shadow.getElementById('shadow-submit');
+          const statusEl = shadow.getElementById('shadow-status');
+
+          hoverBtn.addEventListener('mouseenter', () => {
+            hoverState.textContent = 'hover:active';
+          });
+          submitBtn.addEventListener('click', () => {
+            statusEl.textContent = 'shadow-submitted:' + nameInput.value + ':' + roleSelect.value;
+          });
+        }
+      }
+      customElements.define('user-card', UserCard);
+
+      class ClosedVault extends HTMLElement {
+        constructor() {
+          super();
+          const shadow = this.attachShadow({ mode: 'closed' });
+          shadow.innerHTML = '<button type="button">Closed Secret</button>';
+        }
+      }
+      customElements.define('closed-vault', ClosedVault);
+    </script>
+  </body>
+</html>

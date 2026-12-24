@@ -83,6 +83,39 @@
         mutationPending: false
     };
 
+    var closedShadowHosts = typeof global.WeakSet === 'function' ? new global.WeakSet() : null;
+
+    function installAttachShadowHook() {
+        if (!closedShadowHosts || !global.Element || !global.Element.prototype) {
+            return;
+        }
+        var proto = global.Element.prototype;
+        var origAttachShadow = proto.attachShadow;
+        if (typeof origAttachShadow !== 'function' || origAttachShadow.__agentBridgeWrapped) {
+            return;
+        }
+        var wrapped = function attachShadow(init) {
+            var root = origAttachShadow.call(this, init);
+            if (init && init.mode === 'closed') {
+                closedShadowHosts.add(this);
+            }
+            return root;
+        };
+        wrapped.__agentBridgeWrapped = true;
+        proto.attachShadow = wrapped;
+    }
+
+    installAttachShadowHook();
+
+    function pushWarningOnce(warnings, message) {
+        for (var i = 0; i < warnings.length; i++) {
+            if (warnings[i] === message) {
+                return;
+            }
+        }
+        warnings.push(message);
+    }
+
     function currentUrl(doc) {
         if (global.location && typeof global.location.href === 'string') {
             return global.location.href;
@@ -277,10 +310,21 @@
         return false;
     }
 
+    function getElementRoot(el, doc) {
+        if (el && typeof el.getRootNode === 'function') {
+            var root = el.getRootNode();
+            if (root) {
+                return root;
+            }
+        }
+        return doc;
+    }
+
     function findLabelText(el, doc) {
         var id = getAttr(el, 'id');
-        if (id && doc && typeof doc.querySelectorAll === 'function') {
-            var labels = doc.querySelectorAll('label');
+        var root = getElementRoot(el, doc);
+        if (id && root && typeof root.querySelectorAll === 'function') {
+            var labels = root.querySelectorAll('label');
             for (var i = 0; i < labels.length; i++) {
                 if (getAttr(labels[i], 'for') === id) {
                     return labels[i].textContent || '';
@@ -302,18 +346,24 @@
             return ariaLabel;
         }
         var labelledBy = getAttr(el, 'aria-labelledby');
-        if (labelledBy && doc && typeof doc.getElementById === 'function') {
-            var parts = [];
-            var ids = labelledBy.trim().split(/\s+/);
-            for (var i = 0; i < ids.length; i++) {
-                var target = doc.getElementById(ids[i]);
-                if (target && target.textContent) {
-                    parts.push(target.textContent);
+        if (labelledBy) {
+            var root = getElementRoot(el, doc);
+            var lookup = root && typeof root.getElementById === 'function'
+                ? root
+                : (doc && typeof doc.getElementById === 'function' ? doc : null);
+            if (lookup) {
+                var parts = [];
+                var ids = labelledBy.trim().split(/\s+/);
+                for (var i = 0; i < ids.length; i++) {
+                    var target = lookup.getElementById(ids[i]);
+                    if (target && target.textContent) {
+                        parts.push(target.textContent);
+                    }
                 }
-            }
-            var joined = truncateText(parts.join(' '), maxLen);
-            if (joined) {
-                return joined;
+                var joined = truncateText(parts.join(' '), maxLen);
+                if (joined) {
+                    return joined;
+                }
             }
         }
         var labelText = truncateText(findLabelText(el, doc), maxLen);
@@ -533,6 +583,33 @@
         };
     }
 
+    function pushNodesReverse(stack, list, depth, ancestorHidden) {
+        if (!list || !list.length) {
+            return;
+        }
+        for (var i = list.length - 1; i >= 0; i--) {
+            stack.push({ node: list[i], depth: depth, ancestorHidden: ancestorHidden });
+        }
+    }
+
+    function enqueueElementChildren(stack, el, depth, selfHidden, warnings) {
+        var nextDepth = depth + 1;
+        var tag = getTagName(el);
+        var assigned = tag === 'SLOT' && typeof el.assignedElements === 'function'
+            ? el.assignedElements({ flatten: true })
+            : null;
+        if (assigned && assigned.length > 0) {
+            pushNodesReverse(stack, assigned, nextDepth, selfHidden);
+        } else {
+            pushNodesReverse(stack, el.children, nextDepth, selfHidden);
+        }
+        if (el.shadowRoot && el.shadowRoot.children && el.shadowRoot.children.length) {
+            pushNodesReverse(stack, el.shadowRoot.children, nextDepth, selfHidden);
+        } else if (!el.shadowRoot && closedShadowHosts && closedShadowHosts.has(el)) {
+            pushWarningOnce(warnings, 'closed shadow DOM skipped');
+        }
+    }
+
     function collectSnapshot(req) {
         var doc = global.document;
         if (!doc) {
@@ -550,18 +627,24 @@
 
         var elements = [];
         var truncated = false;
+        var warnings = [];
         var root = doc.body || doc.documentElement;
+        var visited = typeof Set === 'function' ? new Set() : null;
         var stack = root ? [{ node: root, depth: 0, ancestorHidden: false }] : [];
 
         while (stack.length > 0) {
             var item = stack.pop();
             var el = item.node;
             var depth = item.depth;
-            if (!el || SKIP_TAGS[getTagName(el)] || (getTagName(el) === 'INPUT' && getInputType(el) === 'hidden')) {
+            if (!el || (visited && visited.has(el)) || SKIP_TAGS[getTagName(el)] || (getTagName(el) === 'INPUT' && getInputType(el) === 'hidden')) {
                 continue;
+            }
+            if (visited) {
+                visited.add(el);
             }
             if (depth > maxDepth) {
                 truncated = true;
+                pushWarningOnce(warnings, 'max depth reached');
                 continue;
             }
             var selfHidden = item.ancestorHidden || !isVisible(el);
@@ -570,16 +653,12 @@
             if (interactive || (includeNonInteractive && el !== doc.body)) {
                 if (elements.length >= maxElements) {
                     truncated = true;
+                    pushWarningOnce(warnings, 'element limit reached');
                     break;
                 }
                 elements.push(buildRawElement(el, doc, role, maxTextLen, item.ancestorHidden));
             }
-            var children = el.children;
-            if (children && children.length) {
-                for (var i = children.length - 1; i >= 0; i--) {
-                    stack.push({ node: children[i], depth: depth + 1, ancestorHidden: selfHidden });
-                }
-            }
+            enqueueElementChildren(stack, el, depth, selfHidden, warnings);
         }
 
         return {
@@ -588,6 +667,6 @@
             title: String(doc.title || ''),
             elements: elements,
             truncated: truncated,
-            warnings: []
+            warnings: warnings
         };
     }

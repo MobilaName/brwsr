@@ -394,3 +394,52 @@ fn golden_snapshot_json_matches_mcp_spec_shape() {
 
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn deduplicates_bridge_warnings_and_preserves_shadow_dom_masking() {
+    let builder = SnapshotBuilder::new(SnapshotLimits::default());
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(99);
+    let tab_id = tab(3);
+    let rev = DocumentRevision::first();
+
+    let mut shadow_pw = raw_el("b_10", "textbox");
+    shadow_pw.name = Some("Shadow Password".to_owned());
+    shadow_pw.input_type = Some("password".to_owned());
+    shadow_pw.value = Some("shadow-secret-123".to_owned());
+
+    let mut shadow_btn = raw_el("b_11", "button");
+    shadow_btn.name = Some("Shadow Submit".to_owned());
+
+    let raw = RawSnapshot {
+        url: "https://example.com/shadow".to_owned(),
+        title: "Shadow".to_owned(),
+        elements: vec![shadow_pw, shadow_btn],
+        truncated: true,
+        warnings: vec![
+            "closed shadow DOM skipped".to_owned(),
+            "closed shadow DOM skipped".to_owned(),
+            "max depth reached".to_owned(),
+        ],
+    };
+
+    let snap = builder
+        .build(tab_id, rev, raw, &mut registry, &mut rng)
+        .expect("build snapshot");
+
+    assert_eq!(
+        snap.warnings,
+        vec![
+            "closed shadow DOM skipped".to_owned(),
+            "max depth reached".to_owned(),
+        ]
+    );
+    assert!(snap.elements[0].sensitive);
+    assert_eq!(snap.elements[0].value, None);
+    assert_eq!(
+        registry
+            .resolve(tab_id, snap.elements[1].element_id, rev)
+            .expect("resolve shadow button"),
+        "b_11"
+    );
+}
