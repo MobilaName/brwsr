@@ -1,13 +1,78 @@
-//! Regression test for `bring_webview_to_front` on macOS.
+//! Regression test for `bring_webview_to_front` on macOS and Windows.
 //!
 //! Verifies that bringing an earlier child `WebView` (like `ChromeHost`) to the
-//! front places both its `NSView` and its backing `CALayer` above later child
-//! `WebView`s (like open tabs).
+//! front places it above later child `WebView`s (like open tabs):
+//! - macOS: `NSView` and backing `CALayer` (`#[cfg(target_os = "macos")]`)
+//! - Windows: child `HWND` Z-order via `GetParent` + `GetTopWindow`
+//!   (`#[cfg(target_os = "windows")]`, unverified on a Windows host)
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[cfg(target_os = "macos")]
 mod macos_test {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use wry::{WebView, WebViewExtMacOS};
+
+    pub fn verify_topmost(webview: &WebView) {
+        let wk = webview.webview();
+        unsafe {
+            let superview: *mut AnyObject = msg_send![&*wk, superview];
+            assert!(!superview.is_null(), "chrome webview must have superview");
+
+            let subviews: *mut AnyObject = msg_send![superview, subviews];
+            let count: usize = msg_send![subviews, count];
+            assert_eq!(count, 2, "expected chrome + 1 tab subview");
+            let last_view: *mut AnyObject = msg_send![subviews, lastObject];
+            let wk_ptr: *const AnyObject = Retained::as_ptr(&wk).cast();
+            assert_eq!(
+                last_view.cast_const(),
+                wk_ptr,
+                "chrome WKWebView must be the topmost subview"
+            );
+
+            let sv_layer: *mut AnyObject = msg_send![superview, layer];
+            let wk_layer: *mut AnyObject = msg_send![&*wk, layer];
+            if !sv_layer.is_null() && !wk_layer.is_null() {
+                let sublayers: *mut AnyObject = msg_send![sv_layer, sublayers];
+                let lcount: usize = if sublayers.is_null() {
+                    0
+                } else {
+                    msg_send![sublayers, count]
+                };
+                assert_eq!(lcount, 2, "expected chrome + 1 tab sublayer");
+                let last_layer: *mut AnyObject = msg_send![sublayers, lastObject];
+                assert_eq!(
+                    last_layer.cast_const(),
+                    wk_layer.cast_const(),
+                    "chrome CALayer must be the topmost sublayer"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows_test {
+    use windows::Win32::UI::WindowsAndMessaging::{GetParent, GetTopWindow};
+    use wry::{WebView, WebViewExtWindows};
+
+    pub fn verify_topmost(webview: &WebView) {
+        let chrome_hwnd = webview.hwnd();
+        unsafe {
+            let parent = GetParent(chrome_hwnd).expect("chrome webview must have parent HWND");
+            let top = GetTopWindow(Some(parent)).expect("parent HWND must have a top child");
+            assert_eq!(
+                top, chrome_hwnd,
+                "chrome HWND must be the topmost child window"
+            );
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod runner {
     use std::process::ExitCode;
     use std::thread;
     use std::time::Duration;
@@ -17,11 +82,13 @@ mod macos_test {
     use browser_engine_wry::{
         bring_webview_to_front, run_event_loop_with_shell, ShellHost, WryConfig,
     };
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
     use wry::dpi::{LogicalPosition, LogicalSize};
-    use wry::{Rect, WebView, WebViewBuilder, WebViewExtMacOS};
+    use wry::{Rect, WebView, WebViewBuilder};
+
+    #[cfg(target_os = "macos")]
+    use crate::macos_test::verify_topmost;
+    #[cfg(target_os = "windows")]
+    use crate::windows_test::verify_topmost;
 
     struct Host {
         webview: WebView,
@@ -36,40 +103,7 @@ mod macos_test {
                 });
                 bring_webview_to_front(&self.webview);
             } else if payload == "verify" {
-                let wk = self.webview.webview();
-                unsafe {
-                    let superview: *mut AnyObject = msg_send![&*wk, superview];
-                    assert!(!superview.is_null(), "chrome webview must have superview");
-
-                    let subviews: *mut AnyObject = msg_send![superview, subviews];
-                    let count: usize = msg_send![subviews, count];
-                    assert_eq!(count, 2, "expected chrome + 1 tab subview");
-                    let last_view: *mut AnyObject = msg_send![subviews, lastObject];
-                    let wk_ptr: *const AnyObject = Retained::as_ptr(&wk).cast();
-                    assert_eq!(
-                        last_view.cast_const(),
-                        wk_ptr,
-                        "chrome WKWebView must be the topmost subview"
-                    );
-
-                    let sv_layer: *mut AnyObject = msg_send![superview, layer];
-                    let wk_layer: *mut AnyObject = msg_send![&*wk, layer];
-                    if !sv_layer.is_null() && !wk_layer.is_null() {
-                        let sublayers: *mut AnyObject = msg_send![sv_layer, sublayers];
-                        let lcount: usize = if sublayers.is_null() {
-                            0
-                        } else {
-                            msg_send![sublayers, count]
-                        };
-                        assert_eq!(lcount, 2, "expected chrome + 1 tab sublayer");
-                        let last_layer: *mut AnyObject = msg_send![sublayers, lastObject];
-                        assert_eq!(
-                            last_layer.cast_const(),
-                            wk_layer.cast_const(),
-                            "chrome CALayer must be the topmost sublayer"
-                        );
-                    }
-                }
+                verify_topmost(&self.webview);
             }
         }
     }
@@ -137,11 +171,11 @@ mod macos_test {
 }
 
 fn main() -> std::process::ExitCode {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        macos_test::run()
+        runner::run()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         std::process::ExitCode::SUCCESS
     }
