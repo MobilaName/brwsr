@@ -1719,6 +1719,113 @@ const idleOk2 = JSON.parse(netBridge.handleRequest({
 }));
 assert.equal(idleOk2.payload.result.performed, true);
 
+// 17. React-style controlled input uses native HTMLInputElement.prototype.value setter + InputEvent
+{
+    function FakeHTMLInputElement() {}
+    let internalValue = '';
+    Object.defineProperty(FakeHTMLInputElement.prototype, 'value', {
+        configurable: true,
+        get() { return internalValue; },
+        set(v) { internalValue = String(v); },
+    });
+    class FakeInputEvent {
+        constructor(type, opts = {}) {
+            this.type = type;
+            this.bubbles = Boolean(opts.bubbles);
+            this.inputType = opts.inputType || '';
+            this.data = opts.data !== undefined ? opts.data : null;
+        }
+    }
+    let trackedValue = '';
+    let reactOnChangeCalls = 0;
+    const controlledInput = Object.assign(new FakeHTMLInputElement(), {
+        tagName: 'INPUT',
+        type: 'text',
+        isConnected: true,
+        hidden: false,
+        disabled: false,
+        style: {},
+        attributes: { type: 'text', 'aria-label': 'Controlled Input' },
+        dispatchedEvents: [],
+        getAttribute(name) {
+            return Object.prototype.hasOwnProperty.call(this.attributes, name)
+                ? String(this.attributes[name])
+                : null;
+        },
+        hasAttribute(name) {
+            return Object.prototype.hasOwnProperty.call(this.attributes, name);
+        },
+        closest() { return null; },
+        focus() {},
+        dispatchEvent(ev) {
+            this.dispatchedEvents.push(ev);
+            if (ev.type === 'input' && trackedValue !== this.value) {
+                trackedValue = this.value;
+                reactOnChangeCalls += 1;
+            }
+        },
+    });
+    const protoDesc = Object.getOwnPropertyDescriptor(FakeHTMLInputElement.prototype, 'value');
+    Object.defineProperty(controlledInput, 'value', {
+        configurable: true,
+        get() { return protoDesc.get.call(this); },
+        set(v) {
+            trackedValue = String(v);
+            protoDesc.set.call(this, v);
+        },
+    });
+    const reactDoc = {
+        readyState: 'complete',
+        location: { href: 'https://react.test/login' },
+        title: 'React Login',
+        body: { children: [controlledInput] },
+        documentElement: { children: [] },
+        querySelectorAll() { return []; },
+        getElementById() { return null; },
+        addEventListener() {},
+    };
+    const reactSandbox = vm.createContext({
+        document: reactDoc,
+        window: null,
+        location: reactDoc.location,
+        HTMLInputElement: FakeHTMLInputElement,
+        InputEvent: FakeInputEvent,
+        Event: class Event { constructor(type, opts = {}) { this.type = type; this.bubbles = Boolean(opts.bubbles); } },
+        Element: MockElement,
+        getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    });
+    reactSandbox.window = reactSandbox;
+    vm.runInContext(bridgeSource, reactSandbox);
+    const reactBridge = reactSandbox.__agentBridge;
+    const snap = JSON.parse(reactBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_react_snap',
+            revision: 1,
+            op: { op: 'snapshot', include_non_interactive: false, max_elements: 50 },
+        },
+    }));
+    const inputEl = snap.payload.result.elements.find((e) => e.name === 'Controlled Input');
+    assert.ok(inputEl, 'controlled input should appear in snapshot');
+    const typeRes = JSON.parse(reactBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_react_type',
+            revision: 1,
+            op: { op: 'type', element_id: inputEl.bridge_id, text: 'larchanka', clear_first: true },
+        },
+    }));
+    assert.equal(typeRes.payload.result.performed, true);
+    assert.equal(controlledInput.value, 'larchanka');
+    assert.equal(reactOnChangeCalls, 1, 'React value tracker must detect change via native prototype setter');
+    assert.equal(controlledInput.dispatchedEvents[0].type, 'input');
+    assert.equal(controlledInput.dispatchedEvents[0].inputType, 'insertText');
+    assert.equal(controlledInput.dispatchedEvents[0].data, 'larchanka');
+    assert.equal(controlledInput.dispatchedEvents[1].type, 'change');
+}
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
 }
