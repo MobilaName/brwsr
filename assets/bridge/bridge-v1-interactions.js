@@ -1,9 +1,49 @@
-    function dispatchInputEvents(el) {
-        if (typeof el.dispatchEvent !== 'function' || typeof global.Event !== 'function') {
+    function setNativeValue(el, value) {
+        var tag = getTagName(el);
+        var win = (el && el.ownerDocument && el.ownerDocument.defaultView) || global;
+        var proto = null;
+        if (tag === 'INPUT') {
+            var InputCtor = win.HTMLInputElement || global.HTMLInputElement;
+            proto = InputCtor ? InputCtor.prototype : null;
+        } else if (tag === 'TEXTAREA') {
+            var TextareaCtor = win.HTMLTextAreaElement || global.HTMLTextAreaElement;
+            proto = TextareaCtor ? TextareaCtor.prototype : null;
+        } else if (tag === 'SELECT') {
+            var SelectCtor = win.HTMLSelectElement || global.HTMLSelectElement;
+            proto = SelectCtor ? SelectCtor.prototype : null;
+        }
+        var descriptor = proto && typeof Object.getOwnPropertyDescriptor === 'function'
+            ? Object.getOwnPropertyDescriptor(proto, 'value')
+            : null;
+        if (descriptor && typeof descriptor.set === 'function') {
+            descriptor.set.call(el, value);
+        } else {
+            el.value = value;
+        }
+    }
+
+    function dispatchInputEvents(el, inputOpts) {
+        if (typeof el.dispatchEvent !== 'function') {
             return;
         }
-        el.dispatchEvent(new global.Event('input', { bubbles: true }));
-        el.dispatchEvent(new global.Event('change', { bubbles: true }));
+        var win = (el.ownerDocument && el.ownerDocument.defaultView) || global;
+        var EventCtor = typeof win.Event === 'function' ? win.Event : global.Event;
+        var InputEventCtor = typeof win.InputEvent === 'function'
+            ? win.InputEvent
+            : (typeof global.InputEvent === 'function' ? global.InputEvent : EventCtor);
+        if (typeof InputEventCtor === 'function') {
+            var inputInit = { bubbles: true, cancelable: false, composed: true };
+            if (inputOpts && inputOpts.inputType) {
+                inputInit.inputType = inputOpts.inputType;
+            }
+            if (inputOpts && inputOpts.data !== undefined && inputOpts.data !== null) {
+                inputInit.data = inputOpts.data;
+            }
+            el.dispatchEvent(new InputEventCtor('input', inputInit));
+        }
+        if (typeof EventCtor === 'function') {
+            el.dispatchEvent(new EventCtor('change', { bubbles: true }));
+        }
     }
 
     function handleClick(req) {
@@ -220,7 +260,7 @@
         if (String(el.value) === nextStr) {
             return false;
         }
-        el.value = nextStr;
+        setNativeValue(el, nextStr);
         dispatchInputEvents(el);
         return true;
     }
@@ -340,9 +380,13 @@
         if (el.isContentEditable) {
             el.textContent = req.clear_first ? req.text : String(el.textContent || '') + req.text;
         } else {
-            el.value = req.clear_first ? req.text : String(el.value || '') + req.text;
+            var nextValue = req.clear_first ? req.text : String(el.value || '') + req.text;
+            setNativeValue(el, nextValue);
         }
-        dispatchInputEvents(el);
+        dispatchInputEvents(el, {
+            inputType: req.clear_first && req.text.length === 0 ? 'deleteContentBackward' : 'insertText',
+            data: req.text
+        });
         return {
             status: 'action',
             performed: true,
@@ -551,7 +595,7 @@
                     options[i].selected = i === matchedIndex;
                 }
                 el.selectedIndex = matchedIndex;
-                el.value = optionValue(matchedOpt);
+                setNativeValue(el, optionValue(matchedOpt));
             } else {
                 matchedOpt.selected = true;
             }
