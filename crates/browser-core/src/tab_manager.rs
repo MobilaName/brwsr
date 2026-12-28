@@ -7,7 +7,7 @@ use std::sync::Arc;
 use browser_domain::{BrowserError, DocumentRevision, ElementId, OsRandom, Snapshot, TabId};
 use browser_engine::{BrowserEngine, NavigationOutcome, TabState};
 use page_bridge::SnapshotRequest;
-use snapshot::{ElementRegistry, SnapshotBuilder};
+use snapshot::{ElementRegistry, SnapshotBuilder, SnapshotCache};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::event_bus::{BrowserEvent, EventBus};
@@ -64,9 +64,14 @@ pub(crate) struct TabRegistry {
     pub(crate) order: Vec<TabId>,
     pub(crate) active_tab: Option<TabId>,
     pub(crate) elements: ElementRegistry,
+    pub(crate) snapshot_cache: SnapshotCache,
 }
 
 impl TabRegistry {
+    pub(crate) fn invalidate_tab_state(&mut self, tab_id: TabId, new_revision: DocumentRevision) {
+        self.elements.invalidate_tab(tab_id, new_revision);
+        self.snapshot_cache.clear_tab(tab_id);
+    }
     pub(crate) fn snapshot(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
         let entry = self
             .tabs
@@ -102,6 +107,7 @@ impl TabRegistry {
         entry.queue.close();
         self.order.retain(|id| *id != tab_id);
         self.elements.remove_tab(tab_id);
+        self.snapshot_cache.clear_tab(tab_id);
         if self.active_tab == Some(tab_id) {
             self.active_tab = self.order.last().copied();
         }
@@ -112,11 +118,14 @@ impl TabRegistry {
         &mut self,
         engine_state: &TabState,
     ) -> Option<browser_domain::DialogInfo> {
-        let entry = self.tabs.get_mut(&engine_state.tab_id)?;
-        if engine_state.revision > entry.state.revision {
-            self.elements
-                .invalidate_tab(engine_state.tab_id, engine_state.revision);
+        let should_invalidate = {
+            let entry = self.tabs.get(&engine_state.tab_id)?;
+            engine_state.revision > entry.state.revision
+        };
+        if should_invalidate {
+            self.invalidate_tab_state(engine_state.tab_id, engine_state.revision);
         }
+        let entry = self.tabs.get_mut(&engine_state.tab_id)?;
         let mut opened = None;
         if engine_state.revision >= entry.state.revision {
             if let Some(ref dialog) = engine_state.pending_dialog {

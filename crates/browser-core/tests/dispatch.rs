@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use browser_core::{BrowserHandle, EngineActor, EngineCommand, EventBus};
-use browser_domain::{BrowserError, EngineCapabilities, ScreenshotLimits, TabId};
+use browser_domain::{BrowserError, EngineCapabilities, ScreenshotLimits, SnapshotOutcome, TabId};
 use browser_engine::{
     BrowserEngine, EngineInfo, MockEngine, NavigationOutcome, ScreenshotData, ScreenshotFormat,
     ScreenshotOptions, SelectRequest, TabState,
@@ -1678,6 +1678,206 @@ async fn capture_snapshot_resolves_root_element_id_rejects_stale_and_forwards_vi
         .await
         .unwrap_err();
     assert_eq!(stale_err.error_code(), "STALE_ELEMENT");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn capture_snapshot_since_returns_diff_and_clears_cache_on_navigation() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.test/spa".to_owned(),
+            title: "SPA".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_btn".to_owned(),
+                role: "button".to_owned(),
+                name: Some("Save".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+                frame_id: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        });
+        spy
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.test/spa"))
+        .await
+        .unwrap();
+    let req = SnapshotRequest {
+        include_non_interactive: false,
+        max_elements: 50,
+        max_text_len: 100,
+        max_depth: 8,
+        root_element_id: None,
+        viewport_only: false,
+    };
+
+    // 1. Initial full snapshot populates cache.
+    let first = handle
+        .capture_snapshot_since(tab.tab_id, None, None, None, &req)
+        .await
+        .unwrap();
+    let (rev1, save_btn_id) = match first {
+        SnapshotOutcome::Full(s) => {
+            assert!(s.diff_fallback.is_none());
+            (s.document_revision, s.elements[0].element_id)
+        }
+        SnapshotOutcome::Diff(_) => {
+            unreachable!("expected full snapshot when since_revision is None")
+        }
+    };
+
+    // 2. Subsequent snapshot with since_revision = rev1 returns diff.
+    let second = handle
+        .capture_snapshot_since(tab.tab_id, None, None, Some(rev1), &req)
+        .await
+        .unwrap();
+    let diff = match second {
+        SnapshotOutcome::Diff(diff) => Some(diff),
+        SnapshotOutcome::Full(_) => None,
+    }
+    .expect("expected diff when since_revision is cached");
+    assert!(diff.diff_mode);
+    assert_eq!(diff.base_revision, rev1);
+    assert_eq!(diff.document_revision, rev1);
+    assert!(diff.added.is_empty());
+    assert!(diff.changed.is_empty());
+    assert!(diff.removed.is_empty());
+
+    // Unchanged element's baseline element_id must remain active and resolvable after diff!
+    handle
+        .resolve_element(tab.tab_id, save_btn_id, rev1)
+        .await
+        .expect("unchanged element_id from baseline must remain resolvable after diff");
+
+    // 3. Navigation clears per-tab snapshot cache -> fallback to full snapshot.
+    handle
+        .navigate(tab.tab_id, "https://example.test/other")
+        .await
+        .unwrap();
+    let after_nav = handle
+        .capture_snapshot_since(tab.tab_id, None, None, Some(rev1), &req)
+        .await
+        .unwrap();
+    let s = match after_nav {
+        SnapshotOutcome::Full(s) => Some(s),
+        SnapshotOutcome::Diff(_) => None,
+    }
+    .expect("expected full fallback after navigation");
+    assert_eq!(s.diff_fallback.as_deref(), Some("revision_unavailable"));
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn capture_snapshot_since_isolates_scoped_and_filtered_snapshots_from_full_cache() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.test/spa".to_owned(),
+            title: "SPA".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_btn".to_owned(),
+                role: "button".to_owned(),
+                name: Some("Save".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+                frame_id: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        });
+        spy
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.test/spa"))
+        .await
+        .unwrap();
+    let full_req = SnapshotRequest {
+        include_non_interactive: false,
+        max_elements: 50,
+        max_text_len: 100,
+        max_depth: 8,
+        root_element_id: None,
+        viewport_only: false,
+    };
+
+    // 1. Baseline full snapshot populates cache.
+    let first = handle
+        .capture_snapshot_since(tab.tab_id, None, None, None, &full_req)
+        .await
+        .unwrap();
+    let rev1 = match first {
+        SnapshotOutcome::Full(s) => Some(s.document_revision),
+        SnapshotOutcome::Diff(_) => None,
+    }
+    .expect("expected full snapshot");
+
+    // 2. viewport_only snapshot with since_revision falls back to Full and does not overwrite cache.
+    let viewport_req = SnapshotRequest {
+        viewport_only: true,
+        ..full_req.clone()
+    };
+    let viewport_res = handle
+        .capture_snapshot_since(tab.tab_id, None, None, Some(rev1), &viewport_req)
+        .await
+        .unwrap();
+    let vp_snap = match viewport_res {
+        SnapshotOutcome::Full(s) => Some(s),
+        SnapshotOutcome::Diff(_) => None,
+    }
+    .expect("viewport_only snapshot must not diff against full cache");
+    assert_eq!(
+        vp_snap.diff_fallback.as_deref(),
+        Some("revision_unavailable")
+    );
+
+    // 3. Different include_non_interactive also falls back to Full.
+    let non_interactive_req = SnapshotRequest {
+        include_non_interactive: true,
+        ..full_req.clone()
+    };
+    let ni_res = handle
+        .capture_snapshot_since(tab.tab_id, None, None, Some(rev1), &non_interactive_req)
+        .await
+        .unwrap();
+    let ni_snap = match ni_res {
+        SnapshotOutcome::Full(s) => Some(s),
+        SnapshotOutcome::Diff(_) => None,
+    }
+    .expect("mismatched include_non_interactive must not diff against cache");
+    assert_eq!(
+        ni_snap.diff_fallback.as_deref(),
+        Some("revision_unavailable")
+    );
+
+    // 4. Subsequent compatible full snapshot still hits the original full-page baseline.
+    let full_again = handle
+        .capture_snapshot_since(tab.tab_id, None, None, Some(rev1), &full_req)
+        .await
+        .unwrap();
+    assert!(matches!(full_again, SnapshotOutcome::Diff(_)));
 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");
