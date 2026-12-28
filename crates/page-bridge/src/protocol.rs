@@ -64,7 +64,7 @@ fn deserialize_protocol_version<'de, D: Deserializer<'de>>(
 }
 
 /// Top-level versioned envelope for all host <-> page bridge messages.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BridgeMessage {
     /// Protocol version; must equal [`BRIDGE_PROTOCOL_VERSION`].
@@ -111,7 +111,7 @@ impl BridgeMessage {
 }
 
 /// Discriminated payload inside a [`BridgeMessage`].
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BridgePayload {
     /// Host-to-page command request.
@@ -158,6 +158,8 @@ pub enum BridgeOp {
     Wait(WaitRequest),
     /// Extract main readable content and tables as bounded Markdown.
     Read(ReadRequest),
+    /// Look up viewport/full-page scroll dimensions and optional element bounding rect.
+    ScreenshotMetrics(ScreenshotMetricsRequest),
 }
 
 /// Parameters controlling how the bridge collects a snapshot.
@@ -535,7 +537,7 @@ impl WaitRequest {
 }
 
 /// A page-to-host response correlated to a [`BridgeRequest`].
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BridgeResponse {
     /// Correlation ID copied from the matching [`BridgeRequest`].
@@ -547,17 +549,65 @@ pub struct BridgeResponse {
 }
 
 /// Outcome payload of a [`BridgeResponse`].
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BridgeResult {
     /// Snapshot data collected from the DOM.
     Snapshot(RawSnapshot),
     /// Readable Markdown content extracted from the DOM.
     Read(RawReadResult),
+    /// Viewport, scroll, and optional element rect metrics for screenshots.
+    ScreenshotMetrics(ScreenshotMetrics),
     /// Result of an interaction or wait operation.
     Action(ActionOutcome),
     /// Structured bridge-level failure.
     Error(BridgeProtocolError),
+}
+
+/// Parameters for [`BridgeOp::ScreenshotMetrics`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotMetricsRequest {
+    /// Optional bridge-local element identifier to look up its viewport bounding rect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_id: Option<String>,
+}
+
+/// Viewport bounding rectangle in CSS pixels.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ElementRect {
+    /// Left edge relative to the viewport in CSS pixels.
+    pub x: f64,
+    /// Top edge relative to the viewport in CSS pixels.
+    pub y: f64,
+    /// Width in CSS pixels.
+    pub width: f64,
+    /// Height in CSS pixels.
+    pub height: f64,
+}
+
+/// Viewport and full-page scroll dimensions plus optional element bounding rect.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotMetrics {
+    /// Viewport width in CSS pixels.
+    pub viewport_width: f64,
+    /// Viewport height in CSS pixels.
+    pub viewport_height: f64,
+    /// Full document scroll width in CSS pixels.
+    pub scroll_width: f64,
+    /// Full document scroll height in CSS pixels.
+    pub scroll_height: f64,
+    /// Current horizontal scroll offset in CSS pixels.
+    pub scroll_x: f64,
+    /// Current vertical scroll offset in CSS pixels.
+    pub scroll_y: f64,
+    /// Device pixel ratio (`window.devicePixelRatio || 1`).
+    pub device_pixel_ratio: f64,
+    /// Element bounding rectangle in viewport CSS pixels, if `element_id` was requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_rect: Option<ElementRect>,
 }
 
 /// Parameters controlling how the bridge extracts readable Markdown content.

@@ -307,12 +307,18 @@ Input:
 ```json
 {
   "tab_id": "tab_...",
-  "format": "png"
+  "format": "png",
+  "element_id": "el_...",
+  "expected_revision": 1,
+  "full_page": false
 }
 ```
 Supported `format` values: `png` (default), `jpeg`.
+- `element_id` (optional) + `expected_revision` (required when `element_id` is set): crops the captured screenshot to the element's viewport-clamped bounding box.
+- `full_page` (optional, default `false`): captures the full scrollable page by scrolling and stitching slices in Rust, bounded by `ScreenshotLimits` (`max_dimension`, `max_pixels`, `max_bytes`). If the page height exceeds `max_dimension` or `max_pixels`, the capture is clamped and an additional text content block reports `truncated: true` and `warnings`.
+- `element_id` and `full_page: true` are mutually exclusive (`INVALID_ARGUMENT` if both are set).
 
-Return image content using the MCP SDK's supported image content representation. Enforce maximum dimensions and output size.
+Return image content using the MCP SDK's supported image content representation. Enforce maximum dimensions, pixel count, and output size with zero disk persistence.
 
 ### Navigation tools
 `page_back`, `page_forward`, and `page_reload` each accept `tab_id`.

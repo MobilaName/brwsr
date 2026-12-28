@@ -69,6 +69,28 @@ pub(crate) fn capture_screenshot_async(
     }));
 }
 
+pub(crate) fn capture_rgba_async(
+    _webview: &WebView,
+    on_done: impl FnOnce(Result<(Vec<u8>, u32, u32), BrowserError>) + 'static,
+) {
+    on_done(Err(BrowserError::UnsupportedCapability {
+        capability: Capability::Screenshot,
+    }));
+}
+
+pub(crate) fn encode_rgba_screenshot(
+    _rgba: &[u8],
+    _width: u32,
+    _height: u32,
+    _options: &ScreenshotOptions,
+    _truncated: bool,
+    _warnings: Vec<String>,
+) -> Result<ScreenshotData, BrowserError> {
+    Err(BrowserError::UnsupportedCapability {
+        capability: Capability::Screenshot,
+    })
+}
+
 pub(crate) type DialogDelegateGuard = ();
 
 pub(crate) fn install_dialog_delegate(

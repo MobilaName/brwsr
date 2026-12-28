@@ -8,6 +8,7 @@
 
 pub mod contract;
 pub mod engine;
+pub mod image_ops;
 pub mod mock;
 pub mod types;
 

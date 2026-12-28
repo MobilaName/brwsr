@@ -19,6 +19,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod protocol;
+mod screenshot;
 mod shortcuts;
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod unsupported;
@@ -329,6 +330,37 @@ where
                                 dialog_id,
                             } => {
                                 state.handle_dialog_opened(tab_id, dialog, dialog_id);
+                            }
+                            WryUserEvent::ScreenshotMetricsReady {
+                                tab_id,
+                                options,
+                                result,
+                                reply,
+                            } => {
+                                state.handle_screenshot_metrics_ready(
+                                    tab_id, options, result, reply,
+                                );
+                            }
+                            WryUserEvent::FullPageInitSlice {
+                                tab_id,
+                                options,
+                                metrics,
+                                result,
+                                reply,
+                            } => {
+                                state.handle_full_page_init_slice(
+                                    tab_id, options, metrics, result, reply,
+                                );
+                            }
+                            WryUserEvent::FullPageScrolled { job, result } => {
+                                state.handle_full_page_scrolled(job, result);
+                            }
+                            WryUserEvent::FullPageCaptured {
+                                job,
+                                actual_y_css,
+                                result,
+                            } => {
+                                state.handle_full_page_captured(job, actual_y_css, result);
                             }
                             WryUserEvent::ShellMessage(_) | WryUserEvent::Shortcut(_) => {}
                         }

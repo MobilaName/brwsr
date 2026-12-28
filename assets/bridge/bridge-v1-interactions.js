@@ -797,6 +797,8 @@
                 return handleWaitSync(op);
             case 'read':
                 return handleRead(op);
+            case 'screenshot_metrics':
+                return collectScreenshotMetrics(op);
             default:
                 return makeErrorResult('unsupported', 'unsupported bridge operation');
         }
@@ -918,6 +920,8 @@
                 in_flight: state.inFlightRequests,
                 last_activity_at: state.lastNetworkActivityAt
             };
-        }
+        },
+        getPageScrollDimensions: getPageScrollDimensions,
+        getElementViewportRect: getElementViewportRect
     };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

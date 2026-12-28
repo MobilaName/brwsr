@@ -407,6 +407,7 @@ pub fn assert_screenshot_contract<E: BrowserEngine>(engine: &mut E) {
             &ScreenshotOptions {
                 format: ScreenshotFormat::Jpeg,
                 limits: ScreenshotLimits::default(),
+                ..Default::default()
             },
         ) else {
             unreachable!("JPEG screenshot should succeed");
@@ -423,6 +424,7 @@ pub fn assert_screenshot_contract<E: BrowserEngine>(engine: &mut E) {
             &ScreenshotOptions {
                 format: ScreenshotFormat::Png,
                 limits: tiny,
+                ..Default::default()
             },
         );
         assert!(matches!(err, Err(BrowserError::ResourceLimit { .. })));

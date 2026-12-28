@@ -192,6 +192,10 @@ struct PageWaitArgs {
 struct PageScreenshotArgs {
     tab_id: String,
     format: Option<String>,
+    element_id: Option<String>,
+    expected_revision: Option<DocumentRevision>,
+    #[serde(default)]
+    full_page: bool,
 }
 
 /// Converts a [`BrowserError`] into a structured MCP tool error result.
@@ -945,13 +949,32 @@ async fn handle_page_screenshot(
             });
         }
     };
+    let element_id = args
+        .element_id
+        .as_deref()
+        .map(ElementId::parse)
+        .transpose()?;
+    if element_id.is_some() && args.full_page {
+        return Err(BrowserError::InvalidArgument {
+            message: "element_id and full_page are mutually exclusive".to_owned(),
+        });
+    }
+    if element_id.is_some() && args.expected_revision.is_none() {
+        return Err(BrowserError::InvalidArgument {
+            message: "expected_revision is required when element_id is provided".to_owned(),
+        });
+    }
     let handle = require_handle(handle)?;
     let data = handle
         .capture_screenshot(
             tab_id,
+            element_id,
+            args.expected_revision,
             ScreenshotOptions {
                 format,
                 limits: ScreenshotLimits::default(),
+                full_page: args.full_page,
+                ..Default::default()
             },
         )
         .await?;
@@ -960,7 +983,17 @@ async fn handle_page_screenshot(
         ScreenshotFormat::Jpeg => "image/jpeg",
     };
     let encoded = BASE64_STANDARD.encode(&data.bytes);
-    Ok(CallToolResult::success(vec![ContentBlock::image(
-        encoded, mime_type,
-    )]))
+    let mut blocks = vec![ContentBlock::image(encoded, mime_type)];
+    if data.truncated || !data.warnings.is_empty() {
+        blocks.push(ContentBlock::text(
+            json!({
+                "truncated": data.truncated,
+                "warnings": data.warnings,
+                "width": data.width,
+                "height": data.height,
+            })
+            .to_string(),
+        ));
+    }
+    Ok(CallToolResult::success(blocks))
 }

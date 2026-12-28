@@ -209,3 +209,69 @@ fn bridge_js_v1_read_extracts_markdown_tables_and_strips_boilerplate_and_secrets
     assert_eq!(parsed_count, 3);
     Ok(())
 }
+
+#[test]
+fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dyn Error>> {
+    use page_bridge::{
+        BridgeOp, BridgeRequest, ElementRect, ScreenshotMetrics, ScreenshotMetricsRequest,
+    };
+
+    let req = BridgeMessage::request(BridgeRequest {
+        request_id: "req_metrics_1".to_owned(),
+        revision: DocumentRevision::first(),
+        op: BridgeOp::ScreenshotMetrics(ScreenshotMetricsRequest {
+            element_id: Some("b_42".to_owned()),
+        }),
+    });
+    let req_json = req.to_json()?;
+    let decoded_req = BridgeMessage::from_json(&req_json)?;
+    assert_eq!(decoded_req, req);
+
+    let resp_json = r#"{
+        "version": 1,
+        "payload": {
+            "kind": "response",
+            "request_id": "req_metrics_1",
+            "revision": 1,
+            "result": {
+                "status": "screenshot_metrics",
+                "viewport_width": 1280.0,
+                "viewport_height": 720.0,
+                "scroll_width": 1280.0,
+                "scroll_height": 2400.0,
+                "scroll_x": 0.0,
+                "scroll_y": 150.0,
+                "device_pixel_ratio": 2.0,
+                "element_rect": {
+                    "x": 100.5,
+                    "y": 200.25,
+                    "width": 320.0,
+                    "height": 180.0
+                }
+            }
+        }
+    }"#;
+    let resp_msg = BridgeMessage::from_json(resp_json)?;
+    let BridgePayload::Response(resp) = resp_msg.payload else {
+        return Err("expected response payload".into());
+    };
+    assert_eq!(
+        resp.result,
+        BridgeResult::ScreenshotMetrics(ScreenshotMetrics {
+            viewport_width: 1280.0,
+            viewport_height: 720.0,
+            scroll_width: 1280.0,
+            scroll_height: 2400.0,
+            scroll_x: 0.0,
+            scroll_y: 150.0,
+            device_pixel_ratio: 2.0,
+            element_rect: Some(ElementRect {
+                x: 100.5,
+                y: 200.25,
+                width: 320.0,
+                height: 180.0,
+            }),
+        })
+    );
+    Ok(())
+}

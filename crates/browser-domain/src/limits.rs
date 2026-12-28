@@ -107,6 +107,8 @@ pub struct ScreenshotLimits {
     pub max_bytes: usize,
     /// Maximum width or height of the captured image, in pixels.
     pub max_dimension: u32,
+    /// Maximum total pixel count (`width * height`) of the captured image.
+    pub max_pixels: u64,
 }
 
 impl ScreenshotLimits {
@@ -114,16 +116,21 @@ impl ScreenshotLimits {
     pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
     /// Default pixel cap per axis.
     pub const DEFAULT_MAX_DIMENSION: u32 = 8_192;
+    /// Default total pixel cap: 32 megapixels (~128 MiB uncompressed RGBA).
+    pub const DEFAULT_MAX_PIXELS: u64 = 32 * 1024 * 1024;
     /// Hard ceiling on `max_bytes`.
     pub const MAX_BYTES_CEILING: usize = 64 * 1024 * 1024;
     /// Hard ceiling on `max_dimension`.
     pub const MAX_DIMENSION_CEILING: u32 = 16_384;
+    /// Hard ceiling on `max_pixels`: 128 megapixels.
+    pub const MAX_PIXELS_CEILING: u64 = 128 * 1024 * 1024;
 
     /// The default screenshot bounds.
     pub const fn default_limits() -> Self {
         Self {
             max_bytes: Self::DEFAULT_MAX_BYTES,
             max_dimension: Self::DEFAULT_MAX_DIMENSION,
+            max_pixels: Self::DEFAULT_MAX_PIXELS,
         }
     }
 
@@ -142,7 +149,15 @@ impl ScreenshotLimits {
         Ok(Self {
             max_bytes,
             max_dimension,
+            max_pixels: Self::DEFAULT_MAX_PIXELS,
         })
+    }
+
+    /// Sets and validates the total pixel cap (`max_pixels`).
+    pub fn with_max_pixels(mut self, max_pixels: u64) -> Result<Self, BrowserError> {
+        check("max_pixels", max_pixels, Self::MAX_PIXELS_CEILING)?;
+        self.max_pixels = max_pixels;
+        Ok(self)
     }
 }
 
@@ -332,6 +347,37 @@ mod tests {
             ScreenshotLimits::MAX_DIMENSION_CEILING,
         )
         .expect("ceilings are valid");
+
+        // Pixel cap defaults and validation.
+        assert_eq!(defaults.max_pixels, ScreenshotLimits::DEFAULT_MAX_PIXELS);
+        assert_eq!(
+            defaults
+                .with_max_pixels(1)
+                .expect("valid max_pixels")
+                .max_pixels,
+            1
+        );
+        assert_eq!(
+            defaults
+                .with_max_pixels(ScreenshotLimits::MAX_PIXELS_CEILING)
+                .expect("ceiling max_pixels")
+                .max_pixels,
+            ScreenshotLimits::MAX_PIXELS_CEILING
+        );
+        assert_eq!(
+            defaults
+                .with_max_pixels(0)
+                .expect_err("zero max_pixels must fail")
+                .error_code(),
+            "INVALID_ARGUMENT"
+        );
+        assert_eq!(
+            defaults
+                .with_max_pixels(ScreenshotLimits::MAX_PIXELS_CEILING + 1)
+                .expect_err("oversized max_pixels must fail")
+                .error_code(),
+            "RESOURCE_LIMIT"
+        );
     }
 
     #[test]

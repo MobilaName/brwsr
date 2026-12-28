@@ -12,7 +12,9 @@ use browser_domain::{BrowserError, DialogAction, DialogInfo, DialogKind, DialogR
 use browser_engine::{ScreenshotData, ScreenshotFormat, ScreenshotOptions};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{
+    define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+};
 use objc2_app_kit::{
     NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventMask,
     NSEventModifierFlags, NSImage, NSMenu, NSMenuItem,
@@ -120,7 +122,7 @@ pub(crate) fn capture_screenshot_async(
                     detail: "wkwebview snapshot returned null image".to_owned(),
                 })
             } else {
-                encode_nsimage(&*image, options)
+                encode_nsimage(&*image, &options)
             }
         };
         let _ = reply.send(result);
@@ -131,10 +133,45 @@ pub(crate) fn capture_screenshot_async(
     }
 }
 
-fn encode_nsimage(
+/// Captures raw RGBA8888 pixels `(rgba, width, height)` from a `WKWebView`
+/// asynchronously and invokes `on_done` on the main thread.
+pub(crate) fn capture_rgba_async(
+    webview: &WebView,
+    on_done: impl FnOnce(Result<(Vec<u8>, u32, u32), BrowserError>) + 'static,
+) {
+    let wk = webview.webview();
+    let slot = std::cell::Cell::new(Some(on_done));
+    let handler = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+        let result = unsafe {
+            if !error.is_null() {
+                let err_ref = &*error;
+                Err(BrowserError::EngineError {
+                    detail: format!(
+                        "wkwebview snapshot failed: {}",
+                        err_ref.localizedDescription()
+                    ),
+                })
+            } else if image.is_null() {
+                Err(BrowserError::EngineError {
+                    detail: "wkwebview snapshot returned null image".to_owned(),
+                })
+            } else {
+                extract_rgba_from_nsimage(&*image)
+            }
+        };
+        if let Some(cb) = slot.take() {
+            cb(result);
+        }
+    });
+
+    unsafe {
+        wk.takeSnapshotWithConfiguration_completionHandler(None, &handler);
+    }
+}
+
+fn nsimage_to_bitmap_rep(
     image: &NSImage,
-    options: ScreenshotOptions,
-) -> Result<ScreenshotData, BrowserError> {
+) -> Result<(Retained<NSBitmapImageRep>, u32, u32), BrowserError> {
     let tiff = image
         .TIFFRepresentation()
         .ok_or_else(|| BrowserError::EngineError {
@@ -151,12 +188,77 @@ fn encode_nsimage(
     let height = u32::try_from(rep.pixelsHigh()).map_err(|_| BrowserError::EngineError {
         detail: "invalid screenshot height".to_owned(),
     })?;
+    Ok((rep, width, height))
+}
 
+fn extract_rgba_from_nsimage(image: &NSImage) -> Result<(Vec<u8>, u32, u32), BrowserError> {
+    let (rep, width, height) = nsimage_to_bitmap_rep(image)?;
+    if rep.isPlanar() || rep.bitsPerSample() != 8 {
+        return Err(BrowserError::EngineError {
+            detail: "unsupported nsbitmapimagerep pixel layout".to_owned(),
+        });
+    }
+    let samples = rep.samplesPerPixel();
+    if samples != 3 && samples != 4 {
+        return Err(BrowserError::EngineError {
+            detail: format!("unsupported samplesPerPixel: {samples}"),
+        });
+    }
+    let stride = usize::try_from(rep.bytesPerRow()).map_err(|_| BrowserError::EngineError {
+        detail: "invalid bitmap bytesPerRow".to_owned(),
+    })?;
+    let ptr = rep.bitmapData();
+    if ptr.is_null() {
+        return Err(BrowserError::EngineError {
+            detail: "nsbitmapimagerep bitmapData returned null".to_owned(),
+        });
+    }
+    let h = height as usize;
+    let w = width as usize;
+    let raw = unsafe { std::slice::from_raw_parts(ptr, stride * h) };
+    let mut rgba = vec![0u8; w * h * 4];
+    if samples == 4 {
+        let row_bytes = w * 4;
+        for y in 0..h {
+            rgba[y * row_bytes..(y + 1) * row_bytes]
+                .copy_from_slice(&raw[y * stride..y * stride + row_bytes]);
+        }
+    } else {
+        for y in 0..h {
+            for x in 0..w {
+                let s = y * stride + x * 3;
+                let d = (y * w + x) * 4;
+                rgba[d] = raw[s];
+                rgba[d + 1] = raw[s + 1];
+                rgba[d + 2] = raw[s + 2];
+                rgba[d + 3] = 255;
+            }
+        }
+    }
+    Ok((rgba, width, height))
+}
+
+fn encode_bitmap_rep(
+    rep: &NSBitmapImageRep,
+    width: u32,
+    height: u32,
+    options: &ScreenshotOptions,
+    truncated: bool,
+    warnings: Vec<String>,
+) -> Result<ScreenshotData, BrowserError> {
     if width > options.limits.max_dimension || height > options.limits.max_dimension {
         return Err(BrowserError::ResourceLimit {
             limit: format!(
                 "screenshot dimensions {}x{} exceed max_dimension {}",
                 width, height, options.limits.max_dimension
+            ),
+        });
+    }
+    if u64::from(width) * u64::from(height) > options.limits.max_pixels {
+        return Err(BrowserError::ResourceLimit {
+            limit: format!(
+                "screenshot pixel count {}x{} exceeds max_pixels {}",
+                width, height, options.limits.max_pixels
             ),
         });
     }
@@ -187,7 +289,55 @@ fn encode_nsimage(
         bytes,
         width,
         height,
+        truncated,
+        warnings,
     })
+}
+
+fn encode_nsimage(
+    image: &NSImage,
+    options: &ScreenshotOptions,
+) -> Result<ScreenshotData, BrowserError> {
+    let (rep, width, height) = nsimage_to_bitmap_rep(image)?;
+    encode_bitmap_rep(&rep, width, height, options, false, Vec::new())
+}
+
+/// Encodes a tightly packed RGBA8888 buffer into a bounded PNG or JPEG [`ScreenshotData`].
+pub(crate) fn encode_rgba_screenshot(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    options: &ScreenshotOptions,
+    truncated: bool,
+    warnings: Vec<String>,
+) -> Result<ScreenshotData, BrowserError> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if rgba.len() != expected {
+        return Err(BrowserError::EngineError {
+            detail: "rgba buffer length mismatch during encode".to_owned(),
+        });
+    }
+    let color_space = NSString::from_str("NSDeviceRGBColorSpace");
+    let mut plane_ptr = rgba.as_ptr().cast_mut();
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            &mut plane_ptr,
+            width as isize,
+            height as isize,
+            8,
+            4,
+            true,
+            false,
+            &color_space,
+            (width * 4) as isize,
+            32,
+        )
+    }
+    .ok_or_else(|| BrowserError::EngineError {
+        detail: "failed to allocate nsbitmapimagerep from rgba".to_owned(),
+    })?;
+    encode_bitmap_rep(&rep, width, height, options, truncated, warnings)
 }
 
 struct MenuTargetIvars {
