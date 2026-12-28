@@ -4,15 +4,9 @@
 //! browser operations route through [`BrowserHandle`] and map [`BrowserError`]
 //! to the 12 stable `MCP_SPEC.md` §5 error codes.
 
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine as _;
 use browser_core::BrowserHandle;
-use browser_domain::{
-    BrowserError, DocumentRevision, ElementId, ScreenshotLimits, SnapshotLimits, TabId, UrlPolicy,
-};
-use browser_engine::{
-    validate_window_size, NavigationOutcome, ScreenshotFormat, ScreenshotOptions,
-};
+use browser_domain::{BrowserError, DocumentRevision, ElementId, SnapshotLimits, TabId, UrlPolicy};
+use browser_engine::{validate_window_size, NavigationOutcome};
 use credentials::CredentialService;
 use page_bridge::{
     ActionOutcome, BridgeWaitCondition, DragRequest, KeyModifier, PressKeyRequest, ReadRequest,
@@ -20,8 +14,7 @@ use page_bridge::{
     DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_NETWORK_IDLE_MS,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
-    ProtocolVersion,
+    CallToolRequestParams, CallToolResponse, CallToolResult, JsonObject, ProtocolVersion,
 };
 use rmcp::ErrorData as McpError;
 use serde::de::DeserializeOwned;
@@ -30,6 +23,7 @@ use serde_json::{json, Value};
 use transcription::TranscriptionHandle;
 
 use crate::registry::{DEFAULT_WAIT_TIMEOUT_MS, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS};
+use crate::screenshot_handler::handle_page_screenshot;
 
 const DEFAULT_SNAPSHOT_MAX_DEPTH: usize = 32;
 
@@ -185,17 +179,6 @@ struct PageWaitArgs {
     pattern: Option<String>,
     idle_ms: Option<u64>,
     timeout_ms: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PageScreenshotArgs {
-    tab_id: String,
-    format: Option<String>,
-    element_id: Option<String>,
-    expected_revision: Option<DocumentRevision>,
-    #[serde(default)]
-    full_page: bool,
 }
 
 /// Converts a [`BrowserError`] into a structured MCP tool error result.
@@ -932,68 +915,4 @@ async fn handle_page_wait(
     };
 
     Ok(action_result(tab_id, element_id, outcome))
-}
-
-async fn handle_page_screenshot(
-    handle: Option<&BrowserHandle>,
-    arguments: Option<JsonObject>,
-) -> Result<CallToolResult, BrowserError> {
-    let args: PageScreenshotArgs = parse_args(arguments)?;
-    let tab_id = TabId::parse(&args.tab_id)?;
-    let format = match args.format.as_deref().unwrap_or("png") {
-        "png" => ScreenshotFormat::Png,
-        "jpeg" => ScreenshotFormat::Jpeg,
-        other => {
-            return Err(BrowserError::InvalidArgument {
-                message: format!("invalid screenshot format: {other}"),
-            });
-        }
-    };
-    let element_id = args
-        .element_id
-        .as_deref()
-        .map(ElementId::parse)
-        .transpose()?;
-    if element_id.is_some() && args.full_page {
-        return Err(BrowserError::InvalidArgument {
-            message: "element_id and full_page are mutually exclusive".to_owned(),
-        });
-    }
-    if element_id.is_some() && args.expected_revision.is_none() {
-        return Err(BrowserError::InvalidArgument {
-            message: "expected_revision is required when element_id is provided".to_owned(),
-        });
-    }
-    let handle = require_handle(handle)?;
-    let data = handle
-        .capture_screenshot(
-            tab_id,
-            element_id,
-            args.expected_revision,
-            ScreenshotOptions {
-                format,
-                limits: ScreenshotLimits::default(),
-                full_page: args.full_page,
-                ..Default::default()
-            },
-        )
-        .await?;
-    let mime_type = match data.format {
-        ScreenshotFormat::Png => "image/png",
-        ScreenshotFormat::Jpeg => "image/jpeg",
-    };
-    let encoded = BASE64_STANDARD.encode(&data.bytes);
-    let mut blocks = vec![ContentBlock::image(encoded, mime_type)];
-    if data.truncated || !data.warnings.is_empty() {
-        blocks.push(ContentBlock::text(
-            json!({
-                "truncated": data.truncated,
-                "warnings": data.warnings,
-                "width": data.width,
-                "height": data.height,
-            })
-            .to_string(),
-        ));
-    }
-    Ok(CallToolResult::success(blocks))
 }

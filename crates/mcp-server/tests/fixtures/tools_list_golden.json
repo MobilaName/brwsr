@@ -526,12 +526,17 @@
   },
   {
     "name": "page_screenshot",
-    "description": "Capture a bounded screenshot of the tab, a specific element, or the full scrollable page in png or jpeg format.",
+    "description": "Capture a bounded screenshot of the tab, a specific element, the full scrollable page, or an annotated Set-of-Mark view in png or jpeg format.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "annotate": {
+          "default": false,
+          "description": "Render Set-of-Mark element_id badges over visible interactive elements and return document_revision + annotation metadata (mutually exclusive with element_id and full_page).",
+          "type": "boolean"
+        },
         "element_id": {
-          "description": "Optional opaque element identifier to crop the screenshot to (mutually exclusive with full_page).",
+          "description": "Optional opaque element identifier to crop the screenshot to (mutually exclusive with full_page and annotate).",
           "minLength": 1,
           "type": "string"
         },
@@ -551,7 +556,7 @@
         },
         "full_page": {
           "default": false,
-          "description": "Capture the full scrollable page, bounded by ScreenshotLimits (mutually exclusive with element_id).",
+          "description": "Capture the full scrollable page, bounded by ScreenshotLimits (mutually exclusive with element_id and annotate).",
           "type": "boolean"
         },
         "tab_id": {

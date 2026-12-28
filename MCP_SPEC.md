@@ -310,13 +310,15 @@ Input:
   "format": "png",
   "element_id": "el_...",
   "expected_revision": 1,
-  "full_page": false
+  "full_page": false,
+  "annotate": false
 }
 ```
 Supported `format` values: `png` (default), `jpeg`.
 - `element_id` (optional) + `expected_revision` (required when `element_id` is set): crops the captured screenshot to the element's viewport-clamped bounding box.
 - `full_page` (optional, default `false`): captures the full scrollable page by scrolling and stitching slices in Rust, bounded by `ScreenshotLimits` (`max_dimension`, `max_pixels`, `max_bytes`). If the page height exceeds `max_dimension` or `max_pixels`, the capture is clamped and an additional text content block reports `truncated: true` and `warnings`.
-- `element_id` and `full_page: true` are mutually exclusive (`INVALID_ARGUMENT` if both are set).
+- `annotate` (optional, default `false`): renders Set-of-Mark high-contrast `element_id` badges over visible interactive elements for the current `document_revision` in Rust without mutating the page DOM, and returns an additional text content block with `document_revision`, `width`, `height`, and `annotations` (`element_id`, `role`, `name`, `bounding_box`, `badge`).
+- `element_id`, `full_page: true`, and `annotate: true` are mutually exclusive (`INVALID_ARGUMENT` if combined).
 
 Return image content using the MCP SDK's supported image content representation. Enforce maximum dimensions, pixel count, and output size with zero disk persistence.
 

@@ -410,7 +410,7 @@ pub fn mvp_tools() -> Vec<Tool> {
         ),
         tool(
             "page_screenshot",
-            "Capture a bounded screenshot of the tab, a specific element, or the full scrollable page in png or jpeg format.",
+            "Capture a bounded screenshot of the tab, a specific element, the full scrollable page, or an annotated Set-of-Mark view in png or jpeg format.",
             object_schema(
                 vec![
                     ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
@@ -420,7 +420,7 @@ pub fn mvp_tools() -> Vec<Tool> {
                     ),
                     (
                         "element_id",
-                        non_empty_string_prop("Optional opaque element identifier to crop the screenshot to (mutually exclusive with full_page)."),
+                        non_empty_string_prop("Optional opaque element identifier to crop the screenshot to (mutually exclusive with full_page and annotate)."),
                     ),
                     (
                         "expected_revision",
@@ -428,7 +428,11 @@ pub fn mvp_tools() -> Vec<Tool> {
                     ),
                     (
                         "full_page",
-                        bool_prop("Capture the full scrollable page, bounded by ScreenshotLimits (mutually exclusive with element_id).", false),
+                        bool_prop("Capture the full scrollable page, bounded by ScreenshotLimits (mutually exclusive with element_id and annotate).", false),
+                    ),
+                    (
+                        "annotate",
+                        bool_prop("Render Set-of-Mark element_id badges over visible interactive elements and return document_revision + annotation metadata (mutually exclusive with element_id and full_page).", false),
                     ),
                 ],
                 &["tab_id"],
