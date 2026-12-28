@@ -3,18 +3,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use browser_domain::{
-    BrowserError, DialogResponse, DocumentRevision, ElementId, EngineCapabilities, OsRandom,
-    Snapshot, SnapshotLimits, TabId,
+    BrowserError, DialogResponse, DocumentRevision, ElementId, EngineCapabilities, TabId,
 };
 use browser_engine::{
     EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest, TabState,
     WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeWaitCondition, DragRequest, PressKeyRequest, ScrollRequest,
-    SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeWaitCondition, DragRequest, PressKeyRequest, ScrollRequest, TypeRequest,
+    WaitRequest,
 };
-use snapshot::SnapshotBuilder;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
@@ -190,7 +188,7 @@ impl BrowserHandle {
             );
             registry.order.push(tab_id);
             registry.active_tab = Some(tab_id);
-            registry.elements.invalidate_tab(tab_id, revision);
+            registry.invalidate_tab_state(tab_id, revision);
 
             if let Err(err) = self.event_bus.emit(BrowserEvent::TabCreated {
                 tab_id,
@@ -343,7 +341,7 @@ impl BrowserHandle {
                 let next_revision: DocumentRevision = entry.state.revision.next();
                 entry.state.loading = true;
                 entry.state.revision = next_revision;
-                registry.elements.invalidate_tab(tab_id, next_revision);
+                registry.invalidate_tab_state(tab_id, next_revision);
 
                 if let Err(err) = self.event_bus.emit(BrowserEvent::NavigationStarted {
                     tab_id,
@@ -386,7 +384,7 @@ impl BrowserHandle {
                             entry.state.can_go_forward = state.can_go_forward;
                         }
                         if final_revision != next_revision {
-                            registry.elements.invalidate_tab(tab_id, final_revision);
+                            registry.invalidate_tab_state(tab_id, final_revision);
                         }
                         self.event_bus.emit(BrowserEvent::NavigationCompleted {
                             tab_id,
@@ -413,127 +411,6 @@ impl BrowserHandle {
             }
         })
         .await
-    }
-
-    /// Captures a bounded [`Snapshot`] for `tab_id` at its current revision.
-    pub async fn capture_snapshot(
-        &self,
-        tab_id: TabId,
-        root_element_id: Option<ElementId>,
-        expected_revision: Option<DocumentRevision>,
-        options: &SnapshotRequest,
-    ) -> Result<Snapshot, BrowserError> {
-        options.validate()?;
-        let mut resolved_options = options.clone();
-        self.run_on_tab(tab_id, || async move {
-            let (revision, bridge_root) = {
-                let registry = self.registry.lock().await;
-                Self::resolve_tab_and_optional_root(
-                    &registry,
-                    tab_id,
-                    root_element_id,
-                    expected_revision,
-                )?
-            };
-            resolved_options.root_element_id = bridge_root;
-
-            let limits = SnapshotLimits::new(
-                resolved_options.max_elements,
-                SnapshotLimits::DEFAULT_MAX_TEXT_CHARS,
-                SnapshotLimits::DEFAULT_MAX_TOTAL_CHARS,
-            )?;
-            let raw = match self
-                .send_and_wait(
-                    "capture_snapshot",
-                    EngineCommand::CaptureSnapshot {
-                        tab_id,
-                        options: resolved_options,
-                    },
-                )
-                .await?
-            {
-                EngineReply::Snapshot(raw) => raw,
-                _ => return Err(unexpected_reply("capture_snapshot")),
-            };
-
-            let mut registry = self.registry.lock().await;
-            let entry = registry
-                .tabs
-                .get(&tab_id)
-                .ok_or(BrowserError::TabNotFound { tab_id })?;
-            if entry.state.revision != revision {
-                return Err(BrowserError::NavigationInProgress { tab_id });
-            }
-            let mut rng = OsRandom;
-            SnapshotBuilder::new(limits).build(
-                tab_id,
-                revision,
-                raw,
-                &mut registry.elements,
-                &mut rng,
-            )
-        })
-        .await
-    }
-
-    /// Resolves `element_id` for `(tab_id, expected_revision)`, rejecting stale IDs.
-    pub async fn resolve_element(
-        &self,
-        tab_id: TabId,
-        element_id: ElementId,
-        expected_revision: DocumentRevision,
-    ) -> Result<String, BrowserError> {
-        let registry = self.registry.lock().await;
-        Self::resolve_element_locked(&registry, tab_id, element_id, expected_revision)
-    }
-
-    pub(super) fn resolve_tab_and_optional_root(
-        registry: &TabRegistry,
-        tab_id: TabId,
-        root_element_id: Option<ElementId>,
-        expected_revision: Option<DocumentRevision>,
-    ) -> Result<(DocumentRevision, Option<String>), BrowserError> {
-        let entry = registry
-            .tabs
-            .get(&tab_id)
-            .ok_or(BrowserError::TabNotFound { tab_id })?;
-        if entry.state.loading {
-            return Err(BrowserError::NavigationInProgress { tab_id });
-        }
-        let bridge_root = if let Some(el_id) = root_element_id {
-            let expected = expected_revision.ok_or_else(|| BrowserError::InvalidArgument {
-                message: "expected_revision is required when root_element_id is provided"
-                    .to_owned(),
-            })?;
-            Some(Self::resolve_element_locked(
-                registry, tab_id, el_id, expected,
-            )?)
-        } else {
-            None
-        };
-        Ok((entry.state.revision, bridge_root))
-    }
-
-    pub(super) fn resolve_element_locked(
-        registry: &TabRegistry,
-        tab_id: TabId,
-        element_id: ElementId,
-        expected_revision: DocumentRevision,
-    ) -> Result<String, BrowserError> {
-        let entry = registry
-            .tabs
-            .get(&tab_id)
-            .ok_or(BrowserError::TabNotFound { tab_id })?;
-        if entry.state.loading {
-            return Err(BrowserError::NavigationInProgress { tab_id });
-        }
-        if entry.state.revision != expected_revision {
-            return Err(BrowserError::StaleElement { tab_id, element_id });
-        }
-        registry
-            .elements
-            .resolve(tab_id, element_id, expected_revision)
-            .map(str::to_owned)
     }
 
     async fn send_action(

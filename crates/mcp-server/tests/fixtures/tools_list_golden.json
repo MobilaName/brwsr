@@ -131,6 +131,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "since_revision": {
+          "description": "Optional prior document revision to diff against; returns added/changed/removed elements when cached, or falls back to a full snapshot.",
+          "minimum": 1,
+          "type": "integer"
+        },
         "tab_id": {
           "description": "Opaque identifier of the target tab.",
           "minLength": 1,

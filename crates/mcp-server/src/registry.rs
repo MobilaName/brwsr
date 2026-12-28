@@ -128,6 +128,15 @@ pub fn mvp_tools() -> Vec<Tool> {
                         "viewport_only",
                         bool_prop("Include only elements intersecting the viewport bounding box.", false),
                     ),
+                    (
+                        "since_revision",
+                        int_prop(
+                            "Optional prior document revision to diff against; returns added/changed/removed elements when cached, or falls back to a full snapshot.",
+                            1,
+                            None,
+                            None,
+                        ),
+                    ),
                 ],
                 &["tab_id"],
             ),

@@ -27,5 +27,5 @@ pub use limits::{RequestLimits, ScreenshotLimits, SnapshotLimits};
 pub use random::{DeterministicRandom, OsRandom, RandomSource};
 pub use read_model::PageRead;
 pub use revision::{DocumentRevision, ElementHandle};
-pub use snapshot_model::{Snapshot, SnapshotElement};
+pub use snapshot_model::{Snapshot, SnapshotDiff, SnapshotElement, SnapshotOutcome};
 pub use url_policy::UrlPolicy;
