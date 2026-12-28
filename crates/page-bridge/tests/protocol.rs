@@ -3,10 +3,11 @@ use page_bridge::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
     BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
     BridgeWaitCondition, ClickRequest, DragRequest, HoverRequest, KeyModifier, PressKeyRequest,
-    RawBridgeElement, RawSnapshot, ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest,
-    TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION, DEFAULT_NETWORK_IDLE_MS, MAX_DRAG_DELTA,
-    MAX_NETWORK_IDLE_MS, MAX_WAIT_TEXT_LEN, MAX_WAIT_TIMEOUT_MS, MAX_WAIT_URL_PATTERN_LEN,
-    MIN_NETWORK_IDLE_MS,
+    RawBridgeElement, RawReadResult, RawSnapshot, ReadRequest, ScrollDirection, ScrollRequest,
+    SelectRequest, SnapshotRequest, TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
+    DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_DRAG_DELTA, MAX_NETWORK_IDLE_MS,
+    MAX_READ_MAX_CHARS, MAX_WAIT_TEXT_LEN, MAX_WAIT_TIMEOUT_MS, MAX_WAIT_URL_PATTERN_LEN,
+    MIN_NETWORK_IDLE_MS, MIN_READ_MAX_CHARS,
 };
 
 #[test]
@@ -599,6 +600,83 @@ fn wait_conditions_round_trip_redact_debug_and_validate_bounds(
         };
         assert_eq!(err.error_code(), "RESOURCE_LIMIT");
     }
+
+    Ok(())
+}
+
+#[test]
+fn read_request_and_response_round_trip_redact_debug_and_validate_bounds() -> Result<(), BridgeError>
+{
+    assert_eq!(MIN_READ_MAX_CHARS, 256);
+    assert_eq!(DEFAULT_READ_MAX_CHARS, 16_000);
+    assert_eq!(MAX_READ_MAX_CHARS, 100_000);
+
+    let req = ReadRequest {
+        max_chars: DEFAULT_READ_MAX_CHARS,
+        include_links: true,
+        root_element_id: Some("b_42".to_string()),
+    };
+    if let Err(err) = req.validate() {
+        return Err(BridgeError::InvalidMessage(serde::de::Error::custom(
+            err.to_string(),
+        )));
+    }
+
+    let msg = BridgeMessage::request(BridgeRequest {
+        request_id: "req_read".to_string(),
+        revision: DocumentRevision::first(),
+        op: BridgeOp::Read(req),
+    });
+    let json = msg.to_json()?;
+    assert_eq!(BridgeMessage::from_json(&json)?, msg);
+
+    let resp = BridgeMessage::response(BridgeResponse {
+        request_id: "req_read".to_string(),
+        revision: DocumentRevision::first(),
+        result: BridgeResult::Read(RawReadResult {
+            url: "https://example.com/article".to_string(),
+            title: "Example".to_string(),
+            markdown: "SECRET_PAGE_CONTENT_DO_NOT_LOG".to_string(),
+            truncated: false,
+            char_count: 30,
+            warnings: vec![],
+        }),
+    });
+    let resp_json = resp.to_json()?;
+    assert_eq!(BridgeMessage::from_json(&resp_json)?, resp);
+    let debug_str = format!("{resp:?}");
+    assert!(!debug_str.contains("SECRET_PAGE_CONTENT_DO_NOT_LOG"));
+    assert!(debug_str.contains("<redacted>"));
+
+    let too_small = ReadRequest {
+        max_chars: MIN_READ_MAX_CHARS - 1,
+        include_links: true,
+        root_element_id: None,
+    };
+    assert!(matches!(
+        too_small.validate(),
+        Err(ref err) if err.error_code() == "INVALID_ARGUMENT"
+    ));
+
+    let empty_root = ReadRequest {
+        max_chars: DEFAULT_READ_MAX_CHARS,
+        include_links: false,
+        root_element_id: Some("  ".to_string()),
+    };
+    assert!(matches!(
+        empty_root.validate(),
+        Err(ref err) if err.error_code() == "INVALID_ARGUMENT"
+    ));
+
+    let too_large = ReadRequest {
+        max_chars: MAX_READ_MAX_CHARS + 1,
+        include_links: true,
+        root_element_id: None,
+    };
+    assert!(matches!(
+        too_large.validate(),
+        Err(ref err) if err.error_code() == "RESOURCE_LIMIT"
+    ));
 
     Ok(())
 }

@@ -31,6 +31,15 @@ pub const MAX_WAIT_TEXT_LEN: usize = 1_024;
 /// Maximum byte length for `url_matches` pattern.
 pub const MAX_WAIT_URL_PATTERN_LEN: usize = 2_048;
 
+/// Minimum character budget accepted by `page_read`.
+pub const MIN_READ_MAX_CHARS: usize = 256;
+
+/// Default character budget for `page_read`.
+pub const DEFAULT_READ_MAX_CHARS: usize = 16_000;
+
+/// Maximum character budget accepted by `page_read`.
+pub const MAX_READ_MAX_CHARS: usize = 100_000;
+
 /// Errors produced when encoding or decoding bridge protocol messages.
 #[derive(Debug, Error)]
 pub enum BridgeError {
@@ -147,6 +156,8 @@ pub enum BridgeOp {
     Select(SelectRequest),
     /// Wait until a page condition holds or times out.
     Wait(WaitRequest),
+    /// Extract main readable content and tables as bounded Markdown.
+    Read(ReadRequest),
 }
 
 /// Parameters controlling how the bridge collects a snapshot.
@@ -521,10 +532,86 @@ pub struct BridgeResponse {
 pub enum BridgeResult {
     /// Snapshot data collected from the DOM.
     Snapshot(RawSnapshot),
+    /// Readable Markdown content extracted from the DOM.
+    Read(RawReadResult),
     /// Result of an interaction or wait operation.
     Action(ActionOutcome),
     /// Structured bridge-level failure.
     Error(BridgeProtocolError),
+}
+
+/// Parameters controlling how the bridge extracts readable Markdown content.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadRequest {
+    /// Maximum character count of extracted Markdown (`256..=100_000`).
+    pub max_chars: usize,
+    /// Whether to include link URLs (`[text](url)` vs `text`).
+    pub include_links: bool,
+    /// Optional bridge-local element identifier to scope extraction to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_element_id: Option<String>,
+}
+
+impl ReadRequest {
+    /// Validates `max_chars` and optional `root_element_id`.
+    pub fn validate(&self) -> Result<(), browser_domain::BrowserError> {
+        if self.max_chars < MIN_READ_MAX_CHARS {
+            return Err(browser_domain::BrowserError::InvalidArgument {
+                message: format!(
+                    "max_chars must be at least {MIN_READ_MAX_CHARS}, got {}",
+                    self.max_chars
+                ),
+            });
+        }
+        if self.max_chars > MAX_READ_MAX_CHARS {
+            return Err(browser_domain::BrowserError::ResourceLimit {
+                limit: format!(
+                    "max_chars must be at most {MAX_READ_MAX_CHARS}, got {}",
+                    self.max_chars
+                ),
+            });
+        }
+        if let Some(root_id) = &self.root_element_id {
+            if root_id.trim().is_empty() {
+                return Err(browser_domain::BrowserError::InvalidArgument {
+                    message: "root_element_id must not be empty".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Unbounded/raw readable Markdown output emitted by the injected JS bridge.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawReadResult {
+    /// Current document URL reported by the page.
+    pub url: String,
+    /// Current document title reported by the page.
+    pub title: String,
+    /// Extracted Markdown content; redacted in `Debug` output to avoid logging page text.
+    pub markdown: String,
+    /// Whether the bridge truncated output due to `max_chars`.
+    pub truncated: bool,
+    /// Character count of `markdown` (Unicode scalar values).
+    pub char_count: usize,
+    /// Non-fatal bridge warnings (e.g. shadow DOM skipped, empty content).
+    pub warnings: Vec<String>,
+}
+
+impl fmt::Debug for RawReadResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawReadResult")
+            .field("url", &self.url)
+            .field("title", &self.title)
+            .field("markdown", &"<redacted>")
+            .field("truncated", &self.truncated)
+            .field("char_count", &self.char_count)
+            .field("warnings", &self.warnings)
+            .finish()
+    }
 }
 
 /// Unfiltered snapshot output emitted by the injected JS bridge.

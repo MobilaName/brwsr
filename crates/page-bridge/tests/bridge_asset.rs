@@ -175,3 +175,37 @@ fn bridge_js_v1_runtime_outputs_conform_to_t8_schema_and_enforce_bounds_and_mask
     );
     Ok(())
 }
+
+#[test]
+fn bridge_js_v1_read_extracts_markdown_tables_and_strips_boilerplate_and_secrets(
+) -> Result<(), Box<dyn Error>> {
+    let harness = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/bridge_js_read_harness.mjs"
+    );
+    let output = std::process::Command::new("node").arg(harness).output()?;
+
+    assert!(
+        output.status.success(),
+        "bridge_js_read_harness.mjs failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout)?;
+    let mut parsed_count = 0usize;
+    for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+        assert!(!line.contains("hunter2-secret"));
+        assert!(!line.contains("4111222233334444"));
+        assert!(!line.contains("4111-nonform-card"));
+        assert!(!line.contains("aria-pw-secret"));
+        assert!(!line.contains("top-secret-pin-4321"));
+        assert!(!line.contains("pre-script-leak"));
+        assert!(!line.contains("pre-secret-pin"));
+        assert!(!line.contains("inline-secret"));
+        BridgeMessage::from_json(line)?;
+        parsed_count += 1;
+    }
+    assert_eq!(parsed_count, 3);
+    Ok(())
+}
