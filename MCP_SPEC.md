@@ -302,6 +302,24 @@ Supported conditions:
 
 Use bounded timeouts (`timeout_ms`: `1..=30000`, default `10000`).
 
+### `page_act_batch`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "expected_revision": 12,
+  "steps": [
+    { "action": "type", "element_id": "el_...", "text": "alice" },
+    { "action": "credential_fill", "element_id": "el_...", "kind": "password" },
+    { "action": "click", "element_id": "el_..." }
+  ],
+  "stop_on_navigation": true
+}
+```
+Executes a bounded sequence (`1..=20` steps) of interaction primitives (`click`, `hover`, `type`, `press_key`, `select_option`, `scroll`, `wait`, `credential_fill`) sequentially in a single MCP round-trip, enforcing the same capability (`input`), revision (`expected_revision`), and credential-fill origin/vault policies as the standalone tools.
+- `stop_on_navigation` (optional, default `true`): aborts remaining steps immediately if a step triggers navigation or changes the document revision (`stopped_reason: "navigation"`).
+- Returns `{ completed_steps, total_steps, final_revision, stopped_reason, step_results }`; on mid-batch failure, returns a structured error (`isError: true`) with `failed_step_index` and partial `step_results` up to the failing step. Typed text and credential values are never echoed or logged.
+
 ### `page_screenshot`
 Input:
 ```json
