@@ -8,6 +8,7 @@
 
 mod actor;
 mod handle;
+mod read;
 
 pub use actor::{
     EngineActor, EngineCommand, EngineEnvelope, EngineReply, DEFAULT_COMMAND_TIMEOUT,

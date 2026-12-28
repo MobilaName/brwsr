@@ -6,8 +6,8 @@ use browser_engine::{
     TabState, WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
-    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
+    RawSnapshot, ReadRequest, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -87,6 +87,13 @@ pub enum EngineCommand {
         tab_id: TabId,
         /// Snapshot options.
         options: SnapshotRequest,
+    },
+    /// Extract main readable content and tables as bounded Markdown from `tab_id`.
+    ReadPage {
+        /// Target tab identifier.
+        tab_id: TabId,
+        /// Read options.
+        options: ReadRequest,
     },
     /// Click an element identified by its bridge-local ID.
     Click {
@@ -186,6 +193,8 @@ pub enum EngineReply {
     Bridge(BridgeResponse),
     /// Raw snapshot payload.
     Snapshot(RawSnapshot),
+    /// Raw readable Markdown payload.
+    Read(RawReadResult),
     /// Interaction outcome.
     Action(ActionOutcome),
     /// Encoded screenshot data.
@@ -239,6 +248,9 @@ fn dispatch_to_engine<E: BrowserEngine>(
         EngineCommand::CaptureSnapshot { tab_id, options } => engine
             .capture_snapshot(tab_id, &options)
             .map(EngineReply::Snapshot),
+        EngineCommand::ReadPage { tab_id, options } => {
+            engine.read_page(tab_id, &options).map(EngineReply::Read)
+        }
         EngineCommand::Click { tab_id, element_id } => {
             engine.click(tab_id, &element_id).map(EngineReply::Action)
         }
