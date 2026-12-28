@@ -6,9 +6,14 @@ import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bridgePath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1.js');
+const screenshotPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-screenshot.js');
 const interactionsPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-interactions.js');
 const bridgeSource =
-    fs.readFileSync(bridgePath, 'utf8') + '\n' + fs.readFileSync(interactionsPath, 'utf8');
+    fs.readFileSync(bridgePath, 'utf8') +
+    '\n' +
+    fs.readFileSync(screenshotPath, 'utf8') +
+    '\n' +
+    fs.readFileSync(interactionsPath, 'utf8');
 
 class MockElement {
     attachShadow(init) {
@@ -1966,6 +1971,45 @@ assert.equal(idleOk2.payload.result.performed, true);
     assert.ok(!vpNames.includes('Above Viewport'), 'above-viewport button must be excluded');
     assert.ok(!vpNames.includes('Below Viewport'), 'below-viewport button must be excluded');
     assert.ok(!vpNames.includes('Zero Sized'), 'zero-sized element must be excluded');
+
+    // 5. screenshot_metrics returns scroll dimensions and element bounding rect
+    const firstEl = vpSnap.payload.result.elements[0];
+    const metricsRaw = scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_screenshot_metrics',
+            revision: 1,
+            op: {
+                op: 'screenshot_metrics',
+                element_id: firstEl.bridge_id,
+            },
+        },
+    });
+    emitted.push(metricsRaw);
+    const metricsRes = JSON.parse(metricsRaw);
+    assert.equal(metricsRes.payload.result.status, 'screenshot_metrics');
+    assert.equal(metricsRes.payload.result.viewport_width, 1024);
+    assert.equal(metricsRes.payload.result.viewport_height, 768);
+    assert.ok(metricsRes.payload.result.element_rect);
+    assert.ok(metricsRes.payload.result.element_rect.width > 0);
+
+    const missingMetricsRaw = scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_screenshot_metrics_missing',
+            revision: 1,
+            op: {
+                op: 'screenshot_metrics',
+                element_id: 'b_nonexistent',
+            },
+        },
+    });
+    emitted.push(missingMetricsRaw);
+    const missingMetricsRes = JSON.parse(missingMetricsRaw);
+    assert.equal(missingMetricsRes.payload.result.status, 'error');
+    assert.equal(missingMetricsRes.payload.result.code, 'element_not_found');
 }
 
 for (const msg of emitted) {

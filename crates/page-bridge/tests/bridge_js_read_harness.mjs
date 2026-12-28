@@ -7,12 +7,15 @@ import vm from 'node:vm';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bridgePath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1.js');
 const readPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-read.js');
+const screenshotPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-screenshot.js');
 const interactionsPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-interactions.js');
 
 const bridgeSource =
     fs.readFileSync(bridgePath, 'utf8') +
     '\n' +
     fs.readFileSync(readPath, 'utf8') +
+    '\n' +
+    fs.readFileSync(screenshotPath, 'utf8') +
     '\n' +
     fs.readFileSync(interactionsPath, 'utf8');
 
