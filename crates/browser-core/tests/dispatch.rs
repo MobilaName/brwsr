@@ -13,7 +13,8 @@ use browser_engine::{
 };
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, BridgeWaitCondition, RawBridgeElement,
-    RawSnapshot, ScrollDirection, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    RawReadResult, RawSnapshot, ReadRequest, ScrollDirection, ScrollRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
 };
 
 type CommandLog = Arc<Mutex<Vec<(String, Option<TabId>)>>>;
@@ -130,6 +131,15 @@ impl BrowserEngine for SpyMockEngine {
     ) -> Result<RawSnapshot, BrowserError> {
         self.record("capture_snapshot", Some(tab_id));
         self.inner.capture_snapshot(tab_id, options)
+    }
+
+    fn read_page(
+        &mut self,
+        tab_id: TabId,
+        options: &ReadRequest,
+    ) -> Result<RawReadResult, BrowserError> {
+        self.record("read_page", Some(tab_id));
+        self.inner.read_page(tab_id, options)
     }
 
     fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
@@ -784,6 +794,14 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
         ) -> Result<RawSnapshot, BrowserError> {
             self.inner.capture_snapshot(tab_id, options)
         }
+
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
         fn click(
             &mut self,
             tab_id: TabId,
@@ -1248,6 +1266,14 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
         ) -> Result<RawSnapshot, BrowserError> {
             self.inner.capture_snapshot(tab_id, options)
         }
+
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
         fn click(
             &mut self,
             tab_id: TabId,
@@ -1428,6 +1454,109 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
         .unwrap();
     let tabs_after = handle.list_tabs().await.unwrap();
     assert!(tabs_after[0].pending_dialog.is_none());
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn read_page_resolves_root_element_id_rejects_stale_and_bounds_max_chars() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.test".to_owned(),
+            title: "Article".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_main".to_owned(),
+                role: "main".to_owned(),
+                name: Some("Main".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+                frame_id: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        });
+        spy
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.test"))
+        .await
+        .unwrap();
+    let snap = handle
+        .capture_snapshot(
+            tab.tab_id,
+            &SnapshotRequest {
+                include_non_interactive: true,
+                max_elements: 50,
+                max_text_len: 100,
+                max_depth: 8,
+            },
+        )
+        .await
+        .unwrap();
+    let root_el = snap.elements[0].element_id;
+
+    // Missing expected_revision with root_element_id is rejected.
+    let err = handle
+        .read_page(
+            tab.tab_id,
+            Some(root_el),
+            None,
+            &ReadRequest {
+                max_chars: 1024,
+                include_links: true,
+                root_element_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // Valid root_element_id + expected_revision succeeds.
+    let read = handle
+        .read_page(
+            tab.tab_id,
+            Some(root_el),
+            Some(snap.document_revision),
+            &ReadRequest {
+                max_chars: 1024,
+                include_links: true,
+                root_element_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read.tab_id, tab.tab_id);
+    assert!(!read.truncated);
+
+    // Navigating bumps revision and makes root_el stale.
+    handle
+        .navigate(tab.tab_id, "https://example.test/next")
+        .await
+        .unwrap();
+    let stale_err = handle
+        .read_page(
+            tab.tab_id,
+            Some(root_el),
+            Some(snap.document_revision),
+            &ReadRequest {
+                max_chars: 1024,
+                include_links: true,
+                root_element_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale_err.error_code(), "STALE_ELEMENT");
 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");

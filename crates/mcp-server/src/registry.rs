@@ -13,7 +13,8 @@ use credentials::service::{
     MAX_USERNAME_LEN,
 };
 use page_bridge::{
-    DEFAULT_NETWORK_IDLE_MS, MAX_DRAG_DELTA, MAX_NETWORK_IDLE_MS, MIN_NETWORK_IDLE_MS,
+    DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_DRAG_DELTA, MAX_NETWORK_IDLE_MS,
+    MAX_READ_MAX_CHARS, MIN_NETWORK_IDLE_MS, MIN_READ_MAX_CHARS,
 };
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
@@ -108,6 +109,42 @@ pub fn mvp_tools() -> Vec<Tool> {
                             1,
                             Some(SnapshotLimits::MAX_ELEMENTS_CEILING as u64),
                             Some(SnapshotLimits::DEFAULT_MAX_ELEMENTS as u64),
+                        ),
+                    ),
+                ],
+                &["tab_id"],
+            ),
+        ),
+        tool(
+            "page_read",
+            "Extract main readable content, headings, links, code blocks, and HTML tables into compact, bounded Markdown.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "max_chars",
+                        int_prop(
+                            "Maximum character count of extracted Markdown (256..=100000, default 16000).",
+                            MIN_READ_MAX_CHARS as u64,
+                            Some(MAX_READ_MAX_CHARS as u64),
+                            Some(DEFAULT_READ_MAX_CHARS as u64),
+                        ),
+                    ),
+                    (
+                        "include_links",
+                        bool_prop("Include link URLs as Markdown links.", true),
+                    ),
+                    (
+                        "root_element_id",
+                        non_empty_string_prop("Optional opaque element identifier to scope extraction to (requires expected_revision)."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision when root_element_id is provided.",
+                            0,
+                            None,
+                            None,
                         ),
                     ),
                 ],

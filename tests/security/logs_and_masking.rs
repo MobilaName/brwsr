@@ -9,7 +9,7 @@ use browser_domain::{
     BrowserError, Capability, DeterministicRandom, DocumentRevision, ElementId, SnapshotLimits,
     TabId,
 };
-use page_bridge::{RawBridgeElement, RawSnapshot};
+use page_bridge::{RawBridgeElement, RawReadResult, RawSnapshot};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -438,5 +438,219 @@ async fn security_transcript_text_never_appears_in_logs() -> Result<(), Box<dyn 
         );
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn security_page_read_text_never_appears_in_logs() -> Result<(), Box<dyn std::error::Error>> {
+    let (log_buf, _guard) = capture_workspace_trace_logs();
+
+    let secret_article_text = "CONFIDENTIAL_ARTICLE_BODY_ZXQ98123";
+
+    struct ReadSecretMockEngine {
+        inner: browser_engine::MockEngine,
+        secret_markdown: String,
+    }
+
+    impl browser_engine::BrowserEngine for ReadSecretMockEngine {
+        fn capabilities(&self) -> browser_domain::EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> browser_engine::EngineInfo {
+            self.inner.engine_info()
+        }
+        fn create_tab(
+            &mut self,
+            initial_url: Option<&str>,
+        ) -> Result<browser_engine::TabState, BrowserError> {
+            self.inner.create_tab(initial_url)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<browser_engine::TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(
+            &mut self,
+            tab_id: TabId,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(
+            &mut self,
+            tab_id: TabId,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(
+            &mut self,
+            tab_id: TabId,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<browser_engine::TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::BridgeRequest,
+        ) -> Result<page_bridge::BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &page_bridge::SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            _options: &page_bridge::ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            let state = self.inner.tab_state(tab_id)?;
+            Ok(RawReadResult {
+                url: state.url,
+                title: state.title,
+                markdown: self.secret_markdown.clone(),
+                truncated: false,
+                char_count: self.secret_markdown.chars().count(),
+                warnings: Vec::new(),
+            })
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::TypeRequest,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::ScrollRequest,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &browser_engine::SelectRequest,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::WaitRequest,
+        ) -> Result<page_bridge::ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &browser_engine::ScreenshotOptions,
+        ) -> Result<browser_engine::ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
+    }
+
+    let dir = tempdir()?;
+    {
+        let db = persistence::Db::open(dir.path().join(app::lifecycle::DEFAULT_DB_FILENAME))?;
+        let mut settings = db.settings().get()?;
+        settings.mcp_port = None;
+        db.settings().save(&settings)?;
+    }
+    let runtime =
+        AppRuntime::boot_headless(AppConfig::new(dir.path()), move || ReadSecretMockEngine {
+            inner: browser_engine::MockEngine::new(),
+            secret_markdown: format!("# Confidential\n\n{secret_article_text}"),
+        })
+        .await?;
+    let (mut mcp, _) = McpTestClient::from_manifest_dir(dir.path())?;
+    mcp.initialize().await?;
+
+    let opened = mcp
+        .call_tool(
+            "tabs_open",
+            json!({ "url": "https://docs.example.test/private" }),
+        )
+        .await?;
+    let tab_id_str = opened["result"]["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("tab_id")?;
+
+    let resp = mcp
+        .call_tool("page_read", json!({ "tab_id": tab_id_str }))
+        .await?;
+    assert_ne!(resp["result"]["isError"], json!(true));
+    let returned_md = resp["result"]["structuredContent"]["markdown"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(returned_md.contains(secret_article_text));
+
+    runtime.shutdown().await?;
+
+    let logs = log_buf.contents();
+    assert!(
+        !logs.contains(secret_article_text),
+        "logs must never contain raw extracted page_read text"
+    );
     Ok(())
 }

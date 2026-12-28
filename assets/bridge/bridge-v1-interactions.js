@@ -795,6 +795,8 @@
                 return handleSelect(op);
             case 'wait':
                 return handleWaitSync(op);
+            case 'read':
+                return handleRead(op);
             default:
                 return makeErrorResult('unsupported', 'unsupported bridge operation');
         }

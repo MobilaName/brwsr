@@ -27,7 +27,7 @@ use super::{EngineCommand, EngineEnvelope, EngineReply};
 #[derive(Clone, Debug)]
 pub struct BrowserHandle {
     sender: mpsc::Sender<EngineEnvelope>,
-    registry: Arc<Mutex<TabRegistry>>,
+    pub(super) registry: Arc<Mutex<TabRegistry>>,
     event_bus: EventBus,
     queue_capacity: usize,
     command_timeout: Duration,
@@ -482,7 +482,7 @@ impl BrowserHandle {
         Self::resolve_element_locked(&registry, tab_id, element_id, expected_revision)
     }
 
-    fn resolve_element_locked(
+    pub(super) fn resolve_element_locked(
         registry: &TabRegistry,
         tab_id: TabId,
         element_id: ElementId,
@@ -928,7 +928,7 @@ impl BrowserHandle {
     }
 }
 
-fn unexpected_reply(operation: &'static str) -> BrowserError {
+pub(super) fn unexpected_reply(operation: &'static str) -> BrowserError {
     BrowserError::EngineError {
         detail: format!("unexpected reply for {operation}"),
     }

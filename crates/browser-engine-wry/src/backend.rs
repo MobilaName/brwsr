@@ -19,8 +19,8 @@ use browser_engine::{
 };
 use page_bridge::{
     ActionOutcome, BridgeEventKind, BridgeMessage, BridgeOp, BridgePayload, BridgeRequest,
-    BridgeResponse, BridgeWaitCondition, ClickRequest, HoverRequest, RawSnapshot, SnapshotRequest,
-    WaitRequest, BRIDGE_JS_V1,
+    BridgeResponse, BridgeWaitCondition, ClickRequest, HoverRequest, RawReadResult, RawSnapshot,
+    ReadRequest, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
 };
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
@@ -203,6 +203,13 @@ impl WryBackend {
                 reply,
             } => {
                 self.capture_snapshot(tab_id, &options, reply);
+            }
+            WryCommand::ReadPage {
+                tab_id,
+                options,
+                reply,
+            } => {
+                self.read_page(tab_id, &options, reply);
             }
             WryCommand::Click {
                 tab_id,
@@ -634,6 +641,23 @@ impl WryBackend {
                 return;
             }
             bridge::capture_snapshot_async(&tab.webview, tab_id, tab.revision, options, reply);
+        });
+    }
+
+    fn read_page(&self, tab_id: TabId, options: &ReadRequest, reply: ReplyTx<RawReadResult>) {
+        self.with_tab(tab_id, reply, |tab, reply| {
+            if let Some((ref dialog, _)) = tab.pending_dialog {
+                let _ = reply.send(Ok(RawReadResult {
+                    url: tab.current_url().to_owned(),
+                    title: tab.title.clone(),
+                    markdown: String::new(),
+                    truncated: false,
+                    char_count: 0,
+                    warnings: vec![dialog.warning_text()],
+                }));
+                return;
+            }
+            bridge::read_page_async(&tab.webview, tab_id, tab.revision, options, reply);
         });
     }
 

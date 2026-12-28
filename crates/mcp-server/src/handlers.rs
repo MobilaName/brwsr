@@ -15,9 +15,9 @@ use browser_engine::{
 };
 use credentials::CredentialService;
 use page_bridge::{
-    ActionOutcome, BridgeWaitCondition, DragRequest, KeyModifier, PressKeyRequest, ScrollDirection,
-    ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
-    DEFAULT_NETWORK_IDLE_MS, MAX_NETWORK_IDLE_MS,
+    ActionOutcome, BridgeWaitCondition, DragRequest, KeyModifier, PressKeyRequest, ReadRequest,
+    ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_NETWORK_IDLE_MS,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
@@ -64,6 +64,21 @@ struct PageSnapshotArgs {
     #[serde(default)]
     include_non_interactive: bool,
     max_elements: Option<usize>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageReadArgs {
+    tab_id: String,
+    max_chars: Option<usize>,
+    #[serde(default = "default_true")]
+    include_links: bool,
+    root_element_id: Option<String>,
+    expected_revision: Option<DocumentRevision>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,6 +311,7 @@ async fn dispatch_page_tool(
     Ok(match name {
         "page_navigate" => handle_page_navigate(handle, url_policy, arguments).await,
         "page_snapshot" => handle_page_snapshot(handle, arguments).await,
+        "page_read" => handle_page_read(handle, arguments).await,
         "page_click" => handle_element_action(handle, arguments, ElementActionKind::Click).await,
         "page_hover" => handle_element_action(handle, arguments, ElementActionKind::Hover).await,
         "page_drag" => handle_page_drag(handle, arguments).await,
@@ -573,6 +589,38 @@ async fn handle_page_snapshot(
     let snapshot = handle.capture_snapshot(tab_id, &req).await?;
     let value = serde_json::to_value(&snapshot).map_err(|err| BrowserError::EngineError {
         detail: format!("failed to serialize snapshot: {err}"),
+    })?;
+    Ok(CallToolResult::structured(value))
+}
+
+async fn handle_page_read(
+    handle: Option<&BrowserHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: PageReadArgs = parse_args(arguments)?;
+    let tab_id = TabId::parse(&args.tab_id)?;
+    let root_element_id = args
+        .root_element_id
+        .as_deref()
+        .map(ElementId::parse)
+        .transpose()?;
+    if root_element_id.is_some() && args.expected_revision.is_none() {
+        return Err(BrowserError::InvalidArgument {
+            message: "expected_revision is required when root_element_id is provided".to_owned(),
+        });
+    }
+    let req = ReadRequest {
+        max_chars: args.max_chars.unwrap_or(DEFAULT_READ_MAX_CHARS),
+        include_links: args.include_links,
+        root_element_id: None,
+    };
+    req.validate()?;
+    let handle = require_handle(handle)?;
+    let read = handle
+        .read_page(tab_id, root_element_id, args.expected_revision, &req)
+        .await?;
+    let value = serde_json::to_value(&read).map_err(|err| BrowserError::EngineError {
+        detail: format!("failed to serialize page_read result: {err}"),
     })?;
     Ok(CallToolResult::structured(value))
 }

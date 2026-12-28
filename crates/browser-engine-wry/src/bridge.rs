@@ -6,8 +6,8 @@
 use browser_domain::{BrowserError, DocumentRevision, TabId};
 use page_bridge::{
     ActionOutcome, BridgeErrorCode, BridgeMessage, BridgeOp, BridgePayload, BridgeRequest,
-    BridgeResponse, BridgeResult, BridgeWaitCondition, RawSnapshot, SnapshotRequest, WaitRequest,
-    BRIDGE_PROTOCOL_VERSION,
+    BridgeResponse, BridgeResult, BridgeWaitCondition, RawReadResult, RawSnapshot, ReadRequest,
+    SnapshotRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
 };
 use tao::event_loop::EventLoopProxy;
 use wry::WebView;
@@ -119,8 +119,24 @@ pub(crate) fn response_to_raw_snapshot(
             err.code,
             err.message,
         )),
-        BridgeResult::Action(_) => Err(BrowserError::EngineError {
-            detail: "unexpected action result for snapshot request".to_owned(),
+        BridgeResult::Action(_) | BridgeResult::Read(_) => Err(BrowserError::EngineError {
+            detail: "unexpected result for snapshot request".to_owned(),
+        }),
+    }
+}
+
+/// Converts a [`BridgeResponse`] from a read request into a [`RawReadResult`].
+pub(crate) fn response_to_raw_read(
+    tab_id: TabId,
+    response: BridgeResponse,
+) -> Result<RawReadResult, BrowserError> {
+    match response.result {
+        BridgeResult::Read(raw) => Ok(raw),
+        BridgeResult::Error(err) => {
+            Err(map_bridge_error(tab_id, "read_page", err.code, err.message))
+        }
+        BridgeResult::Snapshot(_) | BridgeResult::Action(_) => Err(BrowserError::EngineError {
+            detail: "unexpected result for read request".to_owned(),
         }),
     }
 }
@@ -134,8 +150,8 @@ pub(crate) fn response_to_action(
     match response.result {
         BridgeResult::Action(outcome) => Ok(outcome),
         BridgeResult::Error(err) => Err(map_bridge_error(tab_id, operation, err.code, err.message)),
-        BridgeResult::Snapshot(_) => Err(BrowserError::EngineError {
-            detail: "unexpected snapshot result for action request".to_owned(),
+        BridgeResult::Snapshot(_) | BridgeResult::Read(_) => Err(BrowserError::EngineError {
+            detail: "unexpected result for action request".to_owned(),
         }),
     }
 }
@@ -228,6 +244,30 @@ pub(crate) fn capture_snapshot_async(
         reply,
         move |resp| response_to_raw_snapshot(tab_id, resp),
     );
+}
+
+/// Extracts readable Markdown content from `webview` asynchronously and sends it on `reply`.
+pub(crate) fn read_page_async(
+    webview: &WebView,
+    tab_id: TabId,
+    tab_revision: DocumentRevision,
+    options: &ReadRequest,
+    reply: ReplyTx<RawReadResult>,
+) {
+    let scoped = options.root_element_id.is_some();
+    let request = BridgeRequest {
+        request_id: format!("read-{}", tab_revision.value()),
+        revision: tab_revision,
+        op: BridgeOp::Read(options.clone()),
+    };
+    let script = if scoped {
+        build_interaction_bridge_script(&request)
+    } else {
+        build_eval_bridge_script(tab_revision, &request)
+    };
+    eval_script_and_reply(webview, script, reply, move |resp| {
+        response_to_raw_read(tab_id, resp)
+    });
 }
 
 /// Executes an interaction (`click`, `type`, `scroll`) in `webview` without

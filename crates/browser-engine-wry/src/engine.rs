@@ -8,8 +8,8 @@ use browser_engine::{
     ScreenshotOptions, SelectRequest, TabState, WindowSize,
 };
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
-    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
+    RawSnapshot, ReadRequest, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -201,6 +201,23 @@ impl BrowserEngine for WryEngine {
         let options = options.clone();
         send_command(&self.proxy, "capture_snapshot", self.timeout, |reply| {
             WryCommand::CaptureSnapshot {
+                tab_id,
+                options,
+                reply,
+            }
+        })
+    }
+
+    fn read_page(
+        &mut self,
+        tab_id: TabId,
+        options: &ReadRequest,
+    ) -> Result<RawReadResult, BrowserError> {
+        self.require(Capability::Read)?;
+        options.validate()?;
+        let options = options.clone();
+        send_command(&self.proxy, "read_page", self.timeout, |reply| {
+            WryCommand::ReadPage {
                 tab_id,
                 options,
                 reply,
@@ -499,6 +516,7 @@ mod tests {
         assert!(mac.capabilities.has(Capability::Screenshot));
         assert!(mac.capabilities.has(Capability::Tabs));
         assert!(mac.capabilities.has(Capability::Dialogs));
+        assert!(mac.capabilities.has(Capability::Read));
 
         let linux = crate::platform_descriptor(crate::TargetPlatform::Linux);
         assert_eq!(linux.engine_name, "wry-webkitgtk");
@@ -509,6 +527,7 @@ mod tests {
         assert!(linux.capabilities.has(Capability::Input));
         assert!(!linux.capabilities.has(Capability::Screenshot));
         assert!(!linux.capabilities.has(Capability::Dialogs));
+        assert!(!linux.capabilities.has(Capability::Read));
 
         let windows = crate::platform_descriptor(crate::TargetPlatform::Windows);
         assert_eq!(windows.engine_name, "wry-webview2");
@@ -519,6 +538,7 @@ mod tests {
         assert!(windows.capabilities.has(Capability::Input));
         assert!(!windows.capabilities.has(Capability::Screenshot));
         assert!(!windows.capabilities.has(Capability::Dialogs));
+        assert!(!windows.capabilities.has(Capability::Read));
 
         let other = crate::platform_descriptor(crate::TargetPlatform::Other);
         assert_eq!(other.engine_name, "wry-unsupported");
