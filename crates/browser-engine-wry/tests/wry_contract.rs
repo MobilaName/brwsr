@@ -571,6 +571,45 @@ mod macos_tests {
                 .find(|el| el.role == "button" && el.name.as_deref() == Some("Submit"))
                 .expect("Submit button in page1 snapshot");
 
+            // Element-cropped screenshot must be valid PNG and smaller than viewport.
+            let vp_shot = handle
+                .capture_screenshot(
+                    tab.tab_id,
+                    None,
+                    None,
+                    browser_engine::ScreenshotOptions::default(),
+                )
+                .await
+                .expect("viewport screenshot");
+            let el_shot = handle
+                .capture_screenshot(
+                    tab.tab_id,
+                    Some(submit_btn.element_id),
+                    Some(snap1.document_revision),
+                    browser_engine::ScreenshotOptions::default(),
+                )
+                .await
+                .expect("element screenshot");
+            assert!(el_shot.bytes.starts_with(b"\x89PNG"));
+            assert!(el_shot.width < vp_shot.width);
+            assert!(el_shot.height < vp_shot.height);
+
+            // Full-page screenshot on page1 must succeed and produce a valid PNG.
+            let full_shot = handle
+                .capture_screenshot(
+                    tab.tab_id,
+                    None,
+                    None,
+                    browser_engine::ScreenshotOptions {
+                        full_page: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("full_page screenshot");
+            assert!(full_shot.bytes.starts_with(b"\x89PNG"));
+            assert!(full_shot.width > 0 && full_shot.height >= vp_shot.height);
+
             let pw_field = snap1
                 .elements
                 .iter()
@@ -651,7 +690,7 @@ mod macos_tests {
             assert_eq!(nav.url, "https://a.test");
 
             let shot = handle
-                .capture_screenshot(t1.tab_id, Default::default())
+                .capture_screenshot(t1.tab_id, None, None, Default::default())
                 .await
                 .expect("capture_screenshot");
             assert!(shot.bytes.starts_with(b"\x89PNG"));

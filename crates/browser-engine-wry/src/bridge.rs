@@ -7,7 +7,8 @@ use browser_domain::{BrowserError, DocumentRevision, TabId};
 use page_bridge::{
     ActionOutcome, BridgeErrorCode, BridgeMessage, BridgeOp, BridgePayload, BridgeRequest,
     BridgeResponse, BridgeResult, BridgeWaitCondition, RawReadResult, RawSnapshot, ReadRequest,
-    SnapshotRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
+    ScreenshotMetrics, ScreenshotMetricsRequest, SnapshotRequest, WaitRequest,
+    BRIDGE_PROTOCOL_VERSION,
 };
 use tao::event_loop::EventLoopProxy;
 use wry::WebView;
@@ -119,9 +120,11 @@ pub(crate) fn response_to_raw_snapshot(
             err.code,
             err.message,
         )),
-        BridgeResult::Action(_) | BridgeResult::Read(_) => Err(BrowserError::EngineError {
-            detail: "unexpected result for snapshot request".to_owned(),
-        }),
+        BridgeResult::Action(_) | BridgeResult::Read(_) | BridgeResult::ScreenshotMetrics(_) => {
+            Err(BrowserError::EngineError {
+                detail: "unexpected result for snapshot request".to_owned(),
+            })
+        }
     }
 }
 
@@ -135,7 +138,9 @@ pub(crate) fn response_to_raw_read(
         BridgeResult::Error(err) => {
             Err(map_bridge_error(tab_id, "read_page", err.code, err.message))
         }
-        BridgeResult::Snapshot(_) | BridgeResult::Action(_) => Err(BrowserError::EngineError {
+        BridgeResult::Snapshot(_)
+        | BridgeResult::Action(_)
+        | BridgeResult::ScreenshotMetrics(_) => Err(BrowserError::EngineError {
             detail: "unexpected result for read request".to_owned(),
         }),
     }
@@ -150,9 +155,11 @@ pub(crate) fn response_to_action(
     match response.result {
         BridgeResult::Action(outcome) => Ok(outcome),
         BridgeResult::Error(err) => Err(map_bridge_error(tab_id, operation, err.code, err.message)),
-        BridgeResult::Snapshot(_) | BridgeResult::Read(_) => Err(BrowserError::EngineError {
-            detail: "unexpected result for action request".to_owned(),
-        }),
+        BridgeResult::Snapshot(_) | BridgeResult::Read(_) | BridgeResult::ScreenshotMetrics(_) => {
+            Err(BrowserError::EngineError {
+                detail: "unexpected result for action request".to_owned(),
+            })
+        }
     }
 }
 
@@ -271,6 +278,113 @@ pub(crate) fn read_page_async(
     eval_script_and_reply(webview, script, reply, move |resp| {
         response_to_raw_read(tab_id, resp)
     });
+}
+
+/// Converts a [`BridgeResponse`] from a screenshot metrics request into [`ScreenshotMetrics`].
+pub(crate) fn response_to_screenshot_metrics(
+    tab_id: TabId,
+    response: BridgeResponse,
+) -> Result<ScreenshotMetrics, BrowserError> {
+    match response.result {
+        BridgeResult::ScreenshotMetrics(metrics) => Ok(metrics),
+        BridgeResult::Error(err) => Err(map_bridge_error(
+            tab_id,
+            "capture_screenshot",
+            err.code,
+            err.message,
+        )),
+        BridgeResult::Snapshot(_) | BridgeResult::Read(_) | BridgeResult::Action(_) => {
+            Err(BrowserError::EngineError {
+                detail: "unexpected result for screenshot_metrics request".to_owned(),
+            })
+        }
+    }
+}
+
+/// Queries viewport/scroll metrics and optional element bounding rect from `webview`.
+pub(crate) fn screenshot_metrics_async(
+    webview: &WebView,
+    tab_id: TabId,
+    tab_revision: DocumentRevision,
+    element_id: Option<String>,
+    on_done: impl FnOnce(Result<ScreenshotMetrics, BrowserError>) + Send + 'static,
+) {
+    let scoped = element_id.is_some();
+    let request = BridgeRequest {
+        request_id: format!("shot-metrics-{}", tab_revision.value()),
+        revision: tab_revision,
+        op: BridgeOp::ScreenshotMetrics(ScreenshotMetricsRequest { element_id }),
+    };
+    let script = if scoped {
+        build_interaction_bridge_script(&request)
+    } else {
+        build_eval_bridge_script(tab_revision, &request)
+    };
+    let script = match script {
+        Ok(s) => s,
+        Err(err) => {
+            on_done(Err(err));
+            return;
+        }
+    };
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(on_done)));
+    let slot_cb = std::sync::Arc::clone(&slot);
+    if let Err(err) = webview.evaluate_script_with_callback(&script, move |raw| {
+        let result = parse_bridge_eval_output(&raw)
+            .and_then(|resp| response_to_screenshot_metrics(tab_id, resp));
+        if let Ok(mut guard) = slot_cb.lock() {
+            if let Some(cb) = guard.take() {
+                cb(result);
+            }
+        }
+    }) {
+        if let Ok(mut guard) = slot.lock() {
+            if let Some(cb) = guard.take() {
+                cb(Err(BrowserError::EngineError {
+                    detail: format!("webview evaluate_script failed: {err}"),
+                }));
+            }
+        }
+    }
+}
+
+/// Scrolls the window to finite coordinates `(x, y)` and returns the actual `window.scrollY`.
+///
+/// On macOS, the subsequent `takeSnapshotWithConfiguration` uses `afterScreenUpdates: YES`
+/// by default so WebKit commits the scrolled frame before capturing.
+pub(crate) fn scroll_to_async(
+    webview: &WebView,
+    x: f64,
+    y: f64,
+    on_done: impl FnOnce(Result<f64, BrowserError>) + Send + 'static,
+) {
+    if !x.is_finite() || !y.is_finite() {
+        on_done(Err(BrowserError::InvalidArgument {
+            message: "scroll coordinates must be finite".to_owned(),
+        }));
+        return;
+    }
+    let script = format!(
+        "(() => {{ window.scrollTo({x}, {y}); return Number(window.scrollY || window.pageYOffset || 0) || 0; }})()"
+    );
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(on_done)));
+    let slot_cb = std::sync::Arc::clone(&slot);
+    if let Err(err) = webview.evaluate_script_with_callback(&script, move |raw| {
+        let actual_y = raw.trim().parse::<f64>().unwrap_or(y);
+        if let Ok(mut guard) = slot_cb.lock() {
+            if let Some(cb) = guard.take() {
+                cb(Ok(actual_y));
+            }
+        }
+    }) {
+        if let Ok(mut guard) = slot.lock() {
+            if let Some(cb) = guard.take() {
+                cb(Err(BrowserError::EngineError {
+                    detail: format!("webview scrollTo failed: {err}"),
+                }));
+            }
+        }
+    }
 }
 
 /// Executes an interaction (`click`, `type`, `scroll`) in `webview` without

@@ -5,11 +5,12 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 use browser_domain::{BrowserError, DialogInfo, DialogResponse, TabId};
+use browser_engine::image_ops::FullPagePlan;
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
-    RawSnapshot, ReadRequest, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
-    WaitRequest,
+    RawSnapshot, ReadRequest, ScreenshotMetrics, ScrollRequest, SelectRequest, SnapshotRequest,
+    TypeRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -56,6 +57,46 @@ pub(crate) enum WryUserEvent {
         dialog: DialogInfo,
         dialog_id: u64,
     },
+    /// Bridge metrics received for an element-cropped or full-page screenshot.
+    ScreenshotMetricsReady {
+        tab_id: TabId,
+        options: ScreenshotOptions,
+        result: Result<ScreenshotMetrics, BrowserError>,
+        reply: ReplyTx<ScreenshotData>,
+    },
+    /// Initial viewport RGBA slice captured to determine physical scale for full-page capture.
+    FullPageInitSlice {
+        tab_id: TabId,
+        options: ScreenshotOptions,
+        metrics: ScreenshotMetrics,
+        result: Result<(Vec<u8>, u32, u32), BrowserError>,
+        reply: ReplyTx<ScreenshotData>,
+    },
+    /// A full-page scroll step completed.
+    FullPageScrolled {
+        job: FullPageJob,
+        result: Result<f64, BrowserError>,
+    },
+    /// A full-page RGBA slice capture completed.
+    FullPageCaptured {
+        job: FullPageJob,
+        actual_y_css: f64,
+        result: Result<(Vec<u8>, u32, u32), BrowserError>,
+    },
+}
+
+/// State machine for multi-slice full-page screenshot capture on the event loop.
+#[derive(Debug)]
+pub(crate) struct FullPageJob {
+    pub(crate) tab_id: TabId,
+    pub(crate) options: ScreenshotOptions,
+    pub(crate) metrics: ScreenshotMetrics,
+    pub(crate) plan: FullPagePlan,
+    pub(crate) image_w: u32,
+    pub(crate) image_h: u32,
+    pub(crate) slices: Vec<(Vec<u8>, u32, u32, u32)>,
+    pub(crate) next_idx: usize,
+    pub(crate) reply: ReplyTx<ScreenshotData>,
 }
 
 /// Commands executed on the event-loop thread by [`WryBackend`](crate::backend::WryBackend).

@@ -28,27 +28,27 @@ use tao::window::Window;
 use wry::{PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebView, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
-use crate::linux as platform;
+pub(crate) use crate::linux as platform;
 #[cfg(target_os = "macos")]
-use crate::macos as platform;
+pub(crate) use crate::macos as platform;
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-use crate::unsupported as platform;
+pub(crate) use crate::unsupported as platform;
 #[cfg(target_os = "windows")]
-use crate::windows as platform;
+pub(crate) use crate::windows as platform;
 
 use crate::bridge;
 use crate::protocol::{LoadStage, ReplyTx, WryCommand, WryUserEvent};
 
 const DEFAULT_URL: &str = "about:blank";
 
-struct WryTab {
-    tab_id: TabId,
-    webview: WebView,
+pub(crate) struct WryTab {
+    pub(crate) tab_id: TabId,
+    pub(crate) webview: WebView,
     title: String,
-    loading: bool,
+    pub(crate) loading: bool,
     programmatic_nav_pending: bool,
     nav_url_recorded: bool,
-    revision: DocumentRevision,
+    pub(crate) revision: DocumentRevision,
     history: Vec<String>,
     history_index: usize,
     pending_dialog: Option<(DialogInfo, u64)>,
@@ -91,11 +91,11 @@ struct PendingWait {
 /// the event-loop thread.
 pub(crate) struct WryBackend {
     window: Window,
-    proxy: EventLoopProxy<WryUserEvent>,
+    pub(crate) proxy: EventLoopProxy<WryUserEvent>,
     content_top_inset: f64,
     url_policy: UrlPolicy,
     rng: OsRandom,
-    tabs: HashMap<TabId, WryTab>,
+    pub(crate) tabs: HashMap<TabId, WryTab>,
     tab_order: Vec<TabId>,
     active_tab: Option<TabId>,
     next_wait_id: u64,
@@ -606,7 +606,12 @@ impl WryBackend {
         })
     }
 
-    fn with_tab<T>(&self, tab_id: TabId, reply: ReplyTx<T>, f: impl FnOnce(&WryTab, ReplyTx<T>)) {
+    pub(crate) fn with_tab<T>(
+        &self,
+        tab_id: TabId,
+        reply: ReplyTx<T>,
+        f: impl FnOnce(&WryTab, ReplyTx<T>),
+    ) {
         match self.tab(tab_id) {
             Ok(tab) => f(tab, reply),
             Err(err) => {
@@ -719,9 +724,7 @@ impl WryBackend {
         options: ScreenshotOptions,
         reply: ReplyTx<ScreenshotData>,
     ) {
-        self.with_tab(tab_id, reply, |tab, reply| {
-            platform::capture_screenshot_async(&tab.webview, options, reply);
-        });
+        self.start_screenshot(tab_id, options, reply);
     }
 
     fn run_interaction(

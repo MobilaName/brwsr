@@ -409,7 +409,11 @@ impl BrowserEngine for WryEngine {
         options: &ScreenshotOptions,
     ) -> Result<ScreenshotData, BrowserError> {
         self.require(Capability::Screenshot)?;
-        let options = *options;
+        options.validate()?;
+        if options.element_id.is_some() || options.full_page {
+            self.require(Capability::BridgeScript)?;
+        }
+        let options = options.clone();
         send_command(&self.proxy, "capture_screenshot", self.timeout, |reply| {
             WryCommand::CaptureScreenshot {
                 tab_id,
