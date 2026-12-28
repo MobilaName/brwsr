@@ -2,8 +2,9 @@
 
 use browser_domain::{BrowserError, DialogResponse, EngineCapabilities, TabId};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
-    ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
+    RawSnapshot, ReadRequest, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
+    WaitRequest,
 };
 
 use crate::types::{
@@ -66,6 +67,13 @@ pub trait BrowserEngine {
         tab_id: TabId,
         options: &SnapshotRequest,
     ) -> Result<RawSnapshot, BrowserError>;
+
+    /// Extracts main readable content and tables as bounded Markdown from `tab_id`.
+    fn read_page(
+        &mut self,
+        tab_id: TabId,
+        options: &ReadRequest,
+    ) -> Result<RawReadResult, BrowserError>;
 
     /// Clicks an element identified by its bridge-local ID.
     fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError>;

@@ -7,8 +7,9 @@ use std::time::Duration;
 use browser_domain::{BrowserError, DialogInfo, DialogResponse, TabId};
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawSnapshot,
-    ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
+    RawSnapshot, ReadRequest, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
+    WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -105,6 +106,11 @@ pub(crate) enum WryCommand {
         tab_id: TabId,
         options: SnapshotRequest,
         reply: ReplyTx<RawSnapshot>,
+    },
+    ReadPage {
+        tab_id: TabId,
+        options: ReadRequest,
+        reply: ReplyTx<RawReadResult>,
     },
     Click {
         tab_id: TabId,

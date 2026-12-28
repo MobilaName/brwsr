@@ -116,6 +116,7 @@ pub fn platform_descriptor(platform: TargetPlatform) -> PlatformDescriptor {
                 Capability::Input,
                 Capability::Screenshot,
                 Capability::Dialogs,
+                Capability::Read,
             ]),
         },
         TargetPlatform::Linux => PlatformDescriptor {

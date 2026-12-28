@@ -8,8 +8,8 @@ use browser_domain::{
 };
 use page_bridge::{
     ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, BridgeWaitCondition,
-    DragRequest, PressKeyRequest, RawSnapshot, ScrollRequest, SelectRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    DragRequest, PressKeyRequest, RawReadResult, RawSnapshot, ReadRequest, ScrollRequest,
+    SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 
 use crate::engine::BrowserEngine;
@@ -98,6 +98,7 @@ impl MockEngine {
             Capability::Input,
             Capability::Screenshot,
             Capability::Dialogs,
+            Capability::Read,
         ])
     }
 
@@ -375,6 +376,18 @@ impl BrowserEngine for MockEngine {
         let tab = self.tab(tab_id)?;
         let result = match &request.op {
             BridgeOp::Snapshot(_) => BridgeResult::Snapshot(tab.snapshot.clone()),
+            BridgeOp::Read(_) => {
+                let markdown = format!("# {}", tab.title);
+                let char_count = markdown.chars().count();
+                BridgeResult::Read(RawReadResult {
+                    url: tab.current_url().to_owned(),
+                    title: tab.title.clone(),
+                    markdown,
+                    truncated: false,
+                    char_count,
+                    warnings: Vec::new(),
+                })
+            }
             BridgeOp::Click(_)
             | BridgeOp::Hover(_)
             | BridgeOp::Drag(_)
@@ -407,6 +420,36 @@ impl BrowserEngine for MockEngine {
             snap.warnings.push(dialog.warning_text());
         }
         Ok(snap)
+    }
+
+    fn read_page(
+        &mut self,
+        tab_id: TabId,
+        options: &ReadRequest,
+    ) -> Result<RawReadResult, BrowserError> {
+        self.require(Capability::Read)?;
+        options.validate()?;
+        let tab = self.tab(tab_id)?;
+        if let Some(dialog) = &tab.pending_dialog {
+            return Ok(RawReadResult {
+                url: tab.current_url().to_owned(),
+                title: tab.title.clone(),
+                markdown: String::new(),
+                truncated: false,
+                char_count: 0,
+                warnings: vec![dialog.warning_text()],
+            });
+        }
+        let markdown = format!("# {}", tab.title);
+        let char_count = markdown.chars().count();
+        Ok(RawReadResult {
+            url: tab.current_url().to_owned(),
+            title: tab.title.clone(),
+            markdown,
+            truncated: false,
+            char_count,
+            warnings: Vec::new(),
+        })
     }
 
     fn click(&mut self, tab_id: TabId, _element_id: &str) -> Result<ActionOutcome, BrowserError> {
