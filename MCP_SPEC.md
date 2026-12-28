@@ -109,17 +109,32 @@ Input:
   "max_elements": 500,
   "root_element_id": "el_7f31",
   "expected_revision": 12,
-  "viewport_only": false
+  "viewport_only": false,
+  "since_revision": 12
 }
 ```
-`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`; `root_element_id` is optional and restricts traversal to that element's subtree (requires `expected_revision`); `viewport_only` defaults to `false` and restricts collected elements to those intersecting the viewport bounding box.
+`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`; `root_element_id` is optional and restricts traversal to that element's subtree (requires `expected_revision`); `viewport_only` defaults to `false` and restricts collected elements to those intersecting the viewport bounding box; `since_revision` is optional and returns an incremental diff (`diff_mode: true`, `base_revision`, `document_revision`, `added`, `changed`, `removed`) when that revision is in the per-tab snapshot cache, or falls back to a full snapshot with `diff_fallback: "revision_unavailable"` when evicted or cleared by navigation.
 
-Returns:
+Returns (full snapshot):
 - `tab_id`;
 - `url`;
 - `title`;
 - `document_revision`;
 - `elements`;
+- `truncated`;
+- `warnings`;
+- `diff_fallback` (present as `"revision_unavailable"` only when `since_revision` was requested but not in cache).
+
+Returns (incremental diff when `since_revision` hits cache):
+- `tab_id`;
+- `url`;
+- `title`;
+- `diff_mode` (`true`);
+- `base_revision`;
+- `document_revision`;
+- `added`;
+- `changed`;
+- `removed` (array of `element_id`s from `base_revision`);
 - `truncated`;
 - `warnings`.
 

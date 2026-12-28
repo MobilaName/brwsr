@@ -68,6 +68,7 @@ struct PageSnapshotArgs {
     expected_revision: Option<DocumentRevision>,
     #[serde(default)]
     viewport_only: bool,
+    since_revision: Option<DocumentRevision>,
 }
 
 fn default_true() -> bool {
@@ -608,7 +609,13 @@ async fn handle_page_snapshot(
         viewport_only: args.viewport_only,
     };
     let snapshot = handle
-        .capture_snapshot(tab_id, root_element_id, args.expected_revision, &req)
+        .capture_snapshot_since(
+            tab_id,
+            root_element_id,
+            args.expected_revision,
+            args.since_revision,
+            &req,
+        )
         .await?;
     let value = serde_json::to_value(&snapshot).map_err(|err| BrowserError::EngineError {
         detail: format!("failed to serialize snapshot: {err}"),

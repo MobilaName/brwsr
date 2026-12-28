@@ -3094,3 +3094,63 @@ async fn page_snapshot_supports_root_element_id_viewport_only_and_rejects_stale(
     actor.join().ok();
     Ok(())
 }
+
+#[tokio::test]
+async fn page_snapshot_supports_since_revision_diff_and_fallback(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (handle, actor) = EngineActor::spawn_thread(16, MockEngine::new)?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let open = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.test/" }))
+        .await?;
+    let tab_id = open["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+
+    // 1. Baseline snapshot caches the current revision.
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    assert_eq!(snap["isError"], json!(false));
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing document_revision")?;
+
+    // 2. Calling with since_revision = rev returns diff_mode: true without elements.
+    let diff = mcp
+        .call_tool(
+            "page_snapshot",
+            json!({ "tab_id": tab_id, "since_revision": rev }),
+        )
+        .await?;
+    assert_eq!(diff["isError"], json!(false));
+    let diff_body = &diff["structuredContent"];
+    assert_eq!(diff_body["diff_mode"], json!(true));
+    assert_eq!(diff_body["base_revision"], json!(rev));
+    assert_eq!(diff_body["document_revision"], json!(rev));
+    assert!(diff_body["added"].is_array());
+    assert!(diff_body["changed"].is_array());
+    assert!(diff_body["removed"].is_array());
+    assert!(diff_body.get("elements").is_none());
+
+    // 3. Calling with an uncached since_revision falls back to full snapshot with diff_fallback.
+    let fallback = mcp
+        .call_tool(
+            "page_snapshot",
+            json!({ "tab_id": tab_id, "since_revision": rev + 99 }),
+        )
+        .await?;
+    assert_eq!(fallback["isError"], json!(false));
+    let fb_body = &fallback["structuredContent"];
+    assert_eq!(fb_body["diff_fallback"], json!("revision_unavailable"));
+    assert!(fb_body["elements"].is_array());
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}
