@@ -65,7 +65,7 @@ struct PageSnapshotArgs {
     since_revision: Option<DocumentRevision>,
 }
 
-fn default_true() -> bool {
+pub(crate) fn default_true() -> bool {
     true
 }
 
@@ -261,6 +261,8 @@ pub(crate) async fn dispatch_call_tool(
         dispatch_transcription_tool(name, transcription, request.arguments).await?
     } else if name.starts_with("credential_") {
         dispatch_credential_tool(name, handle, credentials, request.arguments).await?
+    } else if name == "page_act_batch" {
+        crate::batch_handler::handle_page_act_batch(handle, credentials, request.arguments).await
     } else if name.starts_with("page_") {
         dispatch_page_tool(name, handle, url_policy, request.arguments).await?
     } else {
@@ -760,7 +762,7 @@ const ALLOWED_NAMED_KEYS: &[&str] = &[
     "F12",
 ];
 
-fn validate_press_key(key: &str) -> Result<(), BrowserError> {
+pub(crate) fn validate_press_key(key: &str) -> Result<(), BrowserError> {
     let is_single_ascii = key.len() == 1
         && key
             .as_bytes()
@@ -775,7 +777,7 @@ fn validate_press_key(key: &str) -> Result<(), BrowserError> {
     }
 }
 
-fn parse_key_modifiers(modifiers: &[String]) -> Result<Vec<KeyModifier>, BrowserError> {
+pub(crate) fn parse_key_modifiers(modifiers: &[String]) -> Result<Vec<KeyModifier>, BrowserError> {
     modifiers
         .iter()
         .map(|m| match m.as_str() {
@@ -815,23 +817,25 @@ async fn handle_page_press_key(
     Ok(action_result(tab_id, element_id, outcome))
 }
 
+pub(crate) fn parse_scroll_direction(direction: &str) -> Result<ScrollDirection, BrowserError> {
+    match direction {
+        "up" => Ok(ScrollDirection::Up),
+        "down" => Ok(ScrollDirection::Down),
+        "left" => Ok(ScrollDirection::Left),
+        "right" => Ok(ScrollDirection::Right),
+        other => Err(BrowserError::InvalidArgument {
+            message: format!("invalid scroll direction: {other}"),
+        }),
+    }
+}
+
 async fn handle_page_scroll(
     handle: Option<&BrowserHandle>,
     arguments: Option<JsonObject>,
 ) -> Result<CallToolResult, BrowserError> {
     let args: PageScrollArgs = parse_args(arguments)?;
     let tab_id = TabId::parse(&args.tab_id)?;
-    let direction = match args.direction.as_str() {
-        "up" => ScrollDirection::Up,
-        "down" => ScrollDirection::Down,
-        "left" => ScrollDirection::Left,
-        "right" => ScrollDirection::Right,
-        other => {
-            return Err(BrowserError::InvalidArgument {
-                message: format!("invalid scroll direction: {other}"),
-            });
-        }
-    };
+    let direction = parse_scroll_direction(&args.direction)?;
     let amount = parse_bounded_u32("amount", args.amount, MAX_SCROLL_AMOUNT)?;
     let handle = require_handle(handle)?;
     let outcome = handle
@@ -840,54 +844,67 @@ async fn handle_page_scroll(
     Ok(action_result(tab_id, None, outcome))
 }
 
+pub(crate) enum WaitTarget {
+    ElementVisible {
+        element_id: ElementId,
+        timeout_ms: u32,
+    },
+    ElementEnabled {
+        element_id: ElementId,
+        timeout_ms: u32,
+    },
+    Condition(WaitRequest),
+}
+
+pub(crate) struct RawWaitParams {
+    pub condition: String,
+    pub element_id: Option<String>,
+    pub text: Option<String>,
+    pub pattern: Option<String>,
+    pub idle_ms: Option<u64>,
+    pub timeout_ms: Option<u64>,
+}
+
 fn require_wait_arg<T>(value: Option<T>, field: &str, condition: &str) -> Result<T, BrowserError> {
     value.ok_or_else(|| BrowserError::InvalidArgument {
         message: format!("{field} is required when condition is {condition}"),
     })
 }
 
-async fn handle_page_wait(
-    handle: Option<&BrowserHandle>,
-    arguments: Option<JsonObject>,
-) -> Result<CallToolResult, BrowserError> {
-    let args: PageWaitArgs = parse_args(arguments)?;
-    let tab_id = TabId::parse(&args.tab_id)?;
-    let timeout_ms_u64 = args.timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS);
+pub(crate) fn parse_wait_target(params: RawWaitParams) -> Result<WaitTarget, BrowserError> {
+    let timeout_ms_u64 = params.timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS);
     let timeout_ms = parse_bounded_u32("timeout_ms", timeout_ms_u64, MAX_WAIT_TIMEOUT_MS)?;
-    let handle = require_handle(handle)?;
 
-    let (element_id, outcome) = match args.condition.as_str() {
+    match params.condition.as_str() {
         "element_visible" => {
-            let raw_id = require_wait_arg(args.element_id, "element_id", "element_visible")?;
-            let el_id = ElementId::parse(&raw_id)?;
-            let outcome = handle
-                .wait_element_visible(tab_id, el_id, timeout_ms)
-                .await?;
-            (Some(el_id), outcome)
+            let raw_id = require_wait_arg(params.element_id, "element_id", "element_visible")?;
+            Ok(WaitTarget::ElementVisible {
+                element_id: ElementId::parse(&raw_id)?,
+                timeout_ms,
+            })
         }
         "element_enabled" => {
-            let raw_id = require_wait_arg(args.element_id, "element_id", "element_enabled")?;
-            let el_id = ElementId::parse(&raw_id)?;
-            let outcome = handle
-                .wait_element_enabled(tab_id, el_id, timeout_ms)
-                .await?;
-            (Some(el_id), outcome)
+            let raw_id = require_wait_arg(params.element_id, "element_id", "element_enabled")?;
+            Ok(WaitTarget::ElementEnabled {
+                element_id: ElementId::parse(&raw_id)?,
+                timeout_ms,
+            })
         }
         cond => {
             let condition = match cond {
                 "dom_ready" => BridgeWaitCondition::DomReady,
                 "navigation_complete" => BridgeWaitCondition::NavigationComplete,
                 "text_present" => BridgeWaitCondition::TextPresent {
-                    text: require_wait_arg(args.text, "text", "text_present")?,
+                    text: require_wait_arg(params.text, "text", "text_present")?,
                 },
                 "text_gone" => BridgeWaitCondition::TextGone {
-                    text: require_wait_arg(args.text, "text", "text_gone")?,
+                    text: require_wait_arg(params.text, "text", "text_gone")?,
                 },
                 "url_matches" => BridgeWaitCondition::UrlMatches {
-                    pattern: require_wait_arg(args.pattern, "pattern", "url_matches")?,
+                    pattern: require_wait_arg(params.pattern, "pattern", "url_matches")?,
                 },
                 "network_idle" => {
-                    let idle_u64 = args
+                    let idle_u64 = params
                         .idle_ms
                         .unwrap_or_else(|| u64::from(DEFAULT_NETWORK_IDLE_MS));
                     let idle_ms =
@@ -909,10 +926,57 @@ async fn handle_page_wait(
                 timeout_ms,
             };
             request.validate()?;
-            let outcome = handle.wait(tab_id, request).await?;
-            (None, outcome)
+            Ok(WaitTarget::Condition(request))
         }
-    };
+    }
+}
 
+pub(crate) async fn execute_wait_target(
+    handle: &BrowserHandle,
+    tab_id: TabId,
+    target: WaitTarget,
+) -> Result<(Option<ElementId>, ActionOutcome), BrowserError> {
+    match target {
+        WaitTarget::ElementVisible {
+            element_id,
+            timeout_ms,
+        } => {
+            let outcome = handle
+                .wait_element_visible(tab_id, element_id, timeout_ms)
+                .await?;
+            Ok((Some(element_id), outcome))
+        }
+        WaitTarget::ElementEnabled {
+            element_id,
+            timeout_ms,
+        } => {
+            let outcome = handle
+                .wait_element_enabled(tab_id, element_id, timeout_ms)
+                .await?;
+            Ok((Some(element_id), outcome))
+        }
+        WaitTarget::Condition(request) => {
+            let outcome = handle.wait(tab_id, request).await?;
+            Ok((None, outcome))
+        }
+    }
+}
+
+async fn handle_page_wait(
+    handle: Option<&BrowserHandle>,
+    arguments: Option<JsonObject>,
+) -> Result<CallToolResult, BrowserError> {
+    let args: PageWaitArgs = parse_args(arguments)?;
+    let tab_id = TabId::parse(&args.tab_id)?;
+    let target = parse_wait_target(RawWaitParams {
+        condition: args.condition,
+        element_id: args.element_id,
+        text: args.text,
+        pattern: args.pattern,
+        idle_ms: args.idle_ms,
+        timeout_ms: args.timeout_ms,
+    })?;
+    let handle = require_handle(handle)?;
+    let (element_id, outcome) = execute_wait_target(handle, tab_id, target).await?;
     Ok(action_result(tab_id, element_id, outcome))
 }

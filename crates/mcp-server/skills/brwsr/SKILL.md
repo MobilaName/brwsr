@@ -30,6 +30,7 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
    - Use `page_drag` (`source_element_id`, `expected_revision`, and either `target_element_id` or bounded `delta_x`/`delta_y` in `-4000..=4000`) for drag-and-drop lists, kanban cards, and sliders.
    - Use `page_select_option` (`element_id`, `expected_revision`, and exactly one of `value`, `label`, or `index`) for `<select>` dropdowns and `[role="listbox"]` widgets.
    - Use `page_press_key` (`key`, optional `modifiers: ["Control"|"Alt"|"Shift"|"Meta"]`, optional `element_id`, `expected_revision`) for keyboard navigation, modals (`Escape`), form submission (`Enter`), or command-palette shortcuts (`Meta+k`).
+   - Use `page_act_batch` (`tab_id`, `expected_revision`, `steps` of 1–20 `click`/`hover`/`type`/`press_key`/`select_option`/`scroll`/`wait`/`credential_fill` items, optional `stop_on_navigation` default `true`) to fill multi-field forms or run deterministic sequences in a single round-trip; it aborts immediately on the first error or navigation.
    - Check `warnings` and navigation/DOM-change flags returned by `page_click`, `page_hover`, `page_drag`, `page_type`, `page_press_key`, and `page_select_option`; if the page navigated or the DOM changed, take a fresh `page_snapshot` before the next action.
    - **Stale elements:** Any navigation or DOM replacement invalidates `element_id`s and bumps `document_revision`. If you receive `STALE_ELEMENT` or `ELEMENT_NOT_FOUND`, re-run `page_snapshot` and retry with the new `document_revision` and `element_id`.
 

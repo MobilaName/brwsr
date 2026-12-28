@@ -525,6 +525,177 @@
     }
   },
   {
+    "name": "page_act_batch",
+    "description": "Execute a bounded sequence (1-20 steps) of interaction primitives (click, hover, type, press_key, select_option, scroll, wait, credential_fill) in a single round-trip, aborting on the first failure or navigation.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "Ordered sequence of 1 to 20 interaction steps to execute sequentially.",
+          "items": {
+            "properties": {
+              "action": {
+                "description": "Interaction primitive to execute.",
+                "enum": [
+                  "click",
+                  "hover",
+                  "type",
+                  "press_key",
+                  "select_option",
+                  "scroll",
+                  "wait",
+                  "credential_fill"
+                ],
+                "type": "string"
+              },
+              "amount": {
+                "description": "Bounded scroll distance in pixels (for scroll).",
+                "maximum": 10000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "condition": {
+                "description": "Wait condition (for wait).",
+                "enum": [
+                  "navigation_complete",
+                  "dom_ready",
+                  "element_visible",
+                  "element_enabled",
+                  "text_present",
+                  "text_gone",
+                  "url_matches",
+                  "network_idle"
+                ],
+                "type": "string"
+              },
+              "direction": {
+                "description": "Scroll direction (for scroll).",
+                "enum": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ],
+                "type": "string"
+              },
+              "domain": {
+                "description": "Optional domain override (for credential_fill).",
+                "minLength": 1,
+                "type": "string"
+              },
+              "element_id": {
+                "description": "Target opaque element identifier (required for click, hover, type, select_option, credential_fill, and element_visible/element_enabled waits; optional for press_key).",
+                "minLength": 1,
+                "type": "string"
+              },
+              "entry_id": {
+                "description": "Optional entry_id selector (for credential_fill).",
+                "minLength": 1,
+                "type": "string"
+              },
+              "idle_ms": {
+                "default": 500,
+                "description": "Quiet period in milliseconds with zero in-flight fetch/XHR requests (for network_idle wait).",
+                "maximum": 5000,
+                "minimum": 100,
+                "type": "integer"
+              },
+              "index": {
+                "description": "Zero-based option index to select (for select_option).",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "key": {
+                "description": "Key name or single printable ASCII character (for press_key).",
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "description": "Credential field kind (for credential_fill).",
+                "enum": [
+                  "username",
+                  "password",
+                  "otp"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "description": "Option visible label/text to match (for select_option).",
+                "type": "string"
+              },
+              "modifiers": {
+                "description": "Optional modifier keys held during press_key.",
+                "items": {
+                  "enum": [
+                    "Control",
+                    "Alt",
+                    "Shift",
+                    "Meta"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "pattern": {
+                "description": "URL substring or prefix pattern (for url_matches wait).",
+                "minLength": 1,
+                "type": "string"
+              },
+              "text": {
+                "description": "Text to type (for type) or text to wait for (for text_present/text_gone waits).",
+                "type": "string"
+              },
+              "timeout_ms": {
+                "default": 10000,
+                "description": "Maximum wait timeout in milliseconds (for wait).",
+                "maximum": 30000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "username": {
+                "description": "Optional username selector (for credential_fill).",
+                "minLength": 1,
+                "type": "string"
+              },
+              "value": {
+                "description": "Option value attribute to match (for select_option).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "stop_on_navigation": {
+          "default": true,
+          "description": "Abort remaining steps if a step triggers navigation or changes the document revision.",
+          "type": "boolean"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "expected_revision",
+        "steps"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "page_screenshot",
     "description": "Capture a bounded screenshot of the tab, a specific element, the full scrollable page, or an annotated Set-of-Mark view in png or jpeg format.",
     "inputSchema": {

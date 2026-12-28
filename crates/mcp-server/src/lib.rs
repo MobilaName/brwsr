@@ -5,6 +5,7 @@
 //! commands (never native WebView APIs), map `BrowserError` to structured MCP
 //! error codes, and never log secrets.
 
+mod batch_handler;
 mod credential_handlers;
 mod dialog_handlers;
 mod handlers;

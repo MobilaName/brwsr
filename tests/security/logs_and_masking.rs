@@ -654,3 +654,108 @@ async fn security_page_read_text_never_appears_in_logs() -> Result<(), Box<dyn s
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn security_page_act_batch_typed_text_and_credentials_never_appear_in_logs(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (log_buf, _guard) = capture_workspace_trace_logs();
+    let secret_typed = "batch-typed-secret-value-987654";
+    let secret_pw = "batch-vault-secret-pw-123456";
+
+    let dir = tempdir()?;
+    {
+        let db = persistence::Db::open(dir.path().join(app::lifecycle::DEFAULT_DB_FILENAME))?;
+        let mut settings = db.settings().get()?;
+        settings.mcp_port = None;
+        db.settings().save(&settings)?;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "https://example.com/login".to_owned(),
+        RawSnapshot {
+            url: "https://example.com/login".to_owned(),
+            title: "Login".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_input".to_owned(),
+                role: "textbox".to_owned(),
+                name: Some("Password".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: true,
+                input_type: Some("password".to_owned()),
+                value: None,
+                frame_id: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        },
+    );
+    let runtime = AppRuntime::boot_headless(AppConfig::new(dir.path()), move || {
+        UrlSnapshotMockEngine::new(pages.clone())
+    })
+    .await?;
+    let (mut mcp, _) = McpTestClient::from_manifest_dir(dir.path())?;
+    mcp.initialize().await?;
+
+    let saved = mcp
+        .call_tool(
+            "credential_save",
+            json!({
+                "domain": "example.com",
+                "username": "alice",
+                "password": secret_pw
+            }),
+        )
+        .await?;
+    assert_ne!(saved["result"]["isError"], json!(true));
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com/login" }))
+        .await?;
+    let tab_id_str = opened["result"]["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("tab_id")?;
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id_str }))
+        .await?;
+    let rev = snap["result"]["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("document_revision")?;
+    let el_id = snap["result"]["structuredContent"]["elements"][0]["element_id"]
+        .as_str()
+        .ok_or("element_id")?;
+
+    let batch = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id_str,
+                "expected_revision": rev,
+                "steps": [
+                    { "action": "type", "element_id": el_id, "text": secret_typed },
+                    { "action": "credential_fill", "element_id": el_id, "kind": "password" }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(batch["result"]["isError"], json!(false));
+    let resp_json = serde_json::to_string(&batch)?;
+    assert!(!resp_json.contains(secret_typed));
+    assert!(!resp_json.contains(secret_pw));
+
+    runtime.shutdown().await?;
+
+    let logs = log_buf.contents();
+    assert!(
+        !logs.contains(secret_typed),
+        "logs must never contain page_act_batch typed text"
+    );
+    assert!(
+        !logs.contains(secret_pw),
+        "logs must never contain page_act_batch credential values"
+    );
+    Ok(())
+}

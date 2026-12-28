@@ -414,6 +414,13 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         fn engine_info(&self) -> EngineInfo {
             self.0.engine_info()
         }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
         fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
             let state = self.0.create_tab(initial_url)?;
             self.0
@@ -531,14 +538,6 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
             options: &ScreenshotOptions,
         ) -> Result<ScreenshotData, BrowserError> {
             self.0.capture_screenshot(tab_id, options)
-        }
-
-        fn resize_window(
-            &mut self,
-            width: u32,
-            height: u32,
-        ) -> Result<browser_engine::WindowSize, BrowserError> {
-            self.0.resize_window(width, height)
         }
 
         fn respond_dialog(
@@ -1990,6 +1989,13 @@ async fn page_select_option_validates_criteria_and_revision(
         fn engine_info(&self) -> EngineInfo {
             self.0.engine_info()
         }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
         fn capabilities(&self) -> EngineCapabilities {
             self.0.capabilities()
         }
@@ -2155,13 +2161,6 @@ async fn page_select_option_validates_criteria_and_revision(
         ) -> Result<ScreenshotData, BrowserError> {
             self.0.capture_screenshot(tab_id, options)
         }
-        fn resize_window(
-            &mut self,
-            width: u32,
-            height: u32,
-        ) -> Result<browser_engine::WindowSize, BrowserError> {
-            self.0.resize_window(width, height)
-        }
 
         fn respond_dialog(
             &mut self,
@@ -2281,6 +2280,13 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
     impl BrowserEngine for DragMockEngine {
         fn engine_info(&self) -> EngineInfo {
             self.0.engine_info()
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
         }
         fn capabilities(&self) -> EngineCapabilities {
             self.0.capabilities()
@@ -2453,13 +2459,6 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
             options: &ScreenshotOptions,
         ) -> Result<ScreenshotData, BrowserError> {
             self.0.capture_screenshot(tab_id, options)
-        }
-        fn resize_window(
-            &mut self,
-            width: u32,
-            height: u32,
-        ) -> Result<browser_engine::WindowSize, BrowserError> {
-            self.0.resize_window(width, height)
         }
 
         fn respond_dialog(
@@ -3253,6 +3252,738 @@ async fn page_snapshot_supports_since_revision_diff_and_fallback(
     let fb_body = &fallback["structuredContent"];
     assert_eq!(fb_body["diff_fallback"], json!("revision_unavailable"));
     assert!(fb_body["elements"].is_array());
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_act_batch_executes_all_supported_steps_and_validates_bounds_and_capability(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use credentials::{CredentialService, MemoryStore, SaveCredential, SecretValue};
+    use persistence::Db;
+    use std::sync::Arc;
+
+    struct BatchMockEngine(MockEngine);
+    impl BrowserEngine for BatchMockEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            self.0.capabilities()
+        }
+        fn engine_info(&self) -> EngineInfo {
+            self.0.engine_info()
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.0.create_tab(initial_url)?;
+            self.0.set_tab_snapshot(
+                state.tab_id,
+                RawSnapshot {
+                    url: state.url.clone(),
+                    title: "Login".to_owned(),
+                    elements: vec![
+                        RawBridgeElement {
+                            bridge_id: "b_user".to_owned(),
+                            role: "textbox".to_owned(),
+                            name: Some("Username".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: Some("text".to_owned()),
+                            value: None,
+                            frame_id: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_pass".to_owned(),
+                            role: "textbox".to_owned(),
+                            name: Some("Password".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: true,
+                            input_type: Some("password".to_owned()),
+                            value: None,
+                            frame_id: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_country".to_owned(),
+                            role: "combobox".to_owned(),
+                            name: Some("Country".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: None,
+                            value: None,
+                            frame_id: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_submit".to_owned(),
+                            role: "button".to_owned(),
+                            name: Some("Sign in".to_owned()),
+                            text: Some("Sign in".to_owned()),
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: None,
+                            value: None,
+                            frame_id: None,
+                        },
+                    ],
+                    truncated: false,
+                    warnings: Vec::new(),
+                },
+            )?;
+            self.0.tab_state(state.tab_id)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.0.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.0.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.0.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.0.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.0.capture_snapshot(tab_id, options)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.0.read_page(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.0.capture_screenshot(tab_id, options)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.0.respond_dialog(tab_id, response)
+        }
+    }
+
+    let (handle, actor) = EngineActor::spawn_thread(16, || BatchMockEngine(MockEngine::new()))?;
+    let db = Db::open_in_memory()?;
+    let store = Arc::new(MemoryStore::default());
+    let creds = Arc::new(CredentialService::new(db, store));
+    let _entry_id = creds.save(SaveCredential {
+        domain: "example.com".to_owned(),
+        allowed_domains: Vec::new(),
+        username: Some("alice".to_owned()),
+        label: Some("Example".to_owned()),
+        password: Some(SecretValue::new("batch-secret-pw-999".to_owned())),
+        generate_password: false,
+        totp_secret: None,
+    })?;
+
+    let mut cfg = McpServerConfig::new(TEST_TOKEN);
+    cfg.credentials = Some(creds);
+    let server = McpServerHandle::bind_with_browser(cfg, handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let open = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com/login" }))
+        .await?;
+    let tab_id = open["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing document_revision")?;
+    let elements = snap["structuredContent"]["elements"]
+        .as_array()
+        .ok_or("missing elements")?;
+    let user_el = elements[0]["element_id"]
+        .as_str()
+        .ok_or("user_el")?
+        .to_owned();
+    let pass_el = elements[1]["element_id"]
+        .as_str()
+        .ok_or("pass_el")?
+        .to_owned();
+    let select_el = elements[2]["element_id"]
+        .as_str()
+        .ok_or("select_el")?
+        .to_owned();
+    let submit_el = elements[3]["element_id"]
+        .as_str()
+        .ok_or("submit_el")?
+        .to_owned();
+
+    // 1. Bounds validation: 0 steps -> INVALID_ARGUMENT
+    let empty_err = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({ "tab_id": tab_id, "expected_revision": rev, "steps": [] }),
+        )
+        .await?;
+    assert_eq!(empty_err["isError"], true);
+    assert_eq!(empty_err["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // 2. Bounds validation: 21 steps -> INVALID_ARGUMENT
+    let too_many: Vec<Value> = (0..21)
+        .map(|_| json!({ "action": "click", "element_id": submit_el }))
+        .collect();
+    let over_err = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({ "tab_id": tab_id, "expected_revision": rev, "steps": too_many }),
+        )
+        .await?;
+    assert_eq!(over_err["isError"], true);
+    assert_eq!(over_err["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // 3. Full success across all 8 primitive types
+    let batch = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev,
+                "steps": [
+                    { "action": "hover", "element_id": user_el },
+                    { "action": "type", "element_id": user_el, "text": "alice-typed-text" },
+                    { "action": "credential_fill", "element_id": pass_el, "kind": "password" },
+                    { "action": "select_option", "element_id": select_el, "value": "us" },
+                    { "action": "scroll", "direction": "down", "amount": 200 },
+                    { "action": "press_key", "key": "Tab" },
+                    { "action": "wait", "condition": "dom_ready", "timeout_ms": 1000 },
+                    { "action": "click", "element_id": submit_el }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(batch["isError"], false);
+    let body = &batch["structuredContent"];
+    assert_eq!(body["completed_steps"], 8);
+    assert_eq!(body["total_steps"], 8);
+    assert_eq!(body["final_revision"], rev);
+    assert_eq!(body["stopped_reason"], json!(null));
+    let step_results = body["step_results"]
+        .as_array()
+        .ok_or("step_results array")?;
+    assert_eq!(step_results.len(), 8);
+    for (idx, step) in step_results.iter().enumerate() {
+        assert_eq!(step["index"], idx);
+        assert_eq!(step["performed"], true);
+    }
+    let serialized = serde_json::to_string(&batch)?;
+    assert!(!serialized.contains("alice-typed-text"));
+    assert!(!serialized.contains("batch-secret-pw-999"));
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+
+    // 4. Capability gating: without Capability::Input -> UNSUPPORTED_CAPABILITY
+    let caps_no_input = EngineCapabilities::declare([Capability::Tabs, Capability::State]);
+    let (no_input_handle, no_input_actor) =
+        EngineActor::spawn_thread(16, move || MockEngine::with_capabilities(caps_no_input))?;
+    let no_input_server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), no_input_handle)
+            .await?;
+    let mut no_input_mcp = McpTestClient::connect(&no_input_server).await?;
+    let open2 = no_input_mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com" }))
+        .await?;
+    let tab2 = open2["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("tab2")?;
+    let unsup = no_input_mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab2,
+                "expected_revision": 1,
+                "steps": [{ "action": "scroll", "direction": "down", "amount": 100 }]
+            }),
+        )
+        .await?;
+    assert_eq!(unsup["isError"], true);
+    assert_eq!(unsup["structuredContent"]["code"], "UNSUPPORTED_CAPABILITY");
+
+    no_input_server.shutdown().await;
+    drop(no_input_mcp);
+    no_input_actor.join().ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_act_batch_aborts_mid_batch_on_error_and_stops_on_navigation(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::{Arc, Mutex};
+
+    struct NavMockEngine {
+        inner: MockEngine,
+        actions_log: Arc<Mutex<Vec<String>>>,
+        navigate_on_click_bridge_id: String,
+    }
+
+    impl BrowserEngine for NavMockEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> EngineInfo {
+            self.inner.engine_info()
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.inner.create_tab(initial_url)?;
+            self.inner.set_tab_snapshot(
+                state.tab_id,
+                RawSnapshot {
+                    url: state.url.clone(),
+                    title: "Page".to_owned(),
+                    elements: vec![
+                        RawBridgeElement {
+                            bridge_id: "b_input".to_owned(),
+                            role: "textbox".to_owned(),
+                            name: Some("Query".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: Some("text".to_owned()),
+                            value: None,
+                            frame_id: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_nav_btn".to_owned(),
+                            role: "button".to_owned(),
+                            name: Some("Go".to_owned()),
+                            text: Some("Go".to_owned()),
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: None,
+                            value: None,
+                            frame_id: None,
+                        },
+                    ],
+                    truncated: false,
+                    warnings: Vec::new(),
+                },
+            )?;
+            self.inner.tab_state(state.tab_id)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            if let Ok(mut log) = self.actions_log.lock() {
+                log.push(format!("click:{element_id}"));
+            }
+            if element_id == self.navigate_on_click_bridge_id {
+                let _ = self.inner.navigate(tab_id, "https://example.com/next")?;
+                return Ok(ActionOutcome {
+                    performed: true,
+                    navigation_observed: true,
+                    dom_changed: true,
+                });
+            }
+            self.inner.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            if let Ok(mut log) = self.actions_log.lock() {
+                log.push(format!("hover:{element_id}"));
+            }
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            if let Ok(mut log) = self.actions_log.lock() {
+                log.push("type".to_owned());
+            }
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            if let Ok(mut log) = self.actions_log.lock() {
+                log.push("press_key".to_owned());
+            }
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            if let Ok(mut log) = self.actions_log.lock() {
+                log.push("scroll".to_owned());
+            }
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            if let Ok(mut log) = self.actions_log.lock() {
+                log.push("wait".to_owned());
+            }
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
+    }
+
+    let actions_log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_engine = Arc::clone(&actions_log);
+    let (handle, actor) = EngineActor::spawn_thread(16, move || NavMockEngine {
+        inner: MockEngine::new(),
+        actions_log: log_for_engine,
+        navigate_on_click_bridge_id: "b_nav_btn".to_owned(),
+    })?;
+
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let open = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com" }))
+        .await?;
+    let tab_id = open["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("rev")?;
+    let elements = snap["structuredContent"]["elements"]
+        .as_array()
+        .ok_or("elements")?;
+    let input_el = elements[0]["element_id"]
+        .as_str()
+        .ok_or("input_el")?
+        .to_owned();
+    let nav_btn_el = elements[1]["element_id"]
+        .as_str()
+        .ok_or("nav_btn_el")?
+        .to_owned();
+
+    // 1. Mid-batch failure at step 1 (unknown element_id) -> step 2 must not run
+    actions_log.lock().map_err(|_| "poisoned")?.clear();
+    let fail_res = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev,
+                "steps": [
+                    { "action": "type", "element_id": input_el, "text": "hello" },
+                    { "action": "click", "element_id": "el_0000000000000000" },
+                    { "action": "scroll", "direction": "down", "amount": 100 }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(fail_res["isError"], true);
+    let fail_body = &fail_res["structuredContent"];
+    assert_eq!(fail_body["code"], "ELEMENT_NOT_FOUND");
+    assert_eq!(fail_body["completed_steps"], 1);
+    assert_eq!(fail_body["total_steps"], 3);
+    assert_eq!(fail_body["failed_step_index"], 1);
+    assert_eq!(fail_body["stopped_reason"], "error");
+    assert_eq!(fail_body["final_revision"], rev);
+    let fail_steps = fail_body["step_results"].as_array().ok_or("fail_steps")?;
+    assert_eq!(fail_steps.len(), 2);
+    assert_eq!(fail_steps[0]["performed"], true);
+    assert_eq!(fail_steps[1]["performed"], false);
+    assert_eq!(fail_steps[1]["error_code"], "ELEMENT_NOT_FOUND");
+    assert_eq!(
+        *actions_log.lock().map_err(|_| "poisoned")?,
+        vec!["type".to_owned()]
+    );
+
+    // 2. stop_on_navigation (default true): step 1 triggers navigation, step 2 must not run
+    actions_log.lock().map_err(|_| "poisoned")?.clear();
+    let nav_stop = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev,
+                "steps": [
+                    { "action": "type", "element_id": input_el, "text": "search" },
+                    { "action": "click", "element_id": nav_btn_el },
+                    { "action": "scroll", "direction": "down", "amount": 100 }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(nav_stop["isError"], false);
+    let nav_body = &nav_stop["structuredContent"];
+    assert_eq!(nav_body["completed_steps"], 2);
+    assert_eq!(nav_body["total_steps"], 3);
+    assert_eq!(nav_body["stopped_reason"], "navigation");
+    assert!(
+        nav_body["final_revision"]
+            .as_u64()
+            .ok_or("final_revision")?
+            > rev
+    );
+    assert_eq!(
+        nav_body["step_results"]
+            .as_array()
+            .ok_or("step_results")?
+            .len(),
+        2
+    );
+    assert_eq!(
+        *actions_log.lock().map_err(|_| "poisoned")?,
+        vec!["type".to_owned(), "click:b_nav_btn".to_owned()]
+    );
+
+    // 3. stop_on_navigation: false -> continues after navigation step
+    let snap2 = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev2 = snap2["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("rev2")?;
+    let nav_btn_el2 = snap2["structuredContent"]["elements"][1]["element_id"]
+        .as_str()
+        .ok_or("nav_btn_el2")?
+        .to_owned();
+    actions_log.lock().map_err(|_| "poisoned")?.clear();
+    let nav_continue = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev2,
+                "stop_on_navigation": false,
+                "steps": [
+                    { "action": "click", "element_id": nav_btn_el2 },
+                    { "action": "wait", "condition": "navigation_complete", "timeout_ms": 1000 }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(nav_continue["isError"], false);
+    let cont_body = &nav_continue["structuredContent"];
+    assert_eq!(cont_body["completed_steps"], 2);
+    assert_eq!(cont_body["total_steps"], 2);
+    assert_eq!(cont_body["stopped_reason"], json!(null));
+    assert_eq!(
+        *actions_log.lock().map_err(|_| "poisoned")?,
+        vec!["click:b_nav_btn".to_owned(), "wait".to_owned()]
+    );
 
     server.shutdown().await;
     drop(mcp);
