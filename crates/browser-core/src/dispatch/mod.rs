@@ -6,6 +6,7 @@
 //! by both channel capacity (overflow returns [`browser_domain::BrowserError::ResourceLimit`])
 //! and an explicit timeout (elapsed wait returns [`browser_domain::BrowserError::Timeout`]).
 
+mod actions;
 mod actor;
 mod handle;
 mod read;

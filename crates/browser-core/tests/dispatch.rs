@@ -1909,3 +1909,38 @@ async fn capture_snapshot_since_isolates_scoped_and_filtered_snapshots_from_full
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");
 }
+
+#[tokio::test]
+async fn ensure_tab_revision_validates_current_revision_and_rejects_stale_or_missing() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_actor = Arc::clone(&log);
+    let (handle, actor_thread) =
+        EngineActor::spawn_thread(16, move || SpyMockEngine::new(log_for_actor))
+            .expect("valid actor");
+
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+
+    handle
+        .ensure_tab_revision(tab.tab_id, tab.revision)
+        .await
+        .expect("matching revision should succeed");
+
+    let stale_err = handle
+        .ensure_tab_revision(tab.tab_id, tab.revision.next())
+        .await
+        .expect_err("mismatched revision should fail");
+    assert_eq!(stale_err.error_code(), "STALE_ELEMENT");
+
+    let missing_tab = TabId::generate(&mut browser_domain::DeterministicRandom::new(99));
+    let not_found_err = handle
+        .ensure_tab_revision(missing_tab, tab.revision)
+        .await
+        .expect_err("unknown tab should fail");
+    assert_eq!(not_found_err.error_code(), "TAB_NOT_FOUND");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
