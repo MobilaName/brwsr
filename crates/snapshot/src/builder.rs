@@ -58,6 +58,20 @@ impl SnapshotBuilder {
         registry: &mut ElementRegistry,
         rng: &mut dyn RandomSource,
     ) -> Result<Snapshot, BrowserError> {
+        self.build_with_baseline(tab_id, revision, raw, registry, rng, None)
+    }
+
+    /// Like [`Self::build`], but preserves `ElementId`s for semantically
+    /// unchanged elements from `baseline` when `baseline.document_revision == revision`.
+    pub fn build_with_baseline(
+        &self,
+        tab_id: TabId,
+        revision: DocumentRevision,
+        raw: RawSnapshot,
+        registry: &mut ElementRegistry,
+        rng: &mut dyn RandomSource,
+        baseline: Option<&Snapshot>,
+    ) -> Result<Snapshot, BrowserError> {
         registry.begin_snapshot(tab_id, revision)?;
 
         let mut truncated = raw.truncated;
@@ -72,6 +86,9 @@ impl SnapshotBuilder {
         let mut total_chars: usize = 0;
         let mut total_bytes: usize = 0;
         let mut elements = Vec::with_capacity(raw.elements.len().min(self.limits.max_elements));
+        let same_rev_base = baseline.filter(|b| b.document_revision == revision);
+        let mut base_matched =
+            same_rev_base.map_or_else(Vec::new, |b| vec![false; b.elements.len()]);
 
         let title = normalize_title(&raw.title, self.limits.max_text_chars, &mut truncated);
 
@@ -103,13 +120,26 @@ impl SnapshotBuilder {
                 break;
             }
 
-            let element_id = registry.register_in_frame(
-                tab_id,
-                revision,
-                raw_el.bridge_id,
-                raw_el.frame_id,
-                rng,
-            )?;
+            let element_id =
+                match find_matching_baseline(same_rev_base, &mut base_matched, &prepared) {
+                    Some(preserved_id) => {
+                        registry.reregister_preserved(
+                            tab_id,
+                            revision,
+                            preserved_id,
+                            raw_el.bridge_id,
+                            raw_el.frame_id,
+                        )?;
+                        preserved_id
+                    }
+                    None => registry.register_in_frame(
+                        tab_id,
+                        revision,
+                        raw_el.bridge_id,
+                        raw_el.frame_id,
+                        rng,
+                    )?,
+                };
             let element = prepared.into_element(element_id);
 
             total_chars = total_chars.saturating_add(el_chars);
@@ -125,6 +155,7 @@ impl SnapshotBuilder {
             elements,
             truncated,
             warnings,
+            diff_fallback: None,
         })
     }
 }
@@ -164,6 +195,28 @@ impl PreparedElement {
         element.value = self.value;
         element
     }
+}
+
+fn find_matching_baseline(
+    baseline: Option<&Snapshot>,
+    matched: &mut [bool],
+    prepared: &PreparedElement,
+) -> Option<browser_domain::ElementId> {
+    let base = baseline?;
+    let bi = base.elements.iter().enumerate().position(|(i, b)| {
+        !matched[i]
+            && b.role == prepared.role
+            && b.name == prepared.name
+            && b.text == prepared.text
+            && b.visible == prepared.visible
+            && b.enabled == prepared.enabled
+            && b.checked == prepared.checked
+            && b.selected == prepared.selected
+            && b.sensitive == prepared.sensitive
+            && b.value == prepared.value
+    })?;
+    matched[bi] = true;
+    Some(base.elements[bi].element_id)
 }
 
 fn prepare_element(raw: &RawBridgeElement, max_text_chars: usize) -> PreparedElement {

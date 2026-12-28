@@ -181,6 +181,41 @@ impl ElementRegistry {
         Ok(element_id)
     }
 
+    /// Re-activates a previously issued `element_id` for `(tab_id, revision)`
+    /// with its latest `bridge_id` and `frame_id` so unchanged elements remain
+    /// valid across incremental diff snapshots.
+    pub fn reregister_preserved(
+        &mut self,
+        tab_id: TabId,
+        revision: DocumentRevision,
+        element_id: ElementId,
+        bridge_id: impl Into<String>,
+        frame_id: Option<impl Into<String>>,
+    ) -> Result<(), BrowserError> {
+        let tab = self
+            .tabs
+            .entry(tab_id)
+            .or_insert_with(|| TabRegistry::new(revision));
+        if revision != tab.current_revision {
+            return Err(BrowserError::InvalidArgument {
+                message: format!(
+                    "cannot preserve element for revision {} (current {})",
+                    revision.value(),
+                    tab.current_revision.value()
+                ),
+            });
+        }
+        tab.stale_set.remove(&element_id);
+        tab.active.insert(
+            element_id,
+            RegisteredElement {
+                bridge_id: bridge_id.into(),
+                frame_id: frame_id.map(Into::into),
+            },
+        );
+        Ok(())
+    }
+
     fn resolve_entry(
         &self,
         tab_id: TabId,

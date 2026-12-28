@@ -232,6 +232,47 @@ pub struct Snapshot {
     pub truncated: bool,
     /// Non-fatal problems the builder wants the agent to see.
     pub warnings: Vec<String>,
+    /// Present when `since_revision` was requested but unavailable in cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_fallback: Option<String>,
+}
+
+/// Incremental delta returned by `page_snapshot` when `since_revision` hits cache.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SnapshotDiff {
+    /// Tab the snapshot was taken from.
+    pub tab_id: TabId,
+    /// The tab's current URL.
+    pub url: String,
+    /// The document title, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Always `true` for incremental diff responses.
+    pub diff_mode: bool,
+    /// Cached revision this diff was computed against.
+    pub base_revision: DocumentRevision,
+    /// Current revision of the document.
+    pub document_revision: DocumentRevision,
+    /// Elements added since `base_revision`.
+    pub added: Vec<SnapshotElement>,
+    /// Elements whose attributes/state changed since `base_revision`.
+    pub changed: Vec<SnapshotElement>,
+    /// Opaque IDs of elements from `base_revision` that are no longer present.
+    pub removed: Vec<ElementId>,
+    /// Whether elements or text were dropped by limits.
+    pub truncated: bool,
+    /// Non-fatal problems the builder wants the agent to see.
+    pub warnings: Vec<String>,
+}
+
+/// Result of `page_snapshot`: either a full [`Snapshot`] or an incremental [`SnapshotDiff`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SnapshotOutcome {
+    /// Incremental diff against a cached baseline snapshot.
+    Diff(SnapshotDiff),
+    /// Full snapshot (default or fallback when `since_revision` is unavailable).
+    Full(Snapshot),
 }
 
 #[cfg(test)]
@@ -389,6 +430,7 @@ mod tests {
             elements: vec![spec_element()],
             truncated: false,
             warnings: Vec::new(),
+            diff_fallback: None,
         };
 
         let value: serde_json::Value = serde_json::to_value(&snapshot).expect("snapshot value");
@@ -432,6 +474,7 @@ mod tests {
             elements: vec![spec_element()],
             truncated: true,
             warnings: vec!["max text chars exceeded".to_owned()],
+            diff_fallback: None,
         };
 
         let json = serde_json::to_string(&snapshot).expect("snapshot json");
