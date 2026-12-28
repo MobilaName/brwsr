@@ -90,12 +90,42 @@ pub enum ScreenshotFormat {
 }
 
 /// Options controlling screenshot capture and bounds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct ScreenshotOptions {
     /// Desired image format.
     pub format: ScreenshotFormat,
     /// Size and dimension bounds to enforce.
     pub limits: ScreenshotLimits,
+    /// Optional bridge-local element identifier to crop the screenshot to.
+    pub element_id: Option<String>,
+    /// Expected document revision when `element_id` is set.
+    pub expected_revision: Option<DocumentRevision>,
+    /// Capture the full scrollable page instead of only the current viewport.
+    pub full_page: bool,
+}
+
+impl ScreenshotOptions {
+    /// Validates mutual exclusion and required revision invariants.
+    pub fn validate(&self) -> Result<(), BrowserError> {
+        if self.element_id.is_some() && self.full_page {
+            return Err(BrowserError::InvalidArgument {
+                message: "element_id and full_page are mutually exclusive".to_owned(),
+            });
+        }
+        if let Some(element_id) = &self.element_id {
+            if element_id.trim().is_empty() {
+                return Err(BrowserError::InvalidArgument {
+                    message: "element_id must not be empty".to_owned(),
+                });
+            }
+            if self.expected_revision.is_none() {
+                return Err(BrowserError::InvalidArgument {
+                    message: "expected_revision is required when element_id is provided".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Encoded screenshot image returned by the engine.
@@ -109,4 +139,8 @@ pub struct ScreenshotData {
     pub width: u32,
     /// Image height in pixels.
     pub height: u32,
+    /// Whether the screenshot was truncated to stay within [`ScreenshotLimits`].
+    pub truncated: bool,
+    /// Non-fatal warnings (e.g. full-page height clamped to `max_dimension`).
+    pub warnings: Vec<String>,
 }

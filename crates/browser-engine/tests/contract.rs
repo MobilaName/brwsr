@@ -95,6 +95,7 @@ fn mock_engine_returns_configured_snapshot_and_enforces_screenshot_limits() {
             &ScreenshotOptions {
                 format: ScreenshotFormat::Png,
                 limits: tiny,
+                ..Default::default()
             },
         )
         .unwrap_err();
@@ -393,4 +394,177 @@ fn mock_engine_evaluates_extended_wait_conditions_and_timeouts() {
             .unwrap_err();
         assert_eq!(err.error_code(), "TIMEOUT");
     }
+}
+
+#[test]
+fn screenshot_options_validation_enforces_mutual_exclusion_and_revision() {
+    use browser_engine::ScreenshotOptions;
+
+    // Default is valid.
+    ScreenshotOptions::default().validate().unwrap();
+
+    // full_page alone is valid.
+    ScreenshotOptions {
+        full_page: true,
+        ..Default::default()
+    }
+    .validate()
+    .unwrap();
+
+    // element_id + expected_revision is valid.
+    ScreenshotOptions {
+        element_id: Some("b_1".to_owned()),
+        expected_revision: Some(DocumentRevision::first()),
+        ..Default::default()
+    }
+    .validate()
+    .unwrap();
+
+    // element_id + full_page: true -> INVALID_ARGUMENT.
+    let err = ScreenshotOptions {
+        element_id: Some("b_1".to_owned()),
+        expected_revision: Some(DocumentRevision::first()),
+        full_page: true,
+        ..Default::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // element_id without expected_revision -> INVALID_ARGUMENT.
+    let err = ScreenshotOptions {
+        element_id: Some("b_1".to_owned()),
+        expected_revision: None,
+        ..Default::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // empty element_id -> INVALID_ARGUMENT.
+    let err = ScreenshotOptions {
+        element_id: Some("   ".to_owned()),
+        expected_revision: Some(DocumentRevision::first()),
+        ..Default::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+}
+
+#[test]
+fn image_ops_clamp_crop_stitch_and_plan_full_page() {
+    use browser_engine::image_ops::{
+        clamp_element_rect_to_pixels, compute_full_page_plan, crop_rgba, stitch_rgba_vertical,
+        PixelRect,
+    };
+    use page_bridge::{ElementRect, ScreenshotMetrics};
+
+    // 1. Clamp & scale element rect (2x DPR: 100x50 CSS -> 200x100 px)
+    let clamped = clamp_element_rect_to_pixels(
+        ElementRect {
+            x: -10.0,
+            y: 10.0,
+            width: 60.0,
+            height: 50.0,
+        },
+        100.0,
+        50.0,
+        200,
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        clamped,
+        PixelRect {
+            x: 0,
+            y: 20,
+            width: 100,
+            height: 80,
+        }
+    );
+
+    // Zero area after clamping -> INVALID_ARGUMENT
+    let err = clamp_element_rect_to_pixels(
+        ElementRect {
+            x: 120.0,
+            y: 10.0,
+            width: 30.0,
+            height: 20.0,
+        },
+        100.0,
+        50.0,
+        200,
+        100,
+    )
+    .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // 2. Crop 4x4 RGBA image to 2x2 at (1, 1)
+    let mut src = vec![0u8; 4 * 4 * 4];
+    for y in 0..4u32 {
+        for x in 0..4u32 {
+            let idx = ((y * 4 + x) * 4) as usize;
+            src[idx] = x as u8;
+            src[idx + 1] = y as u8;
+            src[idx + 2] = 0xAA;
+            src[idx + 3] = 0xFF;
+        }
+    }
+    let cropped = crop_rgba(
+        &src,
+        4,
+        4,
+        PixelRect {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        },
+    )
+    .unwrap();
+    assert_eq!(cropped.len(), 2 * 2 * 4);
+    // Top-left of crop is (1, 1)
+    assert_eq!(&cropped[0..4], &[1, 1, 0xAA, 0xFF]);
+    // Bottom-right of crop is (2, 2)
+    assert_eq!(&cropped[12..16], &[2, 2, 0xAA, 0xFF]);
+
+    // 3. Stitch two 2x2 slices vertically into 2x3 (overlapping/truncated bottom)
+    let slice1 = vec![1u8; 2 * 2 * 4];
+    let slice2 = vec![2u8; 2 * 2 * 4];
+    let stitched = stitch_rgba_vertical(&[(slice1, 2, 2, 0), (slice2, 2, 2, 1)], 2, 3).unwrap();
+    assert_eq!(stitched.len(), 2 * 3 * 4);
+    assert_eq!(stitched[0], 1);
+    assert_eq!(stitched[2 * 4], 2);
+
+    // 4. Full-page plan: normal & truncated & resource limit
+    let metrics = ScreenshotMetrics {
+        viewport_width: 100.0,
+        viewport_height: 100.0,
+        scroll_width: 100.0,
+        scroll_height: 250.0,
+        scroll_x: 0.0,
+        scroll_y: 0.0,
+        device_pixel_ratio: 1.0,
+        element_rect: None,
+    };
+    let limits = ScreenshotLimits::new(1024 * 1024, 500).unwrap();
+    let plan = compute_full_page_plan(&metrics, 100, 100, &limits).unwrap();
+    assert!(!plan.truncated);
+    assert!(plan.warnings.is_empty());
+    assert_eq!(plan.target_pixel_height, 250);
+    assert_eq!(plan.scroll_offsets_css, vec![0.0, 100.0, 150.0]);
+
+    // Truncated at max_dimension = 200
+    let tight_limits = ScreenshotLimits::new(1024 * 1024, 200).unwrap();
+    let trunc_plan = compute_full_page_plan(&metrics, 100, 100, &tight_limits).unwrap();
+    assert!(trunc_plan.truncated);
+    assert!(!trunc_plan.warnings.is_empty());
+    assert_eq!(trunc_plan.target_pixel_height, 200);
+    assert_eq!(trunc_plan.scroll_offsets_css, vec![0.0, 100.0]);
+
+    // Single viewport exceeds max_dimension -> RESOURCE_LIMIT
+    let tiny_limits = ScreenshotLimits::new(1024 * 1024, 50).unwrap();
+    let err = compute_full_page_plan(&metrics, 100, 100, &tiny_limits).unwrap_err();
+    assert_eq!(err.error_code(), "RESOURCE_LIMIT");
 }

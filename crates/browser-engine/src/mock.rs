@@ -400,6 +400,24 @@ impl BrowserEngine for MockEngine {
                 navigation_observed: false,
                 dom_changed: false,
             }),
+            BridgeOp::ScreenshotMetrics(req) => {
+                let element_rect = req.element_id.as_ref().map(|_| page_bridge::ElementRect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 100.0,
+                    height: 50.0,
+                });
+                BridgeResult::ScreenshotMetrics(page_bridge::ScreenshotMetrics {
+                    viewport_width: f64::from(self.window_size.width),
+                    viewport_height: f64::from(self.window_size.height),
+                    scroll_width: f64::from(self.window_size.width),
+                    scroll_height: f64::from(self.window_size.height) * 2.0,
+                    scroll_x: 0.0,
+                    scroll_y: 0.0,
+                    device_pixel_ratio: 1.0,
+                    element_rect,
+                })
+            }
         };
         Ok(BridgeResponse {
             request_id: request.request_id.clone(),
@@ -549,7 +567,13 @@ impl BrowserEngine for MockEngine {
         options: &ScreenshotOptions,
     ) -> Result<ScreenshotData, BrowserError> {
         self.require(Capability::Screenshot)?;
-        let _ = self.tab(tab_id)?;
+        options.validate()?;
+        let tab = self.tab(tab_id)?;
+        if let Some(expected) = options.expected_revision {
+            if tab.revision != expected {
+                return Err(BrowserError::NavigationInProgress { tab_id });
+            }
+        }
         let bytes = match options.format {
             ScreenshotFormat::Png => MOCK_PNG_1X1.to_vec(),
             ScreenshotFormat::Jpeg => MOCK_JPEG_1X1.to_vec(),
@@ -568,6 +592,8 @@ impl BrowserEngine for MockEngine {
             bytes,
             width: 1,
             height: 1,
+            truncated: false,
+            warnings: Vec::new(),
         })
     }
 
