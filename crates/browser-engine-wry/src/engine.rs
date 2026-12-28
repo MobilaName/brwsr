@@ -410,7 +410,7 @@ impl BrowserEngine for WryEngine {
     ) -> Result<ScreenshotData, BrowserError> {
         self.require(Capability::Screenshot)?;
         options.validate()?;
-        if options.element_id.is_some() || options.full_page {
+        if options.element_id.is_some() || options.full_page || options.annotate {
             self.require(Capability::BridgeScript)?;
         }
         let options = options.clone();

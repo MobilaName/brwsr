@@ -11,6 +11,7 @@ mod handlers;
 pub mod manifest;
 mod middleware;
 pub mod registry;
+mod screenshot_handler;
 mod skills;
 mod transcription_handlers;
 

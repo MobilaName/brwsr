@@ -986,6 +986,58 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         "INVALID_ARGUMENT"
     );
 
+    // 6c. page_screenshot with annotate: true returns image + annotation metadata matching snapshot
+    let shot_annotated = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({ "tab_id": tab_id, "annotate": true }),
+        )
+        .await?;
+    assert_eq!(shot_annotated["isError"], false);
+    assert_eq!(shot_annotated["content"][0]["type"], "image");
+    assert_eq!(shot_annotated["content"][1]["type"], "text");
+    let meta: Value = serde_json::from_str(
+        shot_annotated["content"][1]["text"]
+            .as_str()
+            .ok_or("annotation metadata text")?,
+    )?;
+    assert_eq!(meta["document_revision"], rev);
+    let annotations = meta["annotations"].as_array().ok_or("annotations array")?;
+    assert!(!annotations.is_empty());
+    assert!(
+        annotations.iter().any(|a| a["element_id"] == btn_el),
+        "expected btn_el {btn_el} in annotations: {annotations:?}"
+    );
+
+    let shot_annotate_full = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({ "tab_id": tab_id, "annotate": true, "full_page": true }),
+        )
+        .await?;
+    assert_eq!(shot_annotate_full["isError"], true);
+    assert_eq!(
+        shot_annotate_full["structuredContent"]["code"],
+        "INVALID_ARGUMENT"
+    );
+
+    let shot_annotate_el = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({
+                "tab_id": tab_id,
+                "annotate": true,
+                "element_id": btn_el,
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(shot_annotate_el["isError"], true);
+    assert_eq!(
+        shot_annotate_el["structuredContent"]["code"],
+        "INVALID_ARGUMENT"
+    );
+
     // 7. Navigation invalidates element IDs -> STALE_ELEMENT on click & type
     let _ = mcp
         .call_tool(

@@ -610,6 +610,38 @@ mod macos_tests {
             assert!(full_shot.bytes.starts_with(b"\x89PNG"));
             assert!(full_shot.width > 0 && full_shot.height >= vp_shot.height);
 
+            // Annotated Set-of-Mark screenshot on page1 must return a valid PNG,
+            // document_revision, and annotations matching snapshot element_ids
+            // without mutating the page DOM.
+            let annotated_shot = handle
+                .capture_screenshot(
+                    tab.tab_id,
+                    None,
+                    None,
+                    browser_engine::ScreenshotOptions {
+                        annotate: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("annotated screenshot");
+            assert!(annotated_shot.bytes.starts_with(b"\x89PNG"));
+            assert_eq!(annotated_shot.width, vp_shot.width);
+            assert_eq!(annotated_shot.height, vp_shot.height);
+            assert_eq!(
+                annotated_shot.document_revision,
+                Some(snap1.document_revision)
+            );
+            assert!(
+                annotated_shot
+                    .annotations
+                    .iter()
+                    .any(|a| a.element_id == submit_btn.element_id.to_string()),
+                "expected Submit button element_id {} in annotations: {:?}",
+                submit_btn.element_id,
+                annotated_shot.annotations
+            );
+
             let pw_field = snap1
                 .elements
                 .iter()
@@ -626,6 +658,29 @@ mod macos_tests {
                 .await
                 .expect("resolve_element at current revision");
             assert!(!resolved.is_empty());
+
+            // Verify DOM was left untouched (no overlay elements injected).
+            let snap_after_annotate = handle
+                .capture_snapshot(
+                    tab.tab_id,
+                    None,
+                    None,
+                    &SnapshotRequest {
+                        include_non_interactive: true,
+                        max_elements: 100,
+                        max_text_len: 500,
+                        max_depth: 16,
+                        root_element_id: None,
+                        viewport_only: false,
+                    },
+                )
+                .await
+                .expect("snapshot after annotate");
+            assert_eq!(
+                snap_after_annotate.document_revision,
+                snap1.document_revision
+            );
+            assert_eq!(snap_after_annotate.elements.len(), snap1.elements.len());
 
             let nav = handle
                 .navigate(tab.tab_id, &page2_url)

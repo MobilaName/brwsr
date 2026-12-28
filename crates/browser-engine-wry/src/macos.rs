@@ -291,6 +291,8 @@ fn encode_bitmap_rep(
         height,
         truncated,
         warnings,
+        document_revision: options.expected_revision,
+        annotations: Vec::new(),
     })
 }
 

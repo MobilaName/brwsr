@@ -571,6 +571,9 @@ pub struct ScreenshotMetricsRequest {
     /// Optional bridge-local element identifier to look up its viewport bounding rect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element_id: Option<String>,
+    /// Optional bridge-local element identifiers to look up viewport bounding rects for Set-of-Mark annotation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotate_element_ids: Vec<String>,
 }
 
 /// Viewport bounding rectangle in CSS pixels.
@@ -585,6 +588,16 @@ pub struct ElementRect {
     pub width: f64,
     /// Height in CSS pixels.
     pub height: f64,
+}
+
+/// Bounding rectangle for a single element in a Set-of-Mark annotation pass.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnnotatedElementRect {
+    /// Bridge-local element identifier.
+    pub element_id: String,
+    /// Element bounding rectangle in viewport CSS pixels.
+    pub rect: ElementRect,
 }
 
 /// Viewport and full-page scroll dimensions plus optional element bounding rect.
@@ -608,6 +621,9 @@ pub struct ScreenshotMetrics {
     /// Element bounding rectangle in viewport CSS pixels, if `element_id` was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element_rect: Option<ElementRect>,
+    /// Bounding rectangles for visible elements requested via `annotate_element_ids`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotate_rects: Vec<AnnotatedElementRect>,
 }
 
 /// Parameters controlling how the bridge extracts readable Markdown content.

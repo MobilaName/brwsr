@@ -2010,6 +2010,30 @@ assert.equal(idleOk2.payload.result.performed, true);
     const missingMetricsRes = JSON.parse(missingMetricsRaw);
     assert.equal(missingMetricsRes.payload.result.status, 'error');
     assert.equal(missingMetricsRes.payload.result.code, 'element_not_found');
+
+    // 6. screenshot_metrics with annotate_element_ids returns bounding rects without mutating DOM
+    const annotateIds = vpSnap.payload.result.elements.slice(0, 2).map((el) => el.bridge_id);
+    const annotateRaw = scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_screenshot_annotate',
+            revision: 1,
+            op: {
+                op: 'screenshot_metrics',
+                annotate_element_ids: [...annotateIds, 'b_nonexistent'],
+            },
+        },
+    });
+    emitted.push(annotateRaw);
+    const annotateRes = JSON.parse(annotateRaw);
+    assert.equal(annotateRes.payload.result.status, 'screenshot_metrics');
+    assert.equal(annotateRes.payload.result.annotate_rects.length, annotateIds.length);
+    for (let i = 0; i < annotateIds.length; i++) {
+        assert.equal(annotateRes.payload.result.annotate_rects[i].element_id, annotateIds[i]);
+        assert.ok(annotateRes.payload.result.annotate_rects[i].rect.width > 0);
+        assert.ok(annotateRes.payload.result.annotate_rects[i].rect.height > 0);
+    }
 }
 
 for (const msg of emitted) {

@@ -307,13 +307,17 @@ pub(crate) fn screenshot_metrics_async(
     tab_id: TabId,
     tab_revision: DocumentRevision,
     element_id: Option<String>,
+    annotate_element_ids: Vec<String>,
     on_done: impl FnOnce(Result<ScreenshotMetrics, BrowserError>) + Send + 'static,
 ) {
-    let scoped = element_id.is_some();
+    let scoped = element_id.is_some() || !annotate_element_ids.is_empty();
     let request = BridgeRequest {
         request_id: format!("shot-metrics-{}", tab_revision.value()),
         revision: tab_revision,
-        op: BridgeOp::ScreenshotMetrics(ScreenshotMetricsRequest { element_id }),
+        op: BridgeOp::ScreenshotMetrics(ScreenshotMetricsRequest {
+            element_id,
+            annotate_element_ids,
+        }),
     };
     let script = if scoped {
         build_interaction_bridge_script(&request)

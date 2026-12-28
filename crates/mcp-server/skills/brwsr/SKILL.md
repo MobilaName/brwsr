@@ -36,7 +36,7 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
 4. **Scroll, Viewport Recovery & Visual Inspection**
    - Use `page_scroll` (`direction`: `"up" | "down" | "left" | "right"`, `amount`: `1..=10000` px) and re-snapshot to reveal off-screen elements.
    - If key controls remain missing/invisible or `page_scroll` does not reveal clipped/responsive content, call `browser_resize` (e.g., `1280x800` or `1440x900`, bounded `320..=7680` × `480..=4320`) and re-snapshot.
-   - Prefer `page_snapshot` over `page_screenshot` unless you specifically need visual verification (layout, images, charts). Use `element_id` + `expected_revision` to crop `page_screenshot` to a single component, or `full_page: true` to inspect long pages (mutually exclusive). `page_snapshot` and `page_screenshot` share a `20 req/s` rate limit and may return `RESOURCE_LIMIT` if polled tightly.
+   - Prefer `page_snapshot` over `page_screenshot` unless you specifically need visual verification (layout, images, charts). Use `element_id` + `expected_revision` to crop `page_screenshot` to a single component, `full_page: true` to inspect long pages, or `annotate: true` for Set-of-Mark visual grounding with `element_id` badges + `document_revision` metadata on icon-heavy UIs (all three modes are mutually exclusive). `page_snapshot` and `page_screenshot` share a `20 req/s` rate limit and may return `RESOURCE_LIMIT` if polled tightly.
 
 5. **Audio Transcription (when needed)**
    - `transcription_status` -> check `state` (`"idle" | "running" | "stopping"`), `model_ready`, and `recent_sessions` (for persisted past `session_id`s).

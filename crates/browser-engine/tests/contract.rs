@@ -101,6 +101,104 @@ fn mock_engine_returns_configured_snapshot_and_enforces_screenshot_limits() {
         .unwrap_err();
     assert!(matches!(err, BrowserError::ResourceLimit { .. }));
     assert_eq!(err.error_code(), "RESOURCE_LIMIT");
+
+    // Annotate mode returns metadata for visible targets and sets document_revision.
+    let annotated = engine
+        .capture_screenshot(
+            tab.tab_id,
+            &ScreenshotOptions {
+                annotate: true,
+                annotate_targets: vec![browser_engine::ScreenshotAnnotationTarget {
+                    element_id: "el_0123456789abcdef".to_owned(),
+                    bridge_id: "b1".to_owned(),
+                    role: "button".to_owned(),
+                    name: Some("Go".to_owned()),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(annotated.document_revision, Some(DocumentRevision::FIRST));
+    assert_eq!(annotated.annotations.len(), 1);
+    assert_eq!(annotated.annotations[0].element_id, "el_0123456789abcdef");
+    assert_eq!(annotated.annotations[0].role, "button");
+}
+
+#[test]
+fn annotate_rgba_draws_dpr_scaled_non_overlapping_badges() {
+    use browser_engine::annotate::{annotate_rgba, AnnotationInput};
+    use page_bridge::ElementRect;
+
+    // 400x300 CSS viewport at 2x DPR -> 800x600 physical pixels.
+    let img_w = 800u32;
+    let img_h = 600u32;
+    let mut rgba = vec![255u8; (img_w * img_h * 4) as usize];
+
+    let inputs = vec![
+        AnnotationInput {
+            element_id: "el_0000000000000001".to_owned(),
+            role: "button".to_owned(),
+            name: Some("First".to_owned()),
+            rect: ElementRect {
+                x: 40.0,
+                y: 40.0,
+                width: 100.0,
+                height: 30.0,
+            },
+        },
+        AnnotationInput {
+            element_id: "el_0000000000000002".to_owned(),
+            role: "button".to_owned(),
+            name: Some("Second".to_owned()),
+            rect: ElementRect {
+                x: 40.0,
+                y: 42.0,
+                width: 100.0,
+                height: 30.0,
+            },
+        },
+        AnnotationInput {
+            element_id: "el_0000000000000003".to_owned(),
+            role: "link".to_owned(),
+            name: None,
+            rect: ElementRect {
+                x: 500.0,
+                y: 10.0,
+                width: 50.0,
+                height: 20.0,
+            },
+        },
+    ];
+
+    let annotations = annotate_rgba(&mut rgba, img_w, img_h, 400.0, 300.0, &inputs).unwrap();
+    // Third element is outside 400x300 viewport -> skipped.
+    assert_eq!(annotations.len(), 2);
+    assert_eq!(annotations[0].element_id, "el_0000000000000001");
+    assert_eq!(annotations[1].element_id, "el_0000000000000002");
+
+    // Badges must be within image bounds and non-overlapping.
+    let b0 = &annotations[0];
+    let b1 = &annotations[1];
+    assert!(b0.badge_width > 0 && b0.badge_height > 0);
+    assert!(b0.badge_x + b0.badge_width <= img_w);
+    assert!(b0.badge_y + b0.badge_height <= img_h);
+    assert!(b1.badge_x + b1.badge_width <= img_w);
+    assert!(b1.badge_y + b1.badge_height <= img_h);
+
+    let overlap_x =
+        b0.badge_x < b1.badge_x + b1.badge_width && b1.badge_x < b0.badge_x + b0.badge_width;
+    let overlap_y =
+        b0.badge_y < b1.badge_y + b1.badge_height && b1.badge_y < b0.badge_y + b0.badge_height;
+    assert!(
+        !(overlap_x && overlap_y),
+        "badges overlapped: {b0:?} vs {b1:?}"
+    );
+
+    // Verify badge border and background pixels were actually drawn.
+    let border_idx = (b0.badge_y as usize * img_w as usize + b0.badge_x as usize) * 4;
+    assert_eq!(&rgba[border_idx..border_idx + 4], &[255, 214, 0, 255]);
+    let bg_idx = ((b0.badge_y + 2) as usize * img_w as usize + (b0.badge_x + 2) as usize) * 4;
+    assert_eq!(&rgba[bg_idx..bg_idx + 4], &[17, 17, 17, 255]);
 }
 
 #[test]
@@ -450,6 +548,35 @@ fn screenshot_options_validation_enforces_mutual_exclusion_and_revision() {
     .validate()
     .unwrap_err();
     assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // annotate alone is valid.
+    ScreenshotOptions {
+        annotate: true,
+        ..Default::default()
+    }
+    .validate()
+    .unwrap();
+
+    // annotate + element_id -> INVALID_ARGUMENT.
+    let err = ScreenshotOptions {
+        annotate: true,
+        element_id: Some("b_1".to_owned()),
+        expected_revision: Some(DocumentRevision::first()),
+        ..Default::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // annotate + full_page -> INVALID_ARGUMENT.
+    let err = ScreenshotOptions {
+        annotate: true,
+        full_page: true,
+        ..Default::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
 }
 
 #[test]
@@ -547,6 +674,7 @@ fn image_ops_clamp_crop_stitch_and_plan_full_page() {
         scroll_y: 0.0,
         device_pixel_ratio: 1.0,
         element_rect: None,
+        annotate_rects: Vec::new(),
     };
     let limits = ScreenshotLimits::new(1024 * 1024, 500).unwrap();
     let plan = compute_full_page_plan(&metrics, 100, 100, &limits).unwrap();

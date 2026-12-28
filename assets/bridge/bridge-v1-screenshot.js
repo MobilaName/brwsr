@@ -21,7 +21,7 @@
         };
     }
 
-    function getElementViewportRect(elementId) {
+    function getElementViewportRect(elementId, scrollIntoView) {
         var resolved = resolveElement(elementId);
         if (!resolved.ok) {
             return resolved;
@@ -33,7 +33,7 @@
                 message: 'element is not visible'
             };
         }
-        if (typeof resolved.element.scrollIntoView === 'function') {
+        if (scrollIntoView && typeof resolved.element.scrollIntoView === 'function') {
             try {
                 resolved.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
             } catch (_err) {
@@ -78,13 +78,38 @@
         }
         var elementRect = null;
         if (req && typeof req.element_id === 'string' && req.element_id.length > 0) {
-            var lookup = getElementViewportRect(req.element_id);
+            var lookup = getElementViewportRect(req.element_id, true);
             if (!lookup.ok) {
                 return makeErrorResult(lookup.code, lookup.message);
             }
             elementRect = lookup.rect;
         }
         var dims = getPageScrollDimensions();
+        var annotateRects = [];
+        if (req && Array.isArray(req.annotate_element_ids) && req.annotate_element_ids.length > 0) {
+            var limit = Math.min(req.annotate_element_ids.length, 2000);
+            for (var i = 0; i < limit; i++) {
+                var id = req.annotate_element_ids[i];
+                if (typeof id !== 'string' || id.length === 0) {
+                    continue;
+                }
+                var itemLookup = getElementViewportRect(id, false);
+                if (!itemLookup.ok) {
+                    continue;
+                }
+                var r = itemLookup.rect;
+                if (r.width <= 0 || r.height <= 0) {
+                    continue;
+                }
+                if (r.x + r.width <= 0 || r.y + r.height <= 0 || r.x >= dims.viewport_width || r.y >= dims.viewport_height) {
+                    continue;
+                }
+                annotateRects.push({
+                    element_id: id,
+                    rect: r
+                });
+            }
+        }
         return {
             status: 'screenshot_metrics',
             viewport_width: dims.viewport_width,
@@ -94,6 +119,7 @@
             scroll_x: dims.scroll_x,
             scroll_y: dims.scroll_y,
             device_pixel_ratio: dims.device_pixel_ratio,
-            element_rect: elementRect
+            element_rect: elementRect,
+            annotate_rects: annotateRects
         };
     }

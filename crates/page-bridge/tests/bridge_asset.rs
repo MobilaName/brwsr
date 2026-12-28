@@ -213,7 +213,8 @@ fn bridge_js_v1_read_extracts_markdown_tables_and_strips_boilerplate_and_secrets
 #[test]
 fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dyn Error>> {
     use page_bridge::{
-        BridgeOp, BridgeRequest, ElementRect, ScreenshotMetrics, ScreenshotMetricsRequest,
+        AnnotatedElementRect, BridgeOp, BridgeRequest, ElementRect, ScreenshotMetrics,
+        ScreenshotMetricsRequest,
     };
 
     let req = BridgeMessage::request(BridgeRequest {
@@ -221,6 +222,7 @@ fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dy
         revision: DocumentRevision::first(),
         op: BridgeOp::ScreenshotMetrics(ScreenshotMetricsRequest {
             element_id: Some("b_42".to_owned()),
+            annotate_element_ids: vec!["b_1".to_owned(), "b_2".to_owned()],
         }),
     });
     let req_json = req.to_json()?;
@@ -247,7 +249,13 @@ fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dy
                     "y": 200.25,
                     "width": 320.0,
                     "height": 180.0
-                }
+                },
+                "annotate_rects": [
+                    {
+                        "element_id": "b_1",
+                        "rect": { "x": 10.0, "y": 20.0, "width": 50.0, "height": 24.0 }
+                    }
+                ]
             }
         }
     }"#;
@@ -271,6 +279,15 @@ fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dy
                 width: 320.0,
                 height: 180.0,
             }),
+            annotate_rects: vec![AnnotatedElementRect {
+                element_id: "b_1".to_owned(),
+                rect: ElementRect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 50.0,
+                    height: 24.0,
+                },
+            }],
         })
     );
     Ok(())
