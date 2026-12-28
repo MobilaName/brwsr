@@ -215,6 +215,8 @@ async fn navigating_invalidates_prior_element_ids_with_stale_element() {
         max_elements: 100,
         max_text_len: 200,
         max_depth: 16,
+        root_element_id: None,
+        viewport_only: false,
     };
     let snap = manager.capture_snapshot(tab.tab_id, &req).await.unwrap();
     assert_eq!(snap.document_revision, DocumentRevision::FIRST);

@@ -233,17 +233,20 @@ pub(crate) fn capture_snapshot_async(
     options: &SnapshotRequest,
     reply: ReplyTx<RawSnapshot>,
 ) {
+    let scoped = options.root_element_id.is_some();
     let request = BridgeRequest {
         request_id: format!("snap-{}", tab_revision.value()),
         revision: tab_revision,
         op: BridgeOp::Snapshot(options.clone()),
     };
-    eval_script_and_reply(
-        webview,
-        build_eval_bridge_script(tab_revision, &request),
-        reply,
-        move |resp| response_to_raw_snapshot(tab_id, resp),
-    );
+    let script = if scoped {
+        build_interaction_bridge_script(&request)
+    } else {
+        build_eval_bridge_script(tab_revision, &request)
+    };
+    eval_script_and_reply(webview, script, reply, move |resp| {
+        response_to_raw_snapshot(tab_id, resp)
+    });
 }
 
 /// Extracts readable Markdown content from `webview` asynchronously and sends it on `reply`.
@@ -420,6 +423,8 @@ mod tests {
                 max_elements: 10,
                 max_text_len: 100,
                 max_depth: 8,
+                root_element_id: None,
+                viewport_only: false,
             }),
         };
         let json = BridgeMessage::request(req).to_json().unwrap();

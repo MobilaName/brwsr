@@ -27,6 +27,8 @@ fn default_snapshot_request() -> SnapshotRequest {
         max_elements: 100,
         max_text_len: 200,
         max_depth: 16,
+        root_element_id: None,
+        viewport_only: false,
     }
 }
 

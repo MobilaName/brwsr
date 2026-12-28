@@ -419,31 +419,36 @@ impl BrowserHandle {
     pub async fn capture_snapshot(
         &self,
         tab_id: TabId,
+        root_element_id: Option<ElementId>,
+        expected_revision: Option<DocumentRevision>,
         options: &SnapshotRequest,
     ) -> Result<Snapshot, BrowserError> {
-        let options = options.clone();
+        options.validate()?;
+        let mut resolved_options = options.clone();
         self.run_on_tab(tab_id, || async move {
-            let revision = {
+            let (revision, bridge_root) = {
                 let registry = self.registry.lock().await;
-                let entry = registry
-                    .tabs
-                    .get(&tab_id)
-                    .ok_or(BrowserError::TabNotFound { tab_id })?;
-                if entry.state.loading {
-                    return Err(BrowserError::NavigationInProgress { tab_id });
-                }
-                entry.state.revision
+                Self::resolve_tab_and_optional_root(
+                    &registry,
+                    tab_id,
+                    root_element_id,
+                    expected_revision,
+                )?
             };
+            resolved_options.root_element_id = bridge_root;
 
             let limits = SnapshotLimits::new(
-                options.max_elements,
+                resolved_options.max_elements,
                 SnapshotLimits::DEFAULT_MAX_TEXT_CHARS,
                 SnapshotLimits::DEFAULT_MAX_TOTAL_CHARS,
             )?;
             let raw = match self
                 .send_and_wait(
                     "capture_snapshot",
-                    EngineCommand::CaptureSnapshot { tab_id, options },
+                    EngineCommand::CaptureSnapshot {
+                        tab_id,
+                        options: resolved_options,
+                    },
                 )
                 .await?
             {
@@ -480,6 +485,33 @@ impl BrowserHandle {
     ) -> Result<String, BrowserError> {
         let registry = self.registry.lock().await;
         Self::resolve_element_locked(&registry, tab_id, element_id, expected_revision)
+    }
+
+    pub(super) fn resolve_tab_and_optional_root(
+        registry: &TabRegistry,
+        tab_id: TabId,
+        root_element_id: Option<ElementId>,
+        expected_revision: Option<DocumentRevision>,
+    ) -> Result<(DocumentRevision, Option<String>), BrowserError> {
+        let entry = registry
+            .tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::TabNotFound { tab_id })?;
+        if entry.state.loading {
+            return Err(BrowserError::NavigationInProgress { tab_id });
+        }
+        let bridge_root = if let Some(el_id) = root_element_id {
+            let expected = expected_revision.ok_or_else(|| BrowserError::InvalidArgument {
+                message: "expected_revision is required when root_element_id is provided"
+                    .to_owned(),
+            })?;
+            Some(Self::resolve_element_locked(
+                registry, tab_id, el_id, expected,
+            )?)
+        } else {
+            None
+        };
+        Ok((entry.state.revision, bridge_root))
     }
 
     pub(super) fn resolve_element_locked(

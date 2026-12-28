@@ -280,6 +280,8 @@ mod macos_tests {
             max_elements: 100,
             max_text_len: 200,
             max_depth: 16,
+            root_element_id: None,
+            viewport_only: false,
         }
     }
 
@@ -320,7 +322,7 @@ mod macos_tests {
             if let EngineReply::TabState(state) = reply {
                 if !state.loading {
                     if let Ok(snap) = handle
-                        .capture_snapshot(tab_id, &default_snapshot_request())
+                        .capture_snapshot(tab_id, None, None, &default_snapshot_request())
                         .await
                     {
                         if snap.url == expected_url {
@@ -774,7 +776,7 @@ mod macos_tests {
             assert!(clicked.performed);
 
             let snap2 = handle
-                .capture_snapshot(tab.tab_id, &default_snapshot_request())
+                .capture_snapshot(tab.tab_id, None, None, &default_snapshot_request())
                 .await
                 .expect("capture_snapshot after click");
             assert!(
@@ -958,6 +960,8 @@ mod macos_tests {
             max_elements: 200,
             max_text_len: 200,
             max_depth: 32,
+            root_element_id: None,
+            viewport_only: false,
         };
         while Instant::now() < deadline {
             if let Ok(raw) = engine.capture_snapshot(tab_id, &opts) {
