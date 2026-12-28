@@ -702,13 +702,42 @@ impl BrowserHandle {
         .await
     }
 
-    /// Captures a bounded screenshot of `tab_id`.
+    /// Captures a bounded screenshot of `tab_id`, optionally cropped to
+    /// `element_id` (validated against `expected_revision`) or full-page.
     pub async fn capture_screenshot(
         &self,
         tab_id: TabId,
-        options: ScreenshotOptions,
+        element_id: Option<ElementId>,
+        expected_revision: Option<DocumentRevision>,
+        mut options: ScreenshotOptions,
     ) -> Result<ScreenshotData, BrowserError> {
+        let target = match (element_id, expected_revision) {
+            (Some(_), _) if options.full_page => {
+                return Err(BrowserError::InvalidArgument {
+                    message: "element_id and full_page are mutually exclusive".to_owned(),
+                });
+            }
+            (Some(el_id), Some(rev)) => Some((el_id, rev)),
+            (Some(_), None) => {
+                return Err(BrowserError::InvalidArgument {
+                    message: "expected_revision is required when element_id is provided".to_owned(),
+                });
+            }
+            (None, _) => None,
+        };
         self.run_on_tab(tab_id, || async move {
+            if let Some((el_id, rev)) = target {
+                let bridge_id = {
+                    let registry = self.registry.lock().await;
+                    Self::resolve_element_locked(&registry, tab_id, el_id, rev)?
+                };
+                options.element_id = Some(bridge_id);
+                options.expected_revision = Some(rev);
+            } else {
+                options.element_id = None;
+                options.expected_revision = None;
+            }
+            options.validate()?;
             match self
                 .send_and_wait(
                     "capture_screenshot",

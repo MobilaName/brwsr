@@ -933,6 +933,59 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
         .await?;
     assert_eq!(bad_shot["structuredContent"]["code"], "INVALID_ARGUMENT");
 
+    // 6b. page_screenshot with element_id + expected_revision, full_page, and mutual exclusion
+    let shot_el = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({
+                "tab_id": tab_id,
+                "element_id": btn_el,
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(shot_el["isError"], false);
+    assert_eq!(shot_el["content"][0]["type"], "image");
+    assert_eq!(shot_el["content"][0]["mimeType"], "image/png");
+
+    let shot_full = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({ "tab_id": tab_id, "full_page": true }),
+        )
+        .await?;
+    assert_eq!(shot_full["isError"], false);
+    assert_eq!(shot_full["content"][0]["type"], "image");
+
+    let shot_both = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({
+                "tab_id": tab_id,
+                "element_id": btn_el,
+                "expected_revision": rev,
+                "full_page": true
+            }),
+        )
+        .await?;
+    assert_eq!(shot_both["isError"], true);
+    assert_eq!(shot_both["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    let shot_missing_rev = mcp
+        .call_tool(
+            "page_screenshot",
+            json!({
+                "tab_id": tab_id,
+                "element_id": btn_el
+            }),
+        )
+        .await?;
+    assert_eq!(shot_missing_rev["isError"], true);
+    assert_eq!(
+        shot_missing_rev["structuredContent"]["code"],
+        "INVALID_ARGUMENT"
+    );
+
     // 7. Navigation invalidates element IDs -> STALE_ELEMENT on click & type
     let _ = mcp
         .call_tool(

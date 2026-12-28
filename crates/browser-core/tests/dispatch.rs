@@ -359,7 +359,7 @@ async fn engine_actor_never_receives_commands_after_tab_close() {
     );
     assert_eq!(
         handle
-            .capture_screenshot(tab.tab_id, ScreenshotOptions::default())
+            .capture_screenshot(tab.tab_id, None, None, ScreenshotOptions::default())
             .await
             .expect_err("screenshot after close")
             .error_code(),
@@ -683,9 +683,12 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
     let shot = handle
         .capture_screenshot(
             tab.tab_id,
+            None,
+            None,
             ScreenshotOptions {
                 format: ScreenshotFormat::Png,
                 limits: ScreenshotLimits::default(),
+                ..Default::default()
             },
         )
         .await

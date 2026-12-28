@@ -410,13 +410,25 @@ pub fn mvp_tools() -> Vec<Tool> {
         ),
         tool(
             "page_screenshot",
-            "Capture a bounded screenshot of the tab in png or jpeg format.",
+            "Capture a bounded screenshot of the tab, a specific element, or the full scrollable page in png or jpeg format.",
             object_schema(
                 vec![
                     ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
                     (
                         "format",
                         enum_prop("Image encoding format.", &["png", "jpeg"], Some("png")),
+                    ),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Optional opaque element identifier to crop the screenshot to (mutually exclusive with full_page)."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop("Document revision from the snapshot that produced element_id (required when element_id is set).", 1, None, None),
+                    ),
+                    (
+                        "full_page",
+                        bool_prop("Capture the full scrollable page, bounded by ScreenshotLimits (mutually exclusive with element_id).", false),
                     ),
                 ],
                 &["tab_id"],

@@ -526,10 +526,20 @@
   },
   {
     "name": "page_screenshot",
-    "description": "Capture a bounded screenshot of the tab in png or jpeg format.",
+    "description": "Capture a bounded screenshot of the tab, a specific element, or the full scrollable page in png or jpeg format.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "element_id": {
+          "description": "Optional opaque element identifier to crop the screenshot to (mutually exclusive with full_page).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Document revision from the snapshot that produced element_id (required when element_id is set).",
+          "minimum": 1,
+          "type": "integer"
+        },
         "format": {
           "default": "png",
           "description": "Image encoding format.",
@@ -538,6 +548,11 @@
             "jpeg"
           ],
           "type": "string"
+        },
+        "full_page": {
+          "default": false,
+          "description": "Capture the full scrollable page, bounded by ScreenshotLimits (mutually exclusive with element_id).",
+          "type": "boolean"
         },
         "tab_id": {
           "description": "Opaque identifier of the target tab.",
