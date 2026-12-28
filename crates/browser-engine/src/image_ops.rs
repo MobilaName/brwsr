@@ -301,6 +301,7 @@ mod tests {
             scroll_y: 0.0,
             device_pixel_ratio: 1.0,
             element_rect: None,
+            annotate_rects: Vec::new(),
         };
         let limits = ScreenshotLimits::new(8 * 1024 * 1024, 16_384).unwrap();
         let plan = compute_full_page_plan(&metrics, 10, 10, &limits).unwrap();

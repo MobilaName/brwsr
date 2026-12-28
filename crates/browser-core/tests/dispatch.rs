@@ -695,6 +695,30 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
         .expect("screenshot");
     assert!(!shot.bytes.is_empty());
 
+    let annotated_shot = handle
+        .capture_screenshot(
+            tab.tab_id,
+            None,
+            None,
+            ScreenshotOptions {
+                format: ScreenshotFormat::Png,
+                limits: ScreenshotLimits::default(),
+                annotate: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("annotated screenshot");
+    assert_eq!(
+        annotated_shot.document_revision,
+        Some(snapshot.document_revision)
+    );
+    assert_eq!(annotated_shot.annotations.len(), 1);
+    assert_eq!(
+        annotated_shot.annotations[0].element_id,
+        element_id.to_string()
+    );
+
     // Navigating invalidates the previous snapshot's element ID before reaching the engine.
     handle
         .navigate(tab.tab_id, "https://example.com/other")

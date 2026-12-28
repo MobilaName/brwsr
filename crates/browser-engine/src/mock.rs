@@ -416,6 +416,7 @@ impl BrowserEngine for MockEngine {
                     scroll_y: 0.0,
                     device_pixel_ratio: 1.0,
                     element_rect,
+                    annotate_rects: Vec::new(),
                 })
             }
         };
@@ -568,6 +569,9 @@ impl BrowserEngine for MockEngine {
     ) -> Result<ScreenshotData, BrowserError> {
         self.require(Capability::Screenshot)?;
         options.validate()?;
+        if options.element_id.is_some() || options.full_page || options.annotate {
+            self.require(Capability::BridgeScript)?;
+        }
         let tab = self.tab(tab_id)?;
         if let Some(expected) = options.expected_revision {
             if tab.revision != expected {
@@ -587,6 +591,34 @@ impl BrowserEngine for MockEngine {
                 ),
             });
         }
+        let annotations = if options.annotate {
+            options
+                .annotate_targets
+                .iter()
+                .enumerate()
+                .filter(|(_, target)| {
+                    tab.snapshot
+                        .elements
+                        .iter()
+                        .any(|el| el.bridge_id == target.bridge_id && el.visible)
+                })
+                .map(|(idx, target)| crate::ScreenshotAnnotation {
+                    element_id: target.element_id.clone(),
+                    role: target.role.clone(),
+                    name: target.name.clone(),
+                    x: 10.0,
+                    y: 20.0 + (idx as f64) * 30.0,
+                    width: 100.0,
+                    height: 24.0,
+                    badge_x: 0,
+                    badge_y: 0,
+                    badge_width: 1,
+                    badge_height: 1,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(ScreenshotData {
             format: options.format,
             bytes,
@@ -594,6 +626,8 @@ impl BrowserEngine for MockEngine {
             height: 1,
             truncated: false,
             warnings: Vec::new(),
+            document_revision: Some(tab.revision),
+            annotations,
         })
     }
 

@@ -89,6 +89,46 @@ pub enum ScreenshotFormat {
     Jpeg,
 }
 
+/// Target element to annotate on a Set-of-Mark screenshot.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ScreenshotAnnotationTarget {
+    /// Opaque `ElementId` string (e.g. `"el_..."`) to render on the badge.
+    pub element_id: String,
+    /// Bridge-local identifier used to query the element's bounding rect.
+    pub bridge_id: String,
+    /// Accessibility role (e.g. `"button"`), carried through to metadata.
+    pub role: String,
+    /// Accessible name, if any, carried through to metadata.
+    pub name: Option<String>,
+}
+
+/// Metadata for one annotated element rendered on a Set-of-Mark screenshot.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ScreenshotAnnotation {
+    /// Opaque `ElementId` string matching the badge label and `page_snapshot`.
+    pub element_id: String,
+    /// Accessibility role.
+    pub role: String,
+    /// Accessible name, if present.
+    pub name: Option<String>,
+    /// Element left edge in CSS viewport pixels.
+    pub x: f64,
+    /// Element top edge in CSS viewport pixels.
+    pub y: f64,
+    /// Element width in CSS viewport pixels.
+    pub width: f64,
+    /// Element height in CSS viewport pixels.
+    pub height: f64,
+    /// Badge left edge in physical image pixels.
+    pub badge_x: u32,
+    /// Badge top edge in physical image pixels.
+    pub badge_y: u32,
+    /// Badge width in physical image pixels.
+    pub badge_width: u32,
+    /// Badge height in physical image pixels.
+    pub badge_height: u32,
+}
+
 /// Options controlling screenshot capture and bounds.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct ScreenshotOptions {
@@ -102,6 +142,10 @@ pub struct ScreenshotOptions {
     pub expected_revision: Option<DocumentRevision>,
     /// Capture the full scrollable page instead of only the current viewport.
     pub full_page: bool,
+    /// Render Set-of-Mark `element_id` badges over visible interactive elements.
+    pub annotate: bool,
+    /// Resolved targets to annotate when `annotate` is `true`.
+    pub annotate_targets: Vec<ScreenshotAnnotationTarget>,
 }
 
 impl ScreenshotOptions {
@@ -110,6 +154,16 @@ impl ScreenshotOptions {
         if self.element_id.is_some() && self.full_page {
             return Err(BrowserError::InvalidArgument {
                 message: "element_id and full_page are mutually exclusive".to_owned(),
+            });
+        }
+        if self.annotate && self.element_id.is_some() {
+            return Err(BrowserError::InvalidArgument {
+                message: "annotate and element_id are mutually exclusive".to_owned(),
+            });
+        }
+        if self.annotate && self.full_page {
+            return Err(BrowserError::InvalidArgument {
+                message: "annotate and full_page are mutually exclusive".to_owned(),
             });
         }
         if let Some(element_id) = &self.element_id {
@@ -129,7 +183,7 @@ impl ScreenshotOptions {
 }
 
 /// Encoded screenshot image returned by the engine.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct ScreenshotData {
     /// Image encoding format.
     pub format: ScreenshotFormat,
@@ -143,4 +197,8 @@ pub struct ScreenshotData {
     pub truncated: bool,
     /// Non-fatal warnings (e.g. full-page height clamped to `max_dimension`).
     pub warnings: Vec<String>,
+    /// Document revision at which the screenshot was captured, when known.
+    pub document_revision: Option<DocumentRevision>,
+    /// Annotated element metadata when `annotate: true` was requested.
+    pub annotations: Vec<ScreenshotAnnotation>,
 }

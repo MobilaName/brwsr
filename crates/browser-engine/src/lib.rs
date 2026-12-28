@@ -6,6 +6,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod annotate;
 pub mod contract;
 pub mod engine;
 pub mod image_ops;
@@ -16,7 +17,7 @@ pub use engine::BrowserEngine;
 pub use mock::MockEngine;
 pub use page_bridge::SelectRequest;
 pub use types::{
-    validate_window_size, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat,
-    ScreenshotOptions, TabState, WindowSize, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH,
-    MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
+    validate_window_size, EngineInfo, NavigationOutcome, ScreenshotAnnotation,
+    ScreenshotAnnotationTarget, ScreenshotData, ScreenshotFormat, ScreenshotOptions, TabState,
+    WindowSize, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };

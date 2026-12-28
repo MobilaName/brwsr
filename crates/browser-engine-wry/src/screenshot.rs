@@ -1,7 +1,10 @@
 //! Event-loop screenshot state machine for element-cropped and full-page
 //! captures on [`WryBackend`].
 
+use std::collections::HashMap;
+
 use browser_domain::{BrowserError, TabId};
+use browser_engine::annotate::{annotate_rgba, AnnotationInput};
 use browser_engine::image_ops::{
     clamp_element_rect_to_pixels, compute_full_page_plan, crop_rgba, stitch_rgba_vertical,
     PixelRect,
@@ -21,7 +24,7 @@ impl WryBackend {
         reply: ReplyTx<ScreenshotData>,
     ) {
         self.with_tab(tab_id, reply, |tab, reply| {
-            if options.element_id.is_none() && !options.full_page {
+            if options.element_id.is_none() && !options.full_page && !options.annotate {
                 platform::capture_screenshot_async(&tab.webview, options, reply);
                 return;
             }
@@ -31,12 +34,22 @@ impl WryBackend {
             }
             let rev = options.expected_revision.unwrap_or(tab.revision);
             let element_id = options.element_id.clone();
+            let annotate_ids: Vec<String> = if options.annotate {
+                options
+                    .annotate_targets
+                    .iter()
+                    .map(|t| t.bridge_id.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let proxy = self.proxy.clone();
             bridge::screenshot_metrics_async(
                 &tab.webview,
                 tab_id,
                 rev,
                 element_id,
+                annotate_ids,
                 move |result| {
                     let _ = proxy.send_event(WryUserEvent::ScreenshotMetricsReady {
                         tab_id,
@@ -93,6 +106,54 @@ impl WryBackend {
                         false,
                         Vec::new(),
                     )
+                });
+                let _ = reply.send(out);
+            });
+            return;
+        }
+
+        if options.annotate {
+            let revision = options.expected_revision.unwrap_or(tab.revision);
+            platform::capture_rgba_async(&tab.webview, move |rgba_res| {
+                let out = rgba_res.and_then(|(mut rgba, img_w, img_h)| {
+                    let target_by_bridge: HashMap<&str, _> = options
+                        .annotate_targets
+                        .iter()
+                        .map(|t| (t.bridge_id.as_str(), t))
+                        .collect();
+                    let inputs: Vec<AnnotationInput> = metrics
+                        .annotate_rects
+                        .iter()
+                        .filter_map(|ar| {
+                            target_by_bridge
+                                .get(ar.element_id.as_str())
+                                .map(|t| AnnotationInput {
+                                    element_id: t.element_id.clone(),
+                                    role: t.role.clone(),
+                                    name: t.name.clone(),
+                                    rect: ar.rect,
+                                })
+                        })
+                        .collect();
+                    let annotations = annotate_rgba(
+                        &mut rgba,
+                        img_w,
+                        img_h,
+                        metrics.viewport_width,
+                        metrics.viewport_height,
+                        &inputs,
+                    )?;
+                    let mut data = platform::encode_rgba_screenshot(
+                        &rgba,
+                        img_w,
+                        img_h,
+                        &options,
+                        false,
+                        Vec::new(),
+                    )?;
+                    data.document_revision = Some(revision);
+                    data.annotations = annotations;
+                    Ok(data)
                 });
                 let _ = reply.send(out);
             });

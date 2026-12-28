@@ -703,7 +703,8 @@ impl BrowserHandle {
     }
 
     /// Captures a bounded screenshot of `tab_id`, optionally cropped to
-    /// `element_id` (validated against `expected_revision`) or full-page.
+    /// `element_id` (validated against `expected_revision`), `full_page`, or
+    /// `annotate` (Set-of-Mark visual grounding).
     pub async fn capture_screenshot(
         &self,
         tab_id: TabId,
@@ -725,6 +726,15 @@ impl BrowserHandle {
             }
             (None, _) => None,
         };
+        if let Some((el_id, rev)) = target {
+            options.element_id = Some(el_id.to_string());
+            options.expected_revision = Some(rev);
+        } else {
+            options.element_id = None;
+            options.expected_revision = None;
+        }
+        options.validate()?;
+
         self.run_on_tab(tab_id, || async move {
             if let Some((el_id, rev)) = target {
                 let bridge_id = {
@@ -733,11 +743,11 @@ impl BrowserHandle {
                 };
                 options.element_id = Some(bridge_id);
                 options.expected_revision = Some(rev);
-            } else {
-                options.element_id = None;
-                options.expected_revision = None;
+            } else if options.annotate {
+                let (revision, targets) = self.prepare_annotation_targets(tab_id).await?;
+                options.expected_revision = Some(revision);
+                options.annotate_targets = targets;
             }
-            options.validate()?;
             match self
                 .send_and_wait(
                     "capture_screenshot",
@@ -750,6 +760,116 @@ impl BrowserHandle {
             }
         })
         .await
+    }
+
+    async fn prepare_annotation_targets(
+        &self,
+        tab_id: TabId,
+    ) -> Result<
+        (
+            DocumentRevision,
+            Vec<browser_engine::ScreenshotAnnotationTarget>,
+        ),
+        BrowserError,
+    > {
+        use browser_domain::{OsRandom, SnapshotLimits};
+        use page_bridge::SnapshotRequest;
+        use snapshot::SnapshotBuilder;
+
+        let (revision, cached_snap) = {
+            let mut registry = self.registry.lock().await;
+            let entry = registry
+                .tabs
+                .get(&tab_id)
+                .ok_or(BrowserError::TabNotFound { tab_id })?;
+            if entry.state.loading {
+                return Err(BrowserError::NavigationInProgress { tab_id });
+            }
+            let rev = entry.state.revision;
+            let has_active = registry.elements.current_revision(tab_id) == Some(rev)
+                && registry.elements.active_count(tab_id) > 0;
+            let cached = if has_active {
+                registry
+                    .snapshot_cache
+                    .get_with_mode(tab_id, rev, false)
+                    .cloned()
+            } else {
+                None
+            };
+            (rev, cached)
+        };
+
+        let snapshot = if let Some(snap) = cached_snap {
+            snap
+        } else {
+            let limits = SnapshotLimits::default();
+            let raw = match self
+                .send_and_wait(
+                    "capture_snapshot",
+                    EngineCommand::CaptureSnapshot {
+                        tab_id,
+                        options: SnapshotRequest {
+                            include_non_interactive: false,
+                            max_elements: limits.max_elements,
+                            max_text_len: limits.max_text_chars,
+                            max_depth: 32,
+                            root_element_id: None,
+                            viewport_only: false,
+                        },
+                    },
+                )
+                .await?
+            {
+                EngineReply::Snapshot(raw) => raw,
+                _ => return Err(unexpected_reply("capture_snapshot")),
+            };
+
+            let mut registry = self.registry.lock().await;
+            let entry = registry
+                .tabs
+                .get(&tab_id)
+                .ok_or(BrowserError::TabNotFound { tab_id })?;
+            if entry.state.revision != revision {
+                return Err(BrowserError::NavigationInProgress { tab_id });
+            }
+            let base_opt = registry
+                .snapshot_cache
+                .get_with_mode(tab_id, revision, true)
+                .cloned();
+            let mut rng = OsRandom;
+            let snap = SnapshotBuilder::new(limits).build_with_baseline(
+                tab_id,
+                revision,
+                raw,
+                &mut registry.elements,
+                &mut rng,
+                base_opt.as_ref(),
+            )?;
+            registry
+                .snapshot_cache
+                .insert_with_mode(snap.clone(), false);
+            snap
+        };
+
+        let registry = self.registry.lock().await;
+        let targets = snapshot
+            .elements
+            .iter()
+            .filter(|el| el.visible)
+            .filter_map(|el| {
+                registry
+                    .elements
+                    .resolve(tab_id, el.element_id, revision)
+                    .ok()
+                    .map(|bridge_id| browser_engine::ScreenshotAnnotationTarget {
+                        element_id: el.element_id.to_string(),
+                        bridge_id: bridge_id.to_owned(),
+                        role: el.role.clone(),
+                        name: el.name.clone(),
+                    })
+            })
+            .collect();
+        Ok((revision, targets))
     }
 
     /// Resizes the host browser window to the requested logical dimensions.
