@@ -133,6 +133,32 @@ Element example:
 
 Never include password values. Mask sensitive values and avoid collecting hidden fields.
 
+### `page_read`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "max_chars": 16000,
+  "include_links": true,
+  "root_element_id": "el_7f31",
+  "expected_revision": 12
+}
+```
+`max_chars` accepts `256..=100000` (default `16000`); `include_links` defaults to `true`; `root_element_id` is optional and requires `expected_revision` when provided.
+
+Extracts main readable content (preferring `<main>`, `[role="main"]`, `<article>`, or the highest text-density container while stripping navigation, footer, aside, script, style, hidden, and sensitive form/input boilerplate) and converts headings, lists, links, code blocks, and HTML tables into bounded Markdown.
+
+Returns:
+- `tab_id`;
+- `url`;
+- `title`;
+- `markdown`;
+- `truncated`;
+- `char_count`;
+- `warnings`.
+
+Never include password or payment field values. Raw extracted text is never logged.
+
 ### `page_click`
 Input:
 ```json

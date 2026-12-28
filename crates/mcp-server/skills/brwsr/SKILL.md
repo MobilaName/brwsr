@@ -22,6 +22,7 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
 3. **Snapshot -> Act using `element_id` + `document_revision`**
    - Call `page_snapshot` (`tab_id`, `include_non_interactive: false` by default, `max_elements: 1..=2000`, default `500`).
    - Keep `include_non_interactive: false` when clicking/typing to keep snapshots fast and compact; set `include_non_interactive: true` only when you need to read page text, headings, or labels.
+   - **Reading articles, docs, and tables:** Prefer `page_read` (`tab_id`, optional `max_chars` `256..=100000` default `16000`, `include_links` default `true`, optional `root_element_id` + `expected_revision`) over `page_snapshot(include_non_interactive: true)` when you want to read page prose, code blocks, or HTML tables as compact Markdown.
    - If `truncated: true` is returned, raise `max_elements` (up to `2000`) or scroll and re-snapshot.
    - Save `document_revision` and pick target `element_id` values by `role`, `name`, `visible`, and `enabled`.
    - Pass `expected_revision: document_revision` to `page_click`, `page_hover`, `page_drag`, `page_type`, `page_press_key`, and `page_select_option`.

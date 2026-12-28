@@ -134,6 +134,46 @@
     }
   },
   {
+    "name": "page_read",
+    "description": "Extract main readable content, headings, links, code blocks, and HTML tables into compact, bounded Markdown.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_revision": {
+          "description": "Expected document revision when root_element_id is provided.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "include_links": {
+          "default": true,
+          "description": "Include link URLs as Markdown links.",
+          "type": "boolean"
+        },
+        "max_chars": {
+          "default": 16000,
+          "description": "Maximum character count of extracted Markdown (256..=100000, default 16000).",
+          "maximum": 100000,
+          "minimum": 256,
+          "type": "integer"
+        },
+        "root_element_id": {
+          "description": "Optional opaque element identifier to scope extraction to (requires expected_revision).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "page_click",
     "description": "Click an element identified by element_id at expected_revision.",
     "inputSchema": {

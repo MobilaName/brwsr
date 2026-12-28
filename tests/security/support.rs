@@ -9,8 +9,8 @@ use browser_engine::{
 };
 use mcp_server::{ConnectionManifest, DEFAULT_MANIFEST_FILENAME};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, RawSnapshot, ScrollRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, RawReadResult, RawSnapshot, ReadRequest,
+    ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use reqwest::StatusCode;
@@ -233,6 +233,14 @@ impl BrowserEngine for UrlSnapshotMockEngine {
         request: &SnapshotRequest,
     ) -> Result<RawSnapshot, BrowserError> {
         self.inner.capture_snapshot(tab_id, request)
+    }
+
+    fn read_page(
+        &mut self,
+        tab_id: TabId,
+        options: &ReadRequest,
+    ) -> Result<RawReadResult, BrowserError> {
+        self.inner.read_page(tab_id, options)
     }
     fn click(&mut self, tab_id: TabId, element_id: &str) -> Result<ActionOutcome, BrowserError> {
         self.inner.click(tab_id, element_id)

@@ -8,8 +8,8 @@ use browser_engine::{
 };
 use mcp_server::{McpServerConfig, McpServerHandle};
 use page_bridge::{
-    ActionOutcome, BridgeRequest, BridgeResponse, RawBridgeElement, RawSnapshot, ScrollRequest,
-    SnapshotRequest, TypeRequest, WaitRequest,
+    ActionOutcome, BridgeRequest, BridgeResponse, RawBridgeElement, RawReadResult, RawSnapshot,
+    ReadRequest, ScrollRequest, SnapshotRequest, TypeRequest, WaitRequest,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use reqwest::StatusCode;
@@ -454,6 +454,13 @@ async fn slice3_snapshot_interaction_wait_and_screenshot_handlers(
             request: &BridgeRequest,
         ) -> Result<BridgeResponse, BrowserError> {
             self.0.eval_bridge(tab_id, request)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.0.read_page(tab_id, options)
         }
         fn capture_snapshot(
             &mut self,
@@ -1030,6 +1037,14 @@ async fn slice3_per_tab_serialization_timeout_and_engine_errors(
         ) -> Result<RawSnapshot, BrowserError> {
             self.inner.capture_snapshot(tab_id, options)
         }
+
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
         fn click(
             &mut self,
             tab_id: TabId,
@@ -1461,6 +1476,14 @@ async fn credential_fill_types_username_password_otp_and_enforces_origin_and_rev
             options: &SnapshotRequest,
         ) -> Result<RawSnapshot, BrowserError> {
             self.inner.capture_snapshot(tab_id, options)
+        }
+
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
         }
         fn click(
             &mut self,
@@ -1903,6 +1926,13 @@ async fn page_select_option_validates_criteria_and_revision(
         ) -> Result<BridgeResponse, BrowserError> {
             self.0.eval_bridge(tab_id, request)
         }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.0.read_page(tab_id, options)
+        }
         fn capture_snapshot(
             &mut self,
             tab_id: TabId,
@@ -2242,6 +2272,13 @@ async fn page_drag_validates_target_delta_and_revision() -> Result<(), Box<dyn s
         ) -> Result<BridgeResponse, BrowserError> {
             self.0.eval_bridge(tab_id, request)
         }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.0.read_page(tab_id, options)
+        }
         fn capture_snapshot(
             &mut self,
             tab_id: TabId,
@@ -2500,6 +2537,14 @@ async fn page_dialog_respond_surfaces_pending_dialog_resolves_and_redacts_prompt
         ) -> Result<RawSnapshot, BrowserError> {
             self.inner.capture_snapshot(tab_id, options)
         }
+
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
         fn click(
             &mut self,
             tab_id: TabId,
@@ -2712,6 +2757,89 @@ async fn page_dialog_respond_surfaces_pending_dialog_resolves_and_redacts_prompt
     assert!(list_after["structuredContent"]["tabs"][0]
         .get("pending_dialog")
         .is_none());
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_read_extracts_markdown_validates_bounds_and_root_element(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (handle, actor) = EngineActor::spawn_thread(16, MockEngine::new)?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool(
+            "tabs_open",
+            json!({ "url": "https://docs.example.test/guide" }),
+        )
+        .await?;
+    let tab_id_str = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("tab_id")?
+        .to_owned();
+
+    let read_res = mcp
+        .call_tool(
+            "page_read",
+            json!({
+                "tab_id": tab_id_str,
+                "max_chars": 512,
+                "include_links": false
+            }),
+        )
+        .await?;
+    assert_ne!(read_res["isError"], json!(true));
+    assert_eq!(read_res["structuredContent"]["tab_id"], tab_id_str);
+    assert_eq!(
+        read_res["structuredContent"]["url"],
+        "https://docs.example.test/guide"
+    );
+    assert_eq!(read_res["structuredContent"]["truncated"], false);
+    assert!(read_res["structuredContent"]["markdown"].is_string());
+
+    // Below min (256) -> INVALID_ARGUMENT
+    let too_small = mcp
+        .call_tool(
+            "page_read",
+            json!({
+                "tab_id": tab_id_str,
+                "max_chars": 100
+            }),
+        )
+        .await?;
+    assert_eq!(too_small["isError"], json!(true));
+    assert_eq!(too_small["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Above max (100_000) -> RESOURCE_LIMIT
+    let too_large = mcp
+        .call_tool(
+            "page_read",
+            json!({
+                "tab_id": tab_id_str,
+                "max_chars": 100_001
+            }),
+        )
+        .await?;
+    assert_eq!(too_large["isError"], json!(true));
+    assert_eq!(too_large["structuredContent"]["code"], "RESOURCE_LIMIT");
+
+    // root_element_id without expected_revision -> INVALID_ARGUMENT
+    let missing_rev = mcp
+        .call_tool(
+            "page_read",
+            json!({
+                "tab_id": tab_id_str,
+                "root_element_id": "el_0000000000000001"
+            }),
+        )
+        .await?;
+    assert_eq!(missing_rev["isError"], json!(true));
+    assert_eq!(missing_rev["structuredContent"]["code"], "INVALID_ARGUMENT");
 
     server.shutdown().await;
     drop(mcp);
