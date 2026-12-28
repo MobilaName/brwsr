@@ -172,6 +172,26 @@ pub struct SnapshotRequest {
     pub max_text_len: usize,
     /// Maximum DOM depth to traverse.
     pub max_depth: usize,
+    /// Optional bridge-local element identifier to restrict traversal to its subtree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_element_id: Option<String>,
+    /// Whether to include only elements intersecting the viewport bounding box.
+    #[serde(default)]
+    pub viewport_only: bool,
+}
+
+impl SnapshotRequest {
+    /// Validates optional snapshot scoping parameters.
+    pub fn validate(&self) -> Result<(), browser_domain::BrowserError> {
+        if let Some(root_id) = &self.root_element_id {
+            if root_id.trim().is_empty() {
+                return Err(browser_domain::BrowserError::InvalidArgument {
+                    message: "root_element_id must not be empty".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Click interaction parameters.

@@ -20,7 +20,7 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
    - Always wait before snapshotting instead of polling with `page_snapshot`: use `page_wait` with `condition` in `"dom_ready" | "navigation_complete" | "element_visible" | "element_enabled" | "text_present" | "text_gone" | "url_matches" | "network_idle"` (`timeout_ms`: `1..=30000`, default `10000`; `element_id` required for `element_visible`/`element_enabled`; `text` required for `text_present`/`text_gone`; `pattern` required for `url_matches`; `idle_ms`: `100..=5000`, default `500` for `network_idle`).
 
 3. **Snapshot -> Act using `element_id` + `document_revision`**
-   - Call `page_snapshot` (`tab_id`, `include_non_interactive: false` by default, `max_elements: 1..=2000`, default `500`).
+   - Call `page_snapshot` (`tab_id`, `include_non_interactive: false` by default, `max_elements: 1..=2000` default `500`, optional `root_element_id` + `expected_revision` to scope to a subtree, `viewport_only: false` by default).
    - Keep `include_non_interactive: false` when clicking/typing to keep snapshots fast and compact; set `include_non_interactive: true` only when you need to read page text, headings, or labels.
    - **Reading articles, docs, and tables:** Prefer `page_read` (`tab_id`, optional `max_chars` `256..=100000` default `16000`, `include_links` default `true`, optional `root_element_id` + `expected_revision`) over `page_snapshot(include_non_interactive: true)` when you want to read page prose, code blocks, or HTML tables as compact Markdown.
    - If `truncated: true` is returned, raise `max_elements` (up to `2000`) or scroll and re-snapshot.

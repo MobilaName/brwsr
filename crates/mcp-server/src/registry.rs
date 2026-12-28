@@ -111,6 +111,23 @@ pub fn mvp_tools() -> Vec<Tool> {
                             Some(SnapshotLimits::DEFAULT_MAX_ELEMENTS as u64),
                         ),
                     ),
+                    (
+                        "root_element_id",
+                        non_empty_string_prop("Optional opaque element identifier to restrict traversal to its subtree (requires expected_revision)."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision when root_element_id is provided.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "viewport_only",
+                        bool_prop("Include only elements intersecting the viewport bounding box.", false),
+                    ),
                 ],
                 &["tab_id"],
             ),

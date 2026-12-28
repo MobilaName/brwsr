@@ -1826,6 +1826,148 @@ assert.equal(idleOk2.payload.result.performed, true);
     assert.equal(controlledInput.dispatchedEvents[1].type, 'change');
 }
 
+// Scoped snapshot filtering: root_element_id and viewport_only
+{
+    function makeScopedEl(tag, attrs = {}, text = '', rect = null) {
+        const el = {
+            tagName: tag.toUpperCase(),
+            attributes: { ...attrs },
+            children: [],
+            textContent: text,
+            isConnected: true,
+            style: {},
+            getAttribute(name) {
+                return Object.prototype.hasOwnProperty.call(this.attributes, name)
+                    ? String(this.attributes[name])
+                    : null;
+            },
+            hasAttribute(name) {
+                return Object.prototype.hasOwnProperty.call(this.attributes, name);
+            },
+            closest() { return null; },
+            getBoundingClientRect() {
+                return rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+            },
+        };
+        return el;
+    }
+
+    const headerBtn = makeScopedEl('button', {}, 'Header Action', { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 });
+    const modalTitle = makeScopedEl('h2', {}, 'Confirm Action', { left: 100, top: 100, right: 300, bottom: 130, width: 200, height: 30 });
+    const modalConfirmBtn = makeScopedEl('button', {}, 'Modal Confirm', { left: 100, top: 150, right: 200, bottom: 180, width: 100, height: 30 });
+    const modalOffscreenBtn = makeScopedEl('button', {}, 'Modal Offscreen', { left: 100, top: 900, right: 200, bottom: 930, width: 100, height: 30 });
+    const modal = makeScopedEl('div', { role: 'dialog', 'aria-label': 'Confirm Dialog' }, '', { left: 80, top: 80, right: 400, bottom: 950, width: 320, height: 870 });
+    modal.children = [modalTitle, modalConfirmBtn, modalOffscreenBtn];
+
+    const partialBtn = makeScopedEl('button', {}, 'Partial Bottom', { left: 10, top: 750, right: 110, bottom: 790, width: 100, height: 40 });
+    const aboveBtn = makeScopedEl('button', {}, 'Above Viewport', { left: 10, top: -60, right: 110, bottom: -20, width: 100, height: 40 });
+    const belowBtn = makeScopedEl('button', {}, 'Below Viewport', { left: 10, top: 800, right: 110, bottom: 840, width: 100, height: 40 });
+    const zeroBtn = makeScopedEl('button', {}, 'Zero Sized', { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
+
+    const scopedBody = makeScopedEl('body', {}, '');
+    scopedBody.children = [headerBtn, modal, partialBtn, aboveBtn, belowBtn, zeroBtn];
+
+    const scopedDoc = {
+        readyState: 'complete',
+        URL: 'https://scoped.test/page',
+        title: 'Scoped Test',
+        body: scopedBody,
+        documentElement: scopedBody,
+        querySelectorAll() { return []; },
+        getElementById() { return null; },
+        addEventListener() {},
+    };
+    const scopedSandbox = vm.createContext({
+        document: scopedDoc,
+        window: null,
+        innerWidth: 1024,
+        innerHeight: 768,
+        location: { href: 'https://scoped.test/page' },
+        Element: MockElement,
+        getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    });
+    scopedSandbox.window = scopedSandbox;
+    vm.runInContext(bridgeSource, scopedSandbox);
+    const scopedBridge = scopedSandbox.__agentBridge;
+
+    // 1. Full snapshot to obtain modal's bridge_id
+    const fullSnap = JSON.parse(scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_scoped_full',
+            revision: 1,
+            op: { op: 'snapshot', include_non_interactive: true, max_elements: 50 },
+        },
+    }));
+    const modalEl = fullSnap.payload.result.elements.find((e) => e.name === 'Confirm Dialog');
+    assert.ok(modalEl, 'modal dialog should be in full snapshot');
+
+    // 2. Scoped to root_element_id (modal subtree only)
+    const subtreeSnap = JSON.parse(scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_scoped_subtree',
+            revision: 1,
+            op: {
+                op: 'snapshot',
+                include_non_interactive: true,
+                max_elements: 50,
+                root_element_id: modalEl.bridge_id,
+            },
+        },
+    }));
+    const subtreeNames = subtreeSnap.payload.result.elements.map((e) => e.name);
+    assert.ok(subtreeNames.includes('Confirm Action'), 'modal heading should be included');
+    assert.ok(subtreeNames.includes('Modal Confirm'), 'modal confirm button should be included');
+    assert.ok(subtreeNames.includes('Modal Offscreen'), 'modal offscreen button should be included when viewport_only is false');
+    assert.ok(!subtreeNames.includes('Header Action'), 'header button outside modal must be excluded');
+    assert.ok(!subtreeNames.includes('Below Viewport'), 'below-viewport button outside modal must be excluded');
+
+    // 3. Unknown root_element_id returns element_not_found error
+    const missingRootRes = JSON.parse(scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_scoped_missing',
+            revision: 1,
+            op: {
+                op: 'snapshot',
+                include_non_interactive: false,
+                max_elements: 50,
+                root_element_id: 'b_nonexistent',
+            },
+        },
+    }));
+    assert.equal(missingRootRes.payload.result.status, 'error');
+    assert.equal(missingRootRes.payload.result.code, 'element_not_found');
+
+    // 4. viewport_only: true filters to elements intersecting [0, 0, 1024, 768]
+    const vpSnap = JSON.parse(scopedBridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 'req_scoped_vp',
+            revision: 1,
+            op: {
+                op: 'snapshot',
+                include_non_interactive: false,
+                max_elements: 50,
+                viewport_only: true,
+            },
+        },
+    }));
+    const vpNames = vpSnap.payload.result.elements.map((e) => e.name);
+    assert.ok(vpNames.includes('Header Action'), 'in-viewport button must be included');
+    assert.ok(vpNames.includes('Modal Confirm'), 'in-viewport modal button must be included');
+    assert.ok(vpNames.includes('Partial Bottom'), 'partially intersecting button must be included');
+    assert.ok(!vpNames.includes('Modal Offscreen'), 'offscreen modal button must be excluded');
+    assert.ok(!vpNames.includes('Above Viewport'), 'above-viewport button must be excluded');
+    assert.ok(!vpNames.includes('Below Viewport'), 'below-viewport button must be excluded');
+    assert.ok(!vpNames.includes('Zero Sized'), 'zero-sized element must be excluded');
+}
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
 }

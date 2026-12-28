@@ -545,6 +545,7 @@
             ok: true,
             element: el,
             doc: entry.doc,
+            frameMeta: entry.frameMeta || null,
             frameEl: entry.frameMeta ? entry.frameMeta.frameEl : null,
             parentDoc: entry.frameMeta ? entry.frameMeta.parentDoc : null
         };
@@ -802,18 +803,74 @@
         }
     }
 
+    function hasHiddenAncestor(el, doc) {
+        var cur = el ? el.parentElement : null;
+        while (cur) {
+            if (!isVisible(cur, doc)) {
+                return true;
+            }
+            cur = cur.parentElement;
+        }
+        return false;
+    }
+
+    function isInViewport(el, doc, frameMeta) {
+        if (!el || typeof el.getBoundingClientRect !== 'function') {
+            return true;
+        }
+        var win = global;
+        var topDoc = global.document;
+        var vw = (win && typeof win.innerWidth === 'number' && win.innerWidth > 0)
+            ? win.innerWidth
+            : (topDoc && topDoc.documentElement && topDoc.documentElement.clientWidth) || 0;
+        var vh = (win && typeof win.innerHeight === 'number' && win.innerHeight > 0)
+            ? win.innerHeight
+            : (topDoc && topDoc.documentElement && topDoc.documentElement.clientHeight) || 0;
+        if (vw <= 0 || vh <= 0) {
+            return true;
+        }
+        var rect = el.getBoundingClientRect();
+        if (!rect) {
+            return false;
+        }
+        var left = rect.left;
+        var top = rect.top;
+        var right = rect.right;
+        var bottom = rect.bottom;
+        if (frameMeta && frameMeta.frameEl && typeof frameMeta.frameEl.getBoundingClientRect === 'function') {
+            var fRect = frameMeta.frameEl.getBoundingClientRect();
+            if (!fRect || fRect.right <= 0 || fRect.left >= vw || fRect.bottom <= 0 || fRect.top >= vh) {
+                return false;
+            }
+            left += fRect.left;
+            right += fRect.left;
+            top += fRect.top;
+            bottom += fRect.top;
+        }
+        return right > 0 && left < vw && bottom > 0 && top < vh;
+    }
+
     function collectSnapshot(req) {
         var doc = global.document;
         if (!doc) {
             return makeErrorResult('internal', 'document is unavailable');
+        }
+        var resolvedRoot = null;
+        if (typeof req.root_element_id === 'string' && req.root_element_id.length > 0) {
+            var resolved = resolveElement(req.root_element_id);
+            if (!resolved.ok) {
+                return makeErrorResult(resolved.code, resolved.message);
+            }
+            resolvedRoot = resolved;
         }
         state.registry.clear();
         var maxElements = Math.max(1, Math.min(Number(req.max_elements) || 500, state.maxRegistrySize));
         var maxTextLen = Math.max(1, Number(req.max_text_len) || 200);
         var maxDepth = Math.max(1, Number(req.max_depth) || 16);
         var includeNonInteractive = Boolean(req.include_non_interactive);
+        var viewportOnly = Boolean(req.viewport_only);
 
-        if (isNonHtmlDocument(doc)) {
+        if (!resolvedRoot && isNonHtmlDocument(doc)) {
             return collectNonHtmlSnapshot(doc, maxElements, maxTextLen);
         }
 
@@ -821,11 +878,24 @@
         var truncated = false;
         var warnings = [];
         var frameState = { nextFrameId: 0, crossOriginCount: 0, maxFrameDepthReached: false };
-        var root = doc.body || doc.documentElement;
         var visited = typeof Set === 'function' ? new Set() : null;
-        var stack = root
-            ? [{ node: root, depth: 0, ancestorHidden: false, doc: doc, frameMeta: null, frameDepth: 0 }]
-            : [];
+        var stack = [];
+        if (resolvedRoot) {
+            var rootDoc = resolvedRoot.doc || doc;
+            stack.push({
+                node: resolvedRoot.element,
+                depth: 0,
+                ancestorHidden: hasHiddenAncestor(resolvedRoot.element, rootDoc),
+                doc: rootDoc,
+                frameMeta: resolvedRoot.frameMeta || null,
+                frameDepth: resolvedRoot.frameMeta ? 1 : 0
+            });
+        } else {
+            var root = doc.body || doc.documentElement;
+            if (root) {
+                stack.push({ node: root, depth: 0, ancestorHidden: false, doc: doc, frameMeta: null, frameDepth: 0 });
+            }
+        }
 
         while (stack.length > 0) {
             var item = stack.pop();
@@ -845,7 +915,7 @@
             var selfHidden = item.ancestorHidden || !isVisible(el, item.doc);
             var role = inferRole(el);
             var interactive = isInteractive(el, role);
-            if (interactive || (includeNonInteractive && el !== item.doc.body)) {
+            if ((interactive || (includeNonInteractive && el !== item.doc.body)) && (!viewportOnly || isInViewport(el, item.doc, item.frameMeta))) {
                 if (elements.length >= maxElements) {
                     truncated = true;
                     pushWarningOnce(warnings, 'element limit reached');

@@ -55,11 +55,15 @@ async fn security_stale_element_ids_cannot_target_replacement_document(
     let snap1 = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 100,
                 max_text_len: 256,
                 max_depth: 16,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await?;

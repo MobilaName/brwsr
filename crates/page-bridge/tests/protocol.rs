@@ -1,7 +1,7 @@
 use browser_domain::DocumentRevision;
 use page_bridge::{
     ActionOutcome, BridgeError, BridgeErrorCode, BridgeEvent, BridgeEventKind, BridgeMessage,
-    BridgeOp, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
+    BridgeOp, BridgePayload, BridgeProtocolError, BridgeRequest, BridgeResponse, BridgeResult,
     BridgeWaitCondition, ClickRequest, DragRequest, HoverRequest, KeyModifier, PressKeyRequest,
     RawBridgeElement, RawReadResult, RawSnapshot, ReadRequest, ScrollDirection, ScrollRequest,
     SelectRequest, SnapshotRequest, TypeRequest, WaitRequest, BRIDGE_PROTOCOL_VERSION,
@@ -20,6 +20,8 @@ fn snapshot_request_round_trips_with_protocol_version() -> Result<(), BridgeErro
             max_elements: 500,
             max_text_len: 512,
             max_depth: 16,
+            root_element_id: None,
+            viewport_only: false,
         }),
     };
     let msg = BridgeMessage::request(req);
@@ -28,6 +30,60 @@ fn snapshot_request_round_trips_with_protocol_version() -> Result<(), BridgeErro
     let json = msg.to_json()?;
     let decoded = BridgeMessage::from_json(&json)?;
     assert_eq!(decoded, msg);
+    Ok(())
+}
+
+#[test]
+fn snapshot_request_supports_scoping_viewport_only_backwards_compat_and_validation(
+) -> Result<(), BridgeError> {
+    let scoped = SnapshotRequest {
+        include_non_interactive: true,
+        max_elements: 100,
+        max_text_len: 200,
+        max_depth: 12,
+        root_element_id: Some("b_42".to_string()),
+        viewport_only: true,
+    };
+    scoped
+        .validate()
+        .map_err(|err| BridgeError::InvalidMessage(serde::de::Error::custom(err.to_string())))?;
+
+    let msg = BridgeMessage::request(BridgeRequest {
+        request_id: "req_scoped".to_string(),
+        revision: DocumentRevision::first(),
+        op: BridgeOp::Snapshot(scoped),
+    });
+    let json = msg.to_json()?;
+    assert_eq!(BridgeMessage::from_json(&json)?, msg);
+
+    // Legacy JSON without root_element_id or viewport_only deserializes cleanly.
+    let legacy_json = r#"{"version":1,"payload":{"kind":"request","request_id":"req_legacy","revision":1,"op":{"op":"snapshot","include_non_interactive":false,"max_elements":500,"max_text_len":512,"max_depth":16}}}"#;
+    let legacy = BridgeMessage::from_json(legacy_json)?;
+    let BridgePayload::Request(BridgeRequest {
+        op: BridgeOp::Snapshot(legacy_req),
+        ..
+    }) = legacy.payload
+    else {
+        return Err(BridgeError::InvalidMessage(serde::de::Error::custom(
+            "expected snapshot request",
+        )));
+    };
+    assert_eq!(legacy_req.root_element_id, None);
+    assert!(!legacy_req.viewport_only);
+
+    // Empty/whitespace root_element_id is rejected by validate().
+    let empty_root = SnapshotRequest {
+        include_non_interactive: false,
+        max_elements: 10,
+        max_text_len: 100,
+        max_depth: 8,
+        root_element_id: Some("   ".to_string()),
+        viewport_only: false,
+    };
+    assert!(matches!(
+        empty_root.validate(),
+        Err(ref err) if err.error_code() == "INVALID_ARGUMENT"
+    ));
     Ok(())
 }
 

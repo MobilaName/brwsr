@@ -327,12 +327,16 @@ async fn engine_actor_never_receives_commands_after_tab_close() {
         handle
             .capture_snapshot(
                 tab.tab_id,
+                None,
+                None,
                 &SnapshotRequest {
                     include_non_interactive: false,
                     max_elements: 100,
                     max_text_len: 200,
                     max_depth: 10,
-                }
+                    root_element_id: None,
+                    viewport_only: false,
+                },
             )
             .await
             .expect_err("snapshot after close")
@@ -593,11 +597,15 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
     let snapshot = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 50,
                 max_text_len: 100,
                 max_depth: 8,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -896,11 +904,15 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
     let snap = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 50,
                 max_text_len: 100,
                 max_depth: 8,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -965,11 +977,15 @@ async fn press_key_validates_revision_with_and_without_element_id() {
     let snap = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 50,
                 max_text_len: 100,
                 max_depth: 8,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -1098,11 +1114,15 @@ async fn drag_validates_target_delta_and_revisions() {
     let snap = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 50,
                 max_text_len: 100,
                 max_depth: 8,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -1389,11 +1409,15 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
     let snap = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 100,
                 max_text_len: 200,
                 max_depth: 16,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -1427,11 +1451,15 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
     let snap_with_dialog = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: false,
                 max_elements: 100,
                 max_text_len: 200,
                 max_depth: 16,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -1494,11 +1522,15 @@ async fn read_page_resolves_root_element_id_rejects_stale_and_bounds_max_chars()
     let snap = handle
         .capture_snapshot(
             tab.tab_id,
+            None,
+            None,
             &SnapshotRequest {
                 include_non_interactive: true,
                 max_elements: 50,
                 max_text_len: 100,
                 max_depth: 8,
+                root_element_id: None,
+                viewport_only: false,
             },
         )
         .await
@@ -1553,6 +1585,95 @@ async fn read_page_resolves_root_element_id_rejects_stale_and_bounds_max_chars()
                 include_links: true,
                 root_element_id: None,
             },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale_err.error_code(), "STALE_ELEMENT");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn capture_snapshot_resolves_root_element_id_rejects_stale_and_forwards_viewport_only() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, move || {
+        let mut spy = SpyMockEngine::new(log);
+        spy.default_snapshot = Some(RawSnapshot {
+            url: "https://example.test".to_owned(),
+            title: "Scoped".to_owned(),
+            elements: vec![RawBridgeElement {
+                bridge_id: "b_modal".to_owned(),
+                role: "dialog".to_owned(),
+                name: Some("Modal".to_owned()),
+                text: None,
+                visible: true,
+                enabled: true,
+                checked: None,
+                selected: None,
+                sensitive: false,
+                input_type: None,
+                value: None,
+                frame_id: None,
+            }],
+            truncated: false,
+            warnings: Vec::new(),
+        });
+        spy
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.test"))
+        .await
+        .unwrap();
+    let base_req = SnapshotRequest {
+        include_non_interactive: true,
+        max_elements: 50,
+        max_text_len: 100,
+        max_depth: 8,
+        root_element_id: None,
+        viewport_only: false,
+    };
+    let snap = handle
+        .capture_snapshot(tab.tab_id, None, None, &base_req)
+        .await
+        .unwrap();
+    let root_el = snap.elements[0].element_id;
+
+    // Missing expected_revision with root_element_id is rejected.
+    let err = handle
+        .capture_snapshot(tab.tab_id, Some(root_el), None, &base_req)
+        .await
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_ARGUMENT");
+
+    // Valid root_element_id + expected_revision + viewport_only succeeds.
+    let scoped_req = SnapshotRequest {
+        viewport_only: true,
+        ..base_req.clone()
+    };
+    let scoped_snap = handle
+        .capture_snapshot(
+            tab.tab_id,
+            Some(root_el),
+            Some(snap.document_revision),
+            &scoped_req,
+        )
+        .await
+        .unwrap();
+    assert_eq!(scoped_snap.tab_id, tab.tab_id);
+
+    // Navigating bumps revision and makes root_el stale.
+    handle
+        .navigate(tab.tab_id, "https://example.test/next")
+        .await
+        .unwrap();
+    let stale_err = handle
+        .capture_snapshot(
+            tab.tab_id,
+            Some(root_el),
+            Some(snap.document_revision),
+            &scoped_req,
         )
         .await
         .unwrap_err();

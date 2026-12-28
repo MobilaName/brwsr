@@ -118,6 +118,8 @@ mod macos_select_tests {
             max_elements: 100,
             max_text_len: 512,
             max_depth: 16,
+            root_element_id: None,
+            viewport_only: false,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -251,6 +253,8 @@ mod macos_select_tests {
                     max_elements: 100,
                     max_text_len: 512,
                     max_depth: 16,
+                    root_element_id: None,
+                    viewport_only: false,
                 },
             )
             .expect("snapshot after select");
