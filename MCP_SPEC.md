@@ -106,10 +106,13 @@ Input:
 {
   "tab_id": "tab_...",
   "include_non_interactive": false,
-  "max_elements": 500
+  "max_elements": 500,
+  "root_element_id": "el_7f31",
+  "expected_revision": 12,
+  "viewport_only": false
 }
 ```
-`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`.
+`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`; `root_element_id` is optional and restricts traversal to that element's subtree (requires `expected_revision`); `viewport_only` defaults to `false` and restricts collected elements to those intersecting the viewport bounding box.
 
 Returns:
 - `tab_id`;

@@ -64,6 +64,10 @@ struct PageSnapshotArgs {
     #[serde(default)]
     include_non_interactive: bool,
     max_elements: Option<usize>,
+    root_element_id: Option<String>,
+    expected_revision: Option<DocumentRevision>,
+    #[serde(default)]
+    viewport_only: bool,
 }
 
 fn default_true() -> bool {
@@ -565,12 +569,27 @@ fn action_result(
     CallToolResult::structured(obj)
 }
 
+fn parse_optional_root_element(
+    root_element_id: Option<&str>,
+    expected_revision: Option<DocumentRevision>,
+) -> Result<Option<ElementId>, BrowserError> {
+    let parsed = root_element_id.map(ElementId::parse).transpose()?;
+    if parsed.is_some() && expected_revision.is_none() {
+        return Err(BrowserError::InvalidArgument {
+            message: "expected_revision is required when root_element_id is provided".to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
 async fn handle_page_snapshot(
     handle: Option<&BrowserHandle>,
     arguments: Option<JsonObject>,
 ) -> Result<CallToolResult, BrowserError> {
     let args: PageSnapshotArgs = parse_args(arguments)?;
     let tab_id = TabId::parse(&args.tab_id)?;
+    let root_element_id =
+        parse_optional_root_element(args.root_element_id.as_deref(), args.expected_revision)?;
     let max_elements = args
         .max_elements
         .unwrap_or(SnapshotLimits::DEFAULT_MAX_ELEMENTS);
@@ -585,8 +604,12 @@ async fn handle_page_snapshot(
         max_elements: limits.max_elements,
         max_text_len: limits.max_text_chars,
         max_depth: DEFAULT_SNAPSHOT_MAX_DEPTH,
+        root_element_id: None,
+        viewport_only: args.viewport_only,
     };
-    let snapshot = handle.capture_snapshot(tab_id, &req).await?;
+    let snapshot = handle
+        .capture_snapshot(tab_id, root_element_id, args.expected_revision, &req)
+        .await?;
     let value = serde_json::to_value(&snapshot).map_err(|err| BrowserError::EngineError {
         detail: format!("failed to serialize snapshot: {err}"),
     })?;
@@ -599,16 +622,8 @@ async fn handle_page_read(
 ) -> Result<CallToolResult, BrowserError> {
     let args: PageReadArgs = parse_args(arguments)?;
     let tab_id = TabId::parse(&args.tab_id)?;
-    let root_element_id = args
-        .root_element_id
-        .as_deref()
-        .map(ElementId::parse)
-        .transpose()?;
-    if root_element_id.is_some() && args.expected_revision.is_none() {
-        return Err(BrowserError::InvalidArgument {
-            message: "expected_revision is required when root_element_id is provided".to_owned(),
-        });
-    }
+    let root_element_id =
+        parse_optional_root_element(args.root_element_id.as_deref(), args.expected_revision)?;
     let req = ReadRequest {
         max_chars: args.max_chars.unwrap_or(DEFAULT_READ_MAX_CHARS),
         include_links: args.include_links,

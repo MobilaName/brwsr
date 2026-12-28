@@ -2846,3 +2846,251 @@ async fn page_read_extracts_markdown_validates_bounds_and_root_element(
     actor.join().ok();
     Ok(())
 }
+
+#[tokio::test]
+async fn page_snapshot_supports_root_element_id_viewport_only_and_rejects_stale(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let recorded_reqs: std::sync::Arc<std::sync::Mutex<Vec<SnapshotRequest>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded_for_actor = std::sync::Arc::clone(&recorded_reqs);
+
+    struct RecordingSeededEngine {
+        inner: MockEngine,
+        recorded: std::sync::Arc<std::sync::Mutex<Vec<SnapshotRequest>>>,
+    }
+    impl BrowserEngine for RecordingSeededEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn engine_info(&self) -> EngineInfo {
+            self.inner.engine_info()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.inner.create_tab(initial_url)?;
+            self.inner
+                .set_tab_snapshot(state.tab_id, sample_raw_snapshot())?;
+            self.inner.tab_state(state.tab_id)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::BridgeRequest,
+        ) -> Result<page_bridge::BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            if let Ok(mut guard) = self.recorded.lock() {
+                guard.push(options.clone());
+            }
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
+    }
+
+    let (handle, actor) = EngineActor::spawn_thread(16, move || RecordingSeededEngine {
+        inner: MockEngine::new(),
+        recorded: recorded_for_actor,
+    })?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let open = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.test/" }))
+        .await?;
+    let tab_id = open["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+
+    // Baseline snapshot to get a valid element_id + document_revision.
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    assert_eq!(snap["isError"], json!(false));
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing document_revision")?;
+    let el_id = snap["structuredContent"]["elements"][0]["element_id"]
+        .as_str()
+        .ok_or("missing element_id")?
+        .to_owned();
+
+    // root_element_id without expected_revision -> INVALID_ARGUMENT
+    let missing_rev = mcp
+        .call_tool(
+            "page_snapshot",
+            json!({
+                "tab_id": tab_id,
+                "root_element_id": el_id
+            }),
+        )
+        .await?;
+    assert_eq!(missing_rev["isError"], json!(true));
+    assert_eq!(missing_rev["structuredContent"]["code"], "INVALID_ARGUMENT");
+
+    // Scoped snapshot with root_element_id + expected_revision + viewport_only succeeds.
+    let scoped = mcp
+        .call_tool(
+            "page_snapshot",
+            json!({
+                "tab_id": tab_id,
+                "root_element_id": el_id,
+                "expected_revision": rev,
+                "viewport_only": true
+            }),
+        )
+        .await?;
+    assert_eq!(scoped["isError"], json!(false));
+
+    {
+        let guard = recorded_reqs.lock().map_err(|_| "mutex poisoned")?;
+        assert_eq!(guard.len(), 2);
+        assert_eq!(guard[0].root_element_id, None);
+        assert!(!guard[0].viewport_only);
+        assert!(guard[1].root_element_id.is_some());
+        assert!(guard[1].viewport_only);
+    }
+
+    // Navigating bumps revision and makes root_element_id stale -> STALE_ELEMENT.
+    let nav = mcp
+        .call_tool(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": "https://example.test/next" }),
+        )
+        .await?;
+    assert_eq!(nav["isError"], json!(false));
+
+    let stale = mcp
+        .call_tool(
+            "page_snapshot",
+            json!({
+                "tab_id": tab_id,
+                "root_element_id": el_id,
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(stale["isError"], json!(true));
+    assert_eq!(stale["structuredContent"]["code"], "STALE_ELEMENT");
+
+    server.shutdown().await;
+    drop(mcp);
+    actor.join().ok();
+    Ok(())
+}

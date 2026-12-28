@@ -109,6 +109,11 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "expected_revision": {
+          "description": "Expected document revision when root_element_id is provided.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "include_non_interactive": {
           "default": false,
           "description": "Include non-interactive elements in the snapshot.",
@@ -121,10 +126,20 @@
           "minimum": 1,
           "type": "integer"
         },
+        "root_element_id": {
+          "description": "Optional opaque element identifier to restrict traversal to its subtree (requires expected_revision).",
+          "minLength": 1,
+          "type": "string"
+        },
         "tab_id": {
           "description": "Opaque identifier of the target tab.",
           "minLength": 1,
           "type": "string"
+        },
+        "viewport_only": {
+          "default": false,
+          "description": "Include only elements intersecting the viewport bounding box.",
+          "type": "boolean"
         }
       },
       "required": [
