@@ -113,12 +113,23 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
 
     assert_eq!(
         actual_tools.as_array().map(Vec::len),
-        Some(30),
-        "expected exactly 30 tools"
+        Some(31),
+        "expected exactly 31 tools"
     );
     assert_eq!(
         actual_tools, &expected_tools,
         "tools/list output must match committed golden schema"
+    );
+
+    let names: Vec<&str> = actual_tools
+        .as_array()
+        .ok_or("tools must be an array")?
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"page_act_batch"),
+        "page_act_batch must be exposed in tools/list"
     );
 
     let future_tools = [
@@ -127,12 +138,6 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
         "browser_profile_switch",
         "page_evaluate",
     ];
-    let names: Vec<&str> = actual_tools
-        .as_array()
-        .ok_or("tools must be an array")?
-        .iter()
-        .filter_map(|tool| tool["name"].as_str())
-        .collect();
     for future_tool in future_tools {
         assert!(
             !names.contains(&future_tool),

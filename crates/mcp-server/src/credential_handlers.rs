@@ -6,7 +6,7 @@ use credentials::{
     CredentialKind, CredentialService, ResolveRequest, SaveCredential, SecretValue,
     UpdateCredential,
 };
-use page_bridge::TypeRequest;
+use page_bridge::{ActionOutcome, TypeRequest};
 use rmcp::model::{CallToolResult, JsonObject};
 use serde::Deserialize;
 use serde_json::json;
@@ -57,7 +57,7 @@ struct CredentialFillArgs {
     entry_id: Option<String>,
 }
 
-fn require_credentials(
+pub(crate) fn require_credentials(
     service: Option<&CredentialService>,
 ) -> Result<&CredentialService, BrowserError> {
     service.ok_or_else(|| BrowserError::EngineError {
@@ -117,6 +117,42 @@ pub(crate) fn handle_credential_update(
     })))
 }
 
+pub(crate) struct CredentialFillTarget {
+    pub kind: CredentialKind,
+    pub domain: Option<String>,
+    pub username: Option<String>,
+    pub entry_id: Option<EntryId>,
+}
+
+pub(crate) async fn execute_credential_fill(
+    handle: &BrowserHandle,
+    credentials: Option<&CredentialService>,
+    tab_id: TabId,
+    element_id: ElementId,
+    expected_revision: DocumentRevision,
+    target: CredentialFillTarget,
+) -> Result<(EntryId, ActionOutcome), BrowserError> {
+    let service = require_credentials(credentials)?;
+    let tab = handle.tab_state(tab_id).await?;
+    let resolved = service.resolve(&ResolveRequest {
+        tab_url: tab.url,
+        kind: target.kind,
+        domain: target.domain,
+        username: target.username,
+        entry_id: target.entry_id,
+    })?;
+
+    let req = TypeRequest {
+        element_id: String::new(),
+        text: resolved.value.expose().to_owned(),
+        clear_first: true,
+    };
+    let outcome = handle
+        .type_text(tab_id, element_id, expected_revision, req)
+        .await?;
+    Ok((resolved.entry_id, outcome))
+}
+
 pub(crate) async fn handle_credential_fill(
     handle: Option<&BrowserHandle>,
     credentials: Option<&CredentialService>,
@@ -130,29 +166,24 @@ pub(crate) async fn handle_credential_fill(
     let username = optional_non_empty("username", args.username.as_deref())?.map(str::to_owned);
 
     let handle = require_handle(handle)?;
-    let service = require_credentials(credentials)?;
-
-    let tab = handle.tab_state(tab_id).await?;
-    let resolved = service.resolve(&ResolveRequest {
-        tab_url: tab.url,
-        kind: args.kind,
-        domain,
-        username,
-        entry_id,
-    })?;
-
-    let req = TypeRequest {
-        element_id: String::new(),
-        text: resolved.value.expose().to_owned(),
-        clear_first: true,
-    };
-    let _outcome = handle
-        .type_text(tab_id, element_id, args.expected_revision, req)
-        .await?;
+    let (resolved_entry_id, _outcome) = execute_credential_fill(
+        handle,
+        credentials,
+        tab_id,
+        element_id,
+        args.expected_revision,
+        CredentialFillTarget {
+            kind: args.kind,
+            domain,
+            username,
+            entry_id,
+        },
+    )
+    .await?;
 
     Ok(CallToolResult::structured(json!({
         "ok": true,
         "kind": args.kind,
-        "entry_id": resolved.entry_id,
+        "entry_id": resolved_entry_id,
     })))
 }

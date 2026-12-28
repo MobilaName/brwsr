@@ -4,7 +4,7 @@
 //! and the committed golden schema fixture. Future tools listed in `MCP_SPEC.md`
 //! §7 are intentionally excluded.
 
-use std::sync::Arc;
+mod helpers;
 
 use browser_domain::SnapshotLimits;
 use browser_engine::{MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
@@ -12,12 +12,17 @@ use credentials::service::{
     MAX_ALLOWED_DOMAINS, MAX_DOMAIN_LEN, MAX_LABEL_LEN, MAX_PASSWORD_LEN, MAX_TOTP_SECRET_LEN,
     MAX_USERNAME_LEN,
 };
+use helpers::{
+    bool_prop, bounded_string_prop, element_revision_schema, enum_array_prop, enum_prop, int_prop,
+    non_empty_string_prop, object_schema, page_act_batch_schema, signed_int_prop, string_prop,
+    tab_id_only_schema, tool,
+};
 use page_bridge::{
     DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_DRAG_DELTA, MAX_NETWORK_IDLE_MS,
     MAX_READ_MAX_CHARS, MIN_NETWORK_IDLE_MS, MIN_READ_MAX_CHARS,
 };
 use rmcp::model::Tool;
-use serde_json::{json, Map, Value};
+use serde_json::json;
 use transcription::{DEFAULT_READ_LIMIT, MAX_READ_LIMIT};
 
 /// Maximum pixel distance accepted by `page_scroll`.
@@ -26,6 +31,8 @@ pub const MAX_SCROLL_AMOUNT: u64 = 10_000;
 pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 10_000;
 /// Maximum timeout in milliseconds accepted by `page_wait`.
 pub const MAX_WAIT_TIMEOUT_MS: u64 = 30_000;
+/// Maximum number of steps accepted by `page_act_batch`.
+pub const MAX_BATCH_STEPS: usize = 20;
 
 /// Builds the complete list of MVP tools returned by `tools/list`.
 #[must_use]
@@ -409,6 +416,11 @@ pub fn mvp_tools() -> Vec<Tool> {
             ),
         ),
         tool(
+            "page_act_batch",
+            "Execute a bounded sequence (1-20 steps) of interaction primitives (click, hover, type, press_key, select_option, scroll, wait, credential_fill) in a single round-trip, aborting on the first failure or navigation.",
+            page_act_batch_schema(),
+        ),
+        tool(
             "page_screenshot",
             "Capture a bounded screenshot of the tab, a specific element, the full scrollable page, or an annotated Set-of-Mark view in png or jpeg format.",
             object_schema(
@@ -759,171 +771,4 @@ pub fn mvp_tools() -> Vec<Tool> {
             ),
         ),
     ]
-}
-
-fn tool(name: &'static str, description: &'static str, schema: Map<String, Value>) -> Tool {
-    Tool::new(name, description, Arc::new(schema))
-}
-
-fn tab_id_only_schema(tab_id_desc: &str) -> Map<String, Value> {
-    object_schema(
-        vec![("tab_id", non_empty_string_prop(tab_id_desc))],
-        &["tab_id"],
-    )
-}
-
-fn object_schema(properties: Vec<(&str, Value)>, required: &[&str]) -> Map<String, Value> {
-    let mut props = Map::new();
-    for (name, prop_schema) in properties {
-        props.insert(name.to_owned(), prop_schema);
-    }
-
-    let mut schema = Map::new();
-    schema.insert("type".to_owned(), Value::String("object".to_owned()));
-    schema.insert("properties".to_owned(), Value::Object(props));
-    if !required.is_empty() {
-        schema.insert(
-            "required".to_owned(),
-            Value::Array(
-                required
-                    .iter()
-                    .map(|field| Value::String((*field).to_owned()))
-                    .collect(),
-            ),
-        );
-    }
-    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
-    schema
-}
-
-fn string_prop(description: &str) -> Value {
-    json!({
-        "type": "string",
-        "description": description,
-    })
-}
-
-fn non_empty_string_prop(description: &str) -> Value {
-    json!({
-        "type": "string",
-        "minLength": 1,
-        "description": description,
-    })
-}
-
-fn bounded_string_prop(description: &str, min_length: Option<usize>, max_length: usize) -> Value {
-    let mut obj = Map::new();
-    obj.insert("type".to_owned(), Value::String("string".to_owned()));
-    if let Some(min) = min_length {
-        obj.insert("minLength".to_owned(), Value::from(min));
-    }
-    obj.insert("maxLength".to_owned(), Value::from(max_length));
-    obj.insert(
-        "description".to_owned(),
-        Value::String(description.to_owned()),
-    );
-    Value::Object(obj)
-}
-
-fn bool_prop(description: &str, default: bool) -> Value {
-    json!({
-        "type": "boolean",
-        "default": default,
-        "description": description,
-    })
-}
-
-fn int_prop(description: &str, minimum: u64, maximum: Option<u64>, default: Option<u64>) -> Value {
-    let mut obj = Map::new();
-    obj.insert("type".to_owned(), Value::String("integer".to_owned()));
-    obj.insert("minimum".to_owned(), Value::from(minimum));
-    if let Some(max) = maximum {
-        obj.insert("maximum".to_owned(), Value::from(max));
-    }
-    if let Some(def) = default {
-        obj.insert("default".to_owned(), Value::from(def));
-    }
-    obj.insert(
-        "description".to_owned(),
-        Value::String(description.to_owned()),
-    );
-    Value::Object(obj)
-}
-
-fn signed_int_prop(description: &str, minimum: i64, maximum: i64) -> Value {
-    json!({
-        "type": "integer",
-        "minimum": minimum,
-        "maximum": maximum,
-        "description": description,
-    })
-}
-
-fn enum_prop(description: &str, variants: &[&str], default: Option<&str>) -> Value {
-    let mut obj = Map::new();
-    obj.insert("type".to_owned(), Value::String("string".to_owned()));
-    obj.insert(
-        "enum".to_owned(),
-        Value::Array(
-            variants
-                .iter()
-                .map(|v| Value::String((*v).to_owned()))
-                .collect(),
-        ),
-    );
-    if let Some(def) = default {
-        obj.insert("default".to_owned(), Value::String(def.to_owned()));
-    }
-    obj.insert(
-        "description".to_owned(),
-        Value::String(description.to_owned()),
-    );
-    Value::Object(obj)
-}
-
-fn enum_array_prop(description: &str, variants: &[&str]) -> Value {
-    let mut items = Map::new();
-    items.insert("type".to_owned(), Value::String("string".to_owned()));
-    items.insert(
-        "enum".to_owned(),
-        Value::Array(
-            variants
-                .iter()
-                .map(|v| Value::String((*v).to_owned()))
-                .collect(),
-        ),
-    );
-    let mut obj = Map::new();
-    obj.insert("type".to_owned(), Value::String("array".to_owned()));
-    obj.insert("items".to_owned(), Value::Object(items));
-    obj.insert(
-        "description".to_owned(),
-        Value::String(description.to_owned()),
-    );
-    Value::Object(obj)
-}
-
-fn element_revision_schema() -> Map<String, Value> {
-    object_schema(
-        vec![
-            (
-                "tab_id",
-                non_empty_string_prop("Opaque identifier of the target tab."),
-            ),
-            (
-                "element_id",
-                non_empty_string_prop("Opaque element identifier from the latest snapshot."),
-            ),
-            (
-                "expected_revision",
-                int_prop(
-                    "Expected document revision for stale-element protection.",
-                    0,
-                    None,
-                    None,
-                ),
-            ),
-        ],
-        &["tab_id", "element_id", "expected_revision"],
-    )
 }
