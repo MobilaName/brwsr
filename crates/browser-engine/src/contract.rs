@@ -29,6 +29,7 @@ fn default_snapshot_request() -> SnapshotRequest {
         max_depth: 16,
         root_element_id: None,
         viewport_only: false,
+        focus: None,
     }
 }
 

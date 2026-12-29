@@ -5,10 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
 
 use browser_domain::{
     BrowserError, DialogAction, DialogInfo, DialogPolicy, DialogResponse, DocumentRevision,
@@ -20,8 +17,8 @@ use browser_engine::{
 };
 use page_bridge::{
     ActionOutcome, BridgeEventKind, BridgeMessage, BridgeOp, BridgePayload, BridgeRequest,
-    BridgeResponse, BridgeWaitCondition, ClickRequest, HoverRequest, RawReadResult, RawSnapshot,
-    ReadRequest, SnapshotRequest, WaitRequest, BRIDGE_JS_V1,
+    BridgeResponse, ClickRequest, HoverRequest, RawReadResult, RawSnapshot, ReadRequest,
+    SnapshotRequest, BRIDGE_JS_V1,
 };
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
@@ -41,6 +38,7 @@ use crate::bridge;
 use crate::downloads::DownloadStore;
 use crate::permissions::permission_policy;
 use crate::protocol::{LoadStage, ReplyTx, WryCommand, WryUserEvent};
+use crate::waits::PendingWait;
 
 const DEFAULT_URL: &str = "about:blank";
 
@@ -49,9 +47,11 @@ pub(crate) struct WryTab {
     pub(crate) webview: WebView,
     title: String,
     pub(crate) loading: bool,
+    pub(crate) dom_ready: bool,
     programmatic_nav_pending: bool,
     nav_url_recorded: bool,
     pub(crate) revision: DocumentRevision,
+    navigation_epoch: u64,
     history: Vec<String>,
     history_index: usize,
     pending_dialog: Option<(DialogInfo, u64)>,
@@ -67,28 +67,58 @@ impl WryTab {
             .unwrap_or(DEFAULT_URL)
     }
 
+    fn advance_navigation_revision(&mut self) {
+        self.revision = self.revision.next();
+        self.navigation_epoch = self.navigation_epoch.saturating_add(1);
+    }
+
+    fn record_final_url(&mut self, url: &str) {
+        if url.is_empty() {
+            return;
+        }
+        if self.current_url() != url {
+            if self.nav_url_recorded {
+                if let Some(slot) = self.history.get_mut(self.history_index) {
+                    *slot = url.to_owned();
+                }
+            } else {
+                self.history.truncate(self.history_index + 1);
+                self.history.push(url.to_owned());
+                self.history_index = self.history.len() - 1;
+            }
+        }
+        self.title = url.to_owned();
+    }
+
+    fn apply_bridge_lifecycle(&mut self, url: &str, title: &str) -> bool {
+        if url == DEFAULT_URL && self.current_url() != DEFAULT_URL {
+            return false;
+        }
+        self.dom_ready = true;
+        if !url.is_empty() && url != DEFAULT_URL {
+            self.record_final_url(url);
+        }
+        if !title.is_empty() {
+            self.title = title.to_owned();
+        }
+        true
+    }
+
     fn to_state(&self, active_tab: Option<TabId>) -> TabState {
         TabState {
             tab_id: self.tab_id,
             url: self.current_url().to_owned(),
             title: self.title.clone(),
             loading: self.loading,
+            dom_ready: self.dom_ready,
             active: active_tab == Some(self.tab_id),
             revision: self.revision,
+            navigation_epoch: self.navigation_epoch,
             can_go_back: self.history_index > 0,
             can_go_forward: self.history_index + 1 < self.history.len(),
             pending_dialog: self.pending_dialog.as_ref().map(|(info, _)| info.clone()),
         }
     }
-}
-
-struct PendingWait {
-    tab_id: TabId,
-    request: WaitRequest,
-    deadline: Instant,
-    reply: ReplyTx<ActionOutcome>,
-    in_flight: bool,
-    done: Arc<AtomicBool>,
 }
 
 /// Owns the `tao::window::Window` and all per-tab `wry::WebView` instances on
@@ -102,8 +132,8 @@ pub(crate) struct WryBackend {
     pub(crate) tabs: HashMap<TabId, WryTab>,
     tab_order: Vec<TabId>,
     active_tab: Option<TabId>,
-    next_wait_id: u64,
-    pending_waits: HashMap<u64, PendingWait>,
+    pub(crate) next_wait_id: u64,
+    pub(crate) pending_waits: HashMap<u64, PendingWait>,
     dialog_policy: DialogPolicy,
     download_dir: PathBuf,
     pub(crate) download_policy: DownloadPolicy,
@@ -351,14 +381,18 @@ impl WryBackend {
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
             return;
         };
+        if url == DEFAULT_URL && tab.current_url() != DEFAULT_URL {
+            return;
+        }
         match stage {
             LoadStage::Started => {
                 tab.loading = true;
+                tab.dom_ready = false;
                 if tab.programmatic_nav_pending {
                     tab.programmatic_nav_pending = false;
                     tab.nav_url_recorded = true;
                 } else {
-                    tab.revision = tab.revision.next();
+                    tab.advance_navigation_revision();
                     if !url.is_empty() && tab.current_url() != url {
                         tab.history.truncate(tab.history_index + 1);
                         tab.history.push(url.clone());
@@ -372,29 +406,46 @@ impl WryBackend {
             }
             LoadStage::Finished => {
                 tab.loading = false;
+                tab.dom_ready = true;
                 tab.programmatic_nav_pending = false;
-                if !url.is_empty() {
-                    if tab.current_url() != url {
-                        if tab.nav_url_recorded {
-                            if let Some(slot) = tab.history.get_mut(tab.history_index) {
-                                *slot = url.clone();
-                            }
-                        } else {
-                            tab.history.truncate(tab.history_index + 1);
-                            tab.history.push(url.clone());
-                            tab.history_index = tab.history.len() - 1;
-                        }
-                    }
-                    tab.title = url;
-                }
+                tab.record_final_url(&url);
                 tab.nav_url_recorded = false;
-                bridge::sync_bridge_revision(&tab.webview, tab.revision);
+                bridge::sync_bridge_revision(&tab.webview, tab.revision, false);
             }
         }
         self.wake_waits_for_tab(tab_id);
     }
 
-    fn tab(&self, tab_id: TabId) -> Result<&WryTab, BrowserError> {
+    pub(crate) fn handle_dom_ready(&mut self, tab_id: TabId, url: String, title: String) {
+        if let Some(tab) = self.tabs.get_mut(&tab_id) {
+            if !tab.apply_bridge_lifecycle(&url, &title) {
+                return;
+            }
+        }
+        self.wake_waits_for_tab(tab_id);
+    }
+
+    pub(crate) fn handle_load_complete(&mut self, tab_id: TabId, url: String, title: String) {
+        if let Some(tab) = self.tabs.get_mut(&tab_id) {
+            if !tab.apply_bridge_lifecycle(&url, &title) {
+                return;
+            }
+            tab.loading = false;
+            tab.programmatic_nav_pending = false;
+            tab.nav_url_recorded = false;
+            bridge::sync_bridge_revision(&tab.webview, tab.revision, false);
+        }
+        self.wake_waits_for_tab(tab_id);
+    }
+
+    pub(crate) fn handle_navigation_started(&mut self, tab_id: TabId) {
+        if let Some(tab) = self.tabs.get_mut(&tab_id) {
+            tab.loading = true;
+            tab.dom_ready = false;
+        }
+    }
+
+    pub(crate) fn tab(&self, tab_id: TabId) -> Result<&WryTab, BrowserError> {
         self.tabs
             .get(&tab_id)
             .ok_or(BrowserError::TabNotFound { tab_id })
@@ -434,11 +485,32 @@ impl WryBackend {
                 // Validate untrusted page-bridge events without logging payloads.
                 if let Ok(msg) = BridgeMessage::from_json(req.body()) {
                     if let BridgePayload::Event(ev) = msg.payload {
-                        if matches!(
-                            ev.event,
-                            BridgeEventKind::DomReady { .. } | BridgeEventKind::DomMutated { .. }
-                        ) {
-                            let _ = ipc_proxy.send_event(WryUserEvent::WakeWaits { tab_id });
+                        match ev.event {
+                            BridgeEventKind::DomReady { url, title } => {
+                                let _ = ipc_proxy.send_event(WryUserEvent::DomReady {
+                                    tab_id,
+                                    url,
+                                    title,
+                                });
+                            }
+                            BridgeEventKind::LoadComplete { url, title } => {
+                                let _ = ipc_proxy.send_event(WryUserEvent::LoadComplete {
+                                    tab_id,
+                                    url,
+                                    title,
+                                });
+                            }
+                            BridgeEventKind::NavigationStarted { .. } => {
+                                let _ = ipc_proxy
+                                    .send_event(WryUserEvent::NavigationStarted { tab_id });
+                            }
+                            BridgeEventKind::DomMutated { significant } => {
+                                let _ = ipc_proxy.send_event(WryUserEvent::DomMutated {
+                                    tab_id,
+                                    significant,
+                                });
+                            }
+                            BridgeEventKind::BridgeReady { .. } => {}
                         }
                     }
                 }
@@ -496,9 +568,11 @@ impl WryBackend {
             webview,
             title: url.clone(),
             loading: false,
+            dom_ready: !is_initial_nav,
             programmatic_nav_pending: is_initial_nav,
             nav_url_recorded: true,
             revision: DocumentRevision::FIRST,
+            navigation_epoch: 1,
             history: vec![url],
             history_index: 0,
             pending_dialog: None,
@@ -575,9 +649,10 @@ impl WryBackend {
         tab.history.push(url.to_owned());
         tab.history_index = tab.history.len() - 1;
         tab.loading = true;
+        tab.dom_ready = false;
         tab.programmatic_nav_pending = true;
         tab.nav_url_recorded = true;
-        tab.revision = tab.revision.next();
+        tab.advance_navigation_revision();
         tab.title = url.to_owned();
 
         Ok(NavigationOutcome {
@@ -596,9 +671,10 @@ impl WryBackend {
                 detail: format!("webview reload failed: {err}"),
             })?;
         tab.loading = true;
+        tab.dom_ready = false;
         tab.programmatic_nav_pending = true;
         tab.nav_url_recorded = true;
-        tab.revision = tab.revision.next();
+        tab.advance_navigation_revision();
         Ok(NavigationOutcome {
             url: tab.current_url().to_owned(),
             title: tab.title.clone(),
@@ -632,9 +708,10 @@ impl WryBackend {
 
         tab.history_index = idx;
         tab.loading = true;
+        tab.dom_ready = false;
         tab.programmatic_nav_pending = true;
         tab.nav_url_recorded = true;
-        tab.revision = tab.revision.next();
+        tab.advance_navigation_revision();
         tab.title = target_url.clone();
 
         Ok(NavigationOutcome {
@@ -787,171 +864,14 @@ impl WryBackend {
         });
     }
 
-    fn cancel_waits_for_tab(&mut self, tab_id: TabId) {
-        let stale_ids: Vec<u64> = self
-            .pending_waits
-            .iter()
-            .filter_map(|(id, wait)| (wait.tab_id == tab_id).then_some(*id))
-            .collect();
-        for id in stale_ids {
-            if let Some(wait) = self.pending_waits.remove(&id) {
-                wait.done.store(true, Ordering::Relaxed);
-                let _ = wait.reply.send(Err(BrowserError::TabNotFound { tab_id }));
+    pub(crate) fn handle_dom_mutated(&mut self, tab_id: TabId, significant: bool) {
+        if significant {
+            if let Some(tab) = self.tabs.get_mut(&tab_id) {
+                tab.revision = tab.revision.next();
+                bridge::sync_bridge_revision(&tab.webview, tab.revision, true);
             }
         }
-    }
-
-    pub(crate) fn wake_waits_for_tab(&mut self, tab_id: TabId) {
-        let wait_ids: Vec<u64> = self
-            .pending_waits
-            .iter()
-            .filter_map(|(id, wait)| (wait.tab_id == tab_id).then_some(*id))
-            .collect();
-        for wait_id in wait_ids {
-            self.poll_wait(wait_id);
-        }
-    }
-
-    fn start_wait(&mut self, tab_id: TabId, request: WaitRequest, reply: ReplyTx<ActionOutcome>) {
-        if let Err(err) = self.tab(tab_id) {
-            let _ = reply.send(Err(err));
-            return;
-        }
-        let wait_id = self.next_wait_id;
-        self.next_wait_id = self.next_wait_id.wrapping_add(1);
-        let deadline = Instant::now() + Duration::from_millis(u64::from(request.timeout_ms));
-        let fallback_step = match request.condition {
-            BridgeWaitCondition::NetworkIdle { idle_ms } => {
-                Duration::from_millis(u64::from(idle_ms).min(200))
-            }
-            _ => Duration::from_millis(200),
-        };
-        let done = Arc::new(AtomicBool::new(false));
-        self.pending_waits.insert(
-            wait_id,
-            PendingWait {
-                tab_id,
-                request,
-                deadline,
-                reply,
-                in_flight: false,
-                done: Arc::clone(&done),
-            },
-        );
-
-        self.poll_wait(wait_id);
-
-        if self.pending_waits.contains_key(&wait_id) {
-            let proxy = self.proxy.clone();
-            thread::spawn(move || {
-                while !done.load(Ordering::Relaxed) {
-                    let now = Instant::now();
-                    let sleep_for = deadline.saturating_duration_since(now).min(fallback_step);
-                    if !sleep_for.is_zero() {
-                        thread::sleep(sleep_for);
-                    }
-                    if done.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if proxy
-                        .send_event(WryUserEvent::PollWait { wait_id })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    if Instant::now() >= deadline {
-                        break;
-                    }
-                }
-            });
-        }
-    }
-
-    pub(crate) fn poll_wait(&mut self, wait_id: u64) {
-        let Some(wait) = self.pending_waits.get(&wait_id) else {
-            return;
-        };
-        if Instant::now() >= wait.deadline {
-            self.finish_wait_timeout(wait_id);
-            return;
-        }
-        if wait.in_flight {
-            return;
-        }
-        let tab_id = wait.tab_id;
-        let Some(tab) = self.tabs.get(&tab_id) else {
-            if let Some(wait) = self.pending_waits.remove(&wait_id) {
-                wait.done.store(true, Ordering::Relaxed);
-                let _ = wait.reply.send(Err(BrowserError::TabNotFound { tab_id }));
-            }
-            return;
-        };
-        if matches!(
-            wait.request.condition,
-            BridgeWaitCondition::NavigationComplete
-        ) && tab.loading
-        {
-            return;
-        }
-
-        let request = wait.request.clone();
-        let revision = tab.revision;
-        let proxy = self.proxy.clone();
-        if let Some(wait_mut) = self.pending_waits.get_mut(&wait_id) {
-            wait_mut.in_flight = true;
-        }
-        bridge::check_wait_condition_async(
-            &tab.webview,
-            tab_id,
-            revision,
-            wait_id,
-            &request,
-            proxy,
-        );
-    }
-
-    pub(crate) fn handle_wait_check_result(
-        &mut self,
-        wait_id: u64,
-        result: Result<bool, BrowserError>,
-    ) {
-        let Some(wait) = self.pending_waits.get_mut(&wait_id) else {
-            return;
-        };
-        wait.in_flight = false;
-        match result {
-            Ok(true) => {
-                if let Some(wait) = self.pending_waits.remove(&wait_id) {
-                    wait.done.store(true, Ordering::Relaxed);
-                    let _ = wait.reply.send(Ok(ActionOutcome {
-                        performed: true,
-                        navigation_observed: false,
-                        dom_changed: false,
-                    }));
-                }
-            }
-            Ok(false) | Err(BrowserError::EngineError { .. }) => {
-                if Instant::now() >= wait.deadline {
-                    self.finish_wait_timeout(wait_id);
-                }
-            }
-            Err(err) => {
-                if let Some(wait) = self.pending_waits.remove(&wait_id) {
-                    wait.done.store(true, Ordering::Relaxed);
-                    let _ = wait.reply.send(Err(err));
-                }
-            }
-        }
-    }
-
-    fn finish_wait_timeout(&mut self, wait_id: u64) {
-        if let Some(wait) = self.pending_waits.remove(&wait_id) {
-            wait.done.store(true, Ordering::Relaxed);
-            let _ = wait.reply.send(Err(BrowserError::Timeout {
-                operation: "wait".to_owned(),
-                timeout_ms: u64::from(wait.request.timeout_ms),
-            }));
-        }
+        self.wake_waits_for_tab(tab_id);
     }
 }
 

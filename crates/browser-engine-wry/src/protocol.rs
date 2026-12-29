@@ -40,8 +40,22 @@ pub(crate) enum WryUserEvent {
     },
     /// Periodic poll tick for an active non-blocking `wait` operation.
     PollWait { wait_id: u64 },
-    /// Event-driven wakeup for active `wait` operations on a tab (e.g. `dom_mutated`, `dom_ready`).
-    WakeWaits { tab_id: TabId },
+    /// Bridge reported `DOMContentLoaded` (`dom_ready`) for the current document.
+    DomReady {
+        tab_id: TabId,
+        url: String,
+        title: String,
+    },
+    /// Bridge reported `window.load` (`readyState === 'complete'`) for the current document.
+    LoadComplete {
+        tab_id: TabId,
+        url: String,
+        title: String,
+    },
+    /// Bridge reported `beforeunload` (`navigation_started`) on the current document.
+    NavigationStarted { tab_id: TabId },
+    /// Significant or minor DOM mutation observed by the page bridge.
+    DomMutated { tab_id: TabId, significant: bool },
     /// Result of a single JS wait-condition check dispatched from `poll_wait`.
     WaitCheckResult {
         wait_id: u64,

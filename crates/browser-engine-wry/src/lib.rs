@@ -27,6 +27,7 @@ mod screenshot;
 mod shortcuts;
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod unsupported;
+mod waits;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -369,8 +370,20 @@ where
                             WryUserEvent::PollWait { wait_id } => {
                                 state.poll_wait(wait_id);
                             }
-                            WryUserEvent::WakeWaits { tab_id } => {
-                                state.wake_waits_for_tab(tab_id);
+                            WryUserEvent::DomReady { tab_id, url, title } => {
+                                state.handle_dom_ready(tab_id, url, title);
+                            }
+                            WryUserEvent::LoadComplete { tab_id, url, title } => {
+                                state.handle_load_complete(tab_id, url, title);
+                            }
+                            WryUserEvent::NavigationStarted { tab_id } => {
+                                state.handle_navigation_started(tab_id);
+                            }
+                            WryUserEvent::DomMutated {
+                                tab_id,
+                                significant,
+                            } => {
+                                state.handle_dom_mutated(tab_id, significant);
                             }
                             WryUserEvent::WaitCheckResult { wait_id, result } => {
                                 state.handle_wait_check_result(wait_id, result);

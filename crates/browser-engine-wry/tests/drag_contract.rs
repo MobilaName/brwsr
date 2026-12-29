@@ -144,6 +144,7 @@ mod macos_drag_tests {
             max_depth: 16,
             root_element_id: None,
             viewport_only: false,
+            focus: None,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -231,6 +232,7 @@ mod macos_drag_tests {
                     max_depth: 16,
                     root_element_id: None,
                     viewport_only: false,
+                    focus: None,
                 },
             )
             .expect("snapshot after drag");

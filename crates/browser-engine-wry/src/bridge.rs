@@ -36,9 +36,7 @@ fn build_bridge_script(
     let sync_stmt = match sync_revision {
         Some(tab_rev) => {
             let r = tab_rev.value();
-            format!(
-                "if (window.__agentBridge.getRevision() !== {r}) {{ window.__agentBridge.init({{ revision: {r} }}); }}"
-            )
+            format!("window.__agentBridge.init({{ revision: {r}, preserveRegistry: true }});")
         }
         None => String::new(),
     };
@@ -183,10 +181,15 @@ fn map_bridge_error(
 }
 
 /// Synchronizes `window.__agentBridge`'s revision with `tab_revision` if needed.
-pub(crate) fn sync_bridge_revision(webview: &WebView, tab_revision: DocumentRevision) {
+pub(crate) fn sync_bridge_revision(
+    webview: &WebView,
+    tab_revision: DocumentRevision,
+    preserve_registry: bool,
+) {
     let rev = tab_revision.value();
+    let preserve = if preserve_registry { "true" } else { "false" };
     let script = format!(
-        "(() => {{ if (window.__agentBridge && window.__agentBridge.getRevision() !== {rev}) {{ window.__agentBridge.init({{ revision: {rev} }}); }} }})()"
+        "(() => {{ if (window.__agentBridge && window.__agentBridge.getRevision() !== {rev}) {{ window.__agentBridge.init({{ revision: {rev}, preserveRegistry: {preserve} }}); }} }})()"
     );
     let _ = webview.evaluate_script(&script);
 }
@@ -543,6 +546,7 @@ mod tests {
                 max_depth: 8,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             }),
         };
         let json = BridgeMessage::request(req).to_json().unwrap();
@@ -575,6 +579,7 @@ mod tests {
                 performed: true,
                 navigation_observed: false,
                 dom_changed: false,
+                effect: None,
             }),
         };
         assert!(matches!(
@@ -593,6 +598,7 @@ mod tests {
                 performed: true,
                 navigation_observed: false,
                 dom_changed: true,
+                effect: None,
             }),
         };
         assert_eq!(
@@ -601,6 +607,7 @@ mod tests {
                 performed: true,
                 navigation_observed: false,
                 dom_changed: true,
+                effect: None,
             }
         );
 

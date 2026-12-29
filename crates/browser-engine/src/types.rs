@@ -77,10 +77,15 @@ pub struct TabState {
     pub title: String,
     /// Whether a navigation is currently in progress.
     pub loading: bool,
+    /// Whether `DOMContentLoaded` (`dom_ready`) has fired for the current document.
+    pub dom_ready: bool,
     /// Whether this tab is the currently focused/active tab.
     pub active: bool,
     /// Current monotonic document revision.
     pub revision: DocumentRevision,
+    /// Monotonic counter incremented only on navigation or document replacement
+    /// (unchanged across non-navigation DOM-mutation revision bumps).
+    pub navigation_epoch: u64,
     /// Whether `go_back` can navigate to a previous history entry.
     pub can_go_back: bool,
     /// Whether `go_forward` can navigate to a forward history entry.

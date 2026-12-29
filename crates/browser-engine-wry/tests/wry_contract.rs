@@ -218,6 +218,38 @@ mod macos_tests {
                                     "<!doctype html><html><head><meta charset=\"utf-8\"><title>Reloaded</title></head><body><button id=\"reloaded-btn\" type=\"button\">Reloaded Frame</button></body></html>".to_owned(),
                                 ),
                                 "/webrtc" => ("200 OK", WEBRTC_HTML.to_owned()),
+                                "/final" => (
+                                    "200 OK",
+                                    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Final Page</title></head><body><h1>Final Destination</h1><button id=\"done\" type=\"button\">Done</button></body></html>".to_owned(),
+                                ),
+                                "/js-redirect" => (
+                                    "200 OK",
+                                    "<!doctype html><html><head><meta charset=\"utf-8\"><title>JS Redirect</title><script>location.replace('/final');</script></head><body><p>Redirecting...</p></body></html>".to_owned(),
+                                ),
+                                "/meta-redirect" => (
+                                    "200 OK",
+                                    "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/final\"><title>Meta Redirect</title></head><body><p>Redirecting...</p></body></html>".to_owned(),
+                                ),
+                                "/slow-subresource" => (
+                                    "200 OK",
+                                    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Slow Subresource</title></head><body><h1>Main Content</h1><button id=\"ready-btn\" type=\"button\">Ready Action</button><img src=\"/slow-img\" alt=\"slow\" /></body></html>".to_owned(),
+                                ),
+                                "/slow-img" => {
+                                    // Hold the subresource open in a background thread so the
+                                    // fixture server remains responsive while DOMContentLoaded fires.
+                                    thread::spawn(move || {
+                                        thread::sleep(Duration::from_secs(3));
+                                        let gif: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+                                        let header = format!(
+                                            "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                            gif.len()
+                                        );
+                                        let _ = stream.write_all(header.as_bytes());
+                                        let _ = stream.write_all(gif);
+                                        let _ = stream.flush();
+                                    });
+                                    continue;
+                                }
                                 "/ua" => {
                                     let http_ua = req
                                         .lines()
@@ -282,6 +314,7 @@ mod macos_tests {
             max_depth: 16,
             root_element_id: None,
             viewport_only: false,
+            focus: None,
         }
     }
 
@@ -358,6 +391,7 @@ mod macos_tests {
                     test_webrtc_loopback_over_http(engine.clone());
                     test_user_agent_identifies_safari_over_http(engine.clone());
                     test_same_origin_and_cross_origin_iframes(engine.clone());
+                    test_redirects_and_slow_subresource_loading(engine.clone());
                 }));
                 let _ = engine.shutdown();
                 if outcome.is_ok() {
@@ -672,6 +706,7 @@ mod macos_tests {
                         max_depth: 16,
                         root_element_id: None,
                         viewport_only: false,
+                        focus: None,
                     },
                 )
                 .await
@@ -1056,6 +1091,7 @@ mod macos_tests {
             max_depth: 32,
             root_element_id: None,
             viewport_only: false,
+            focus: None,
         };
         while Instant::now() < deadline {
             if let Ok(raw) = engine.capture_snapshot(tab_id, &opts) {
@@ -1200,6 +1236,140 @@ mod macos_tests {
         );
 
         engine.close_tab(tab.tab_id).expect("close_tab");
+    }
+
+    fn test_redirects_and_slow_subresource_loading(engine: WryEngine) {
+        let server = FixtureServer::start();
+        let js_redirect_url = server.url("/js-redirect");
+        let meta_redirect_url = server.url("/meta-redirect");
+        let final_url = server.url("/final");
+        let slow_url = server.url("/slow-subresource");
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio rt");
+
+        rt.block_on(async move {
+            let (handle, actor_thread) =
+                EngineActor::spawn_thread(32, move || engine).expect("spawn EngineActor thread");
+
+            let tab = handle.create_tab(None).await.expect("create_tab");
+
+            // 1. JS location.replace redirect: loading clears and navigation_complete returns.
+            handle
+                .navigate(tab.tab_id, &js_redirect_url)
+                .await
+                .expect("navigate js-redirect");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let _ = handle
+                    .wait(
+                        tab.tab_id,
+                        WaitRequest {
+                            condition: BridgeWaitCondition::NavigationComplete,
+                            timeout_ms: 5000,
+                        },
+                    )
+                    .await
+                    .expect("wait navigation_complete after js-redirect");
+                let tabs = handle
+                    .list_tabs()
+                    .await
+                    .expect("list_tabs after js-redirect");
+                let st = tabs
+                    .iter()
+                    .find(|t| t.tab_id == tab.tab_id)
+                    .expect("tab in list_tabs");
+                if st.url == final_url && !st.loading {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for js-redirect to settle on {final_url}, got {st:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+
+            let snap_js = handle
+                .capture_snapshot(tab.tab_id, None, None, &default_snapshot_request())
+                .await
+                .expect("snapshot after js-redirect");
+            assert!(
+                snap_js
+                    .elements
+                    .iter()
+                    .any(|el| el.name.as_deref() == Some("Done")),
+                "expected Done button on final page after js-redirect"
+            );
+
+            // 2. Meta-refresh redirect: loading clears and navigation_complete returns.
+            handle
+                .navigate(tab.tab_id, &meta_redirect_url)
+                .await
+                .expect("navigate meta-redirect");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let _ = handle
+                    .wait(
+                        tab.tab_id,
+                        WaitRequest {
+                            condition: BridgeWaitCondition::NavigationComplete,
+                            timeout_ms: 5000,
+                        },
+                    )
+                    .await
+                    .expect("wait navigation_complete after meta-redirect");
+                let tabs = handle.list_tabs().await.expect("list_tabs");
+                let st = tabs.iter().find(|t| t.tab_id == tab.tab_id).unwrap();
+                if st.url == final_url && !st.loading {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for meta-redirect to settle on {final_url}, got {st:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+
+            // 3. Slow subresource: dom_ready returns and snapshot succeeds with warnings:["loading"].
+            handle
+                .navigate(tab.tab_id, &slow_url)
+                .await
+                .expect("navigate slow-subresource");
+            let dom_ready = handle
+                .wait(
+                    tab.tab_id,
+                    WaitRequest {
+                        condition: BridgeWaitCondition::DomReady,
+                        timeout_ms: 5000,
+                    },
+                )
+                .await
+                .expect("wait dom_ready on slow-subresource");
+            assert!(dom_ready.performed);
+
+            let snap_slow = handle
+                .capture_snapshot(tab.tab_id, None, None, &default_snapshot_request())
+                .await
+                .expect("snapshot should succeed after dom_ready while subresource is loading");
+            assert!(
+                snap_slow.warnings.iter().any(|w| w == "loading"),
+                "expected warnings to contain 'loading', got {:?}",
+                snap_slow.warnings
+            );
+            assert!(
+                snap_slow
+                    .elements
+                    .iter()
+                    .any(|el| el.name.as_deref() == Some("Ready Action")),
+                "expected Ready Action button in snapshot during slow subresource load"
+            );
+
+            handle.close_tab(tab.tab_id).await.expect("close_tab");
+            drop(handle);
+            actor_thread.join().expect("actor thread joins cleanly");
+        });
     }
 
     fn test_post_shutdown_returns_engine_error(engine: &WryEngine) {

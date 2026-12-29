@@ -126,6 +126,7 @@ mod macos_upload_tests {
             max_depth: 16,
             root_element_id: None,
             viewport_only: false,
+            focus: None,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -159,6 +160,7 @@ mod macos_upload_tests {
             max_depth: 16,
             root_element_id: None,
             viewport_only: false,
+            focus: None,
         };
         let snap = engine.capture_snapshot(tab_id, &req).expect("snapshot log");
         snap.elements
