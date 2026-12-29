@@ -427,6 +427,7 @@ dependencies = [
  "getrandom 0.4.4",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "url",
 ]
@@ -435,8 +436,10 @@ dependencies = [
 name = "browser-engine"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "browser-domain",
  "page-bridge",
+ "tempfile",
 ]
 
 [[package]]
@@ -454,6 +457,7 @@ dependencies = [
  "page-bridge",
  "serde_json",
  "tao",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -154,6 +154,8 @@ pub enum BridgeOp {
     Scroll(ScrollRequest),
     /// Select an option in a `<select>` or `[role="listbox"]` element.
     Select(SelectRequest),
+    /// Attach one or more host-authorized files (by basename + MIME + base64 bytes) to an `<input type="file">`.
+    UploadFile(UploadFileRequest),
     /// Wait until a page condition holds or times out.
     Wait(WaitRequest),
     /// Extract main readable content and tables as bounded Markdown.
@@ -189,6 +191,80 @@ impl SnapshotRequest {
             if root_id.trim().is_empty() {
                 return Err(browser_domain::BrowserError::InvalidArgument {
                     message: "root_element_id must not be empty".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One host-authorized file payload transferred across the page bridge.
+///
+/// Only the sanitized basename, inferred MIME type, and base64-encoded bytes are
+/// sent to page JS — never raw or canonical filesystem paths.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeUploadFile {
+    /// Sanitized single-segment filename (no directory separators).
+    pub name: String,
+    /// Inferred MIME type (e.g. `"text/plain"`, `"image/png"`).
+    pub mime_type: String,
+    /// Base64-encoded file bytes; redacted in `Debug` output.
+    pub content_base64: String,
+}
+
+impl fmt::Debug for BridgeUploadFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BridgeUploadFile")
+            .field("name", &self.name)
+            .field("mime_type", &self.mime_type)
+            .field("content_base64", &"<redacted>")
+            .finish()
+    }
+}
+
+/// File upload interaction parameters for `<input type="file">` elements.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UploadFileRequest {
+    /// Bridge-local element identifier from the current revision's snapshot.
+    pub element_id: String,
+    /// Bounded list (`1..=10`) of host-authorized file payloads to attach.
+    pub files: Vec<BridgeUploadFile>,
+}
+
+impl UploadFileRequest {
+    /// Validates element ID, file count bounds (`1..=10`), and single-segment filenames.
+    pub fn validate(&self) -> Result<(), browser_domain::BrowserError> {
+        if self.element_id.trim().is_empty() {
+            return Err(browser_domain::BrowserError::InvalidArgument {
+                message: "element_id must not be empty".to_owned(),
+            });
+        }
+        if self.files.is_empty() || self.files.len() > browser_domain::MAX_UPLOAD_FILES {
+            return Err(browser_domain::BrowserError::InvalidArgument {
+                message: format!(
+                    "upload requires between 1 and {} files",
+                    browser_domain::MAX_UPLOAD_FILES
+                ),
+            });
+        }
+        for file in &self.files {
+            if file.name.trim().is_empty()
+                || file.name.contains('/')
+                || file.name.contains('\\')
+                || file.name.contains('\0')
+                || file.name == "."
+                || file.name == ".."
+            {
+                return Err(browser_domain::BrowserError::InvalidArgument {
+                    message: "upload filename must be a non-empty single-segment basename"
+                        .to_owned(),
+                });
+            }
+            if file.mime_type.trim().is_empty() {
+                return Err(browser_domain::BrowserError::InvalidArgument {
+                    message: "upload mime_type must not be empty".to_owned(),
                 });
             }
         }

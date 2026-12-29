@@ -316,6 +316,13 @@ impl WryBackend {
             WryCommand::CancelDownload { download_id, reply } => {
                 let _ = reply.send(self.cancel_download(download_id));
             }
+            WryCommand::UploadFiles {
+                tab_id,
+                request,
+                reply,
+            } => {
+                self.run_interaction(tab_id, "upload_file", BridgeOp::UploadFile(request), reply);
+            }
             WryCommand::Shutdown { reply } => {
                 for (_, wait) in self.pending_waits.drain() {
                     wait.done.store(true, Ordering::Relaxed);

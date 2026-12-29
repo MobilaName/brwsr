@@ -12,6 +12,7 @@ pub mod engine;
 pub mod image_ops;
 pub mod mock;
 pub mod types;
+pub mod upload;
 
 pub use engine::BrowserEngine;
 pub use mock::MockEngine;
@@ -23,3 +24,4 @@ pub use types::{
     MAX_DOWNLOAD_WAIT_TIMEOUT_MS, MAX_TRACKED_DOWNLOADS, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH,
     MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };
+pub use upload::prepare_upload_request;

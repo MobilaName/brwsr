@@ -211,6 +211,31 @@ fn bridge_js_v1_read_extracts_markdown_tables_and_strips_boilerplate_and_secrets
 }
 
 #[test]
+fn bridge_js_v1_upload_validates_file_input_multiple_and_accept() -> Result<(), Box<dyn Error>> {
+    let harness = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/bridge_js_upload_harness.mjs"
+    );
+    let output = std::process::Command::new("node").arg(harness).output()?;
+
+    assert!(
+        output.status.success(),
+        "bridge_js_upload_harness.mjs failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout)?;
+    let mut parsed_count = 0usize;
+    for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+        BridgeMessage::from_json(line)?;
+        parsed_count += 1;
+    }
+    assert_eq!(parsed_count, 7);
+    Ok(())
+}
+
+#[test]
 fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dyn Error>> {
     use page_bridge::{
         AnnotatedElementRect, BridgeOp, BridgeRequest, ElementRect, ScreenshotMetrics,

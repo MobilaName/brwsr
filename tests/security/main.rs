@@ -18,4 +18,5 @@ mod logs_and_masking;
 mod stale_id;
 mod support;
 mod transport;
+mod upload_policy;
 mod url_policy;

@@ -736,3 +736,57 @@ fn read_request_and_response_round_trip_redact_debug_and_validate_bounds() -> Re
 
     Ok(())
 }
+
+#[test]
+fn upload_file_request_round_trips_redacts_content_and_validates() -> Result<(), BridgeError> {
+    use page_bridge::{BridgeUploadFile, UploadFileRequest};
+
+    let req = UploadFileRequest {
+        element_id: "b_file_1".to_string(),
+        files: vec![BridgeUploadFile {
+            name: "report.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            content_base64: "U0VDUkVUX0ZJTEVfQ09OVEVOVA==".to_string(),
+        }],
+    };
+    req.validate()
+        .map_err(|err| BridgeError::InvalidMessage(serde::de::Error::custom(err.to_string())))?;
+
+    let msg = BridgeMessage::request(BridgeRequest {
+        request_id: "req_upload_1".to_string(),
+        revision: DocumentRevision::first(),
+        op: BridgeOp::UploadFile(req),
+    });
+    let json = msg.to_json()?;
+    assert_eq!(BridgeMessage::from_json(&json)?, msg);
+
+    let debug_str = format!("{msg:?}");
+    assert!(!debug_str.contains("U0VDUkVUX0ZJTEVfQ09OVEVOVA=="));
+    assert!(debug_str.contains("<redacted>"));
+
+    // Reject path separator in bridge filename (defense-in-depth).
+    let bad_name = UploadFileRequest {
+        element_id: "b_file_1".to_string(),
+        files: vec![BridgeUploadFile {
+            name: "../etc/passwd".to_string(),
+            mime_type: "text/plain".to_string(),
+            content_base64: "aGk=".to_string(),
+        }],
+    };
+    assert!(matches!(
+        bad_name.validate(),
+        Err(ref err) if err.error_code() == "INVALID_ARGUMENT"
+    ));
+
+    // Reject empty files list.
+    let empty_files = UploadFileRequest {
+        element_id: "b_file_1".to_string(),
+        files: Vec::new(),
+    };
+    assert!(matches!(
+        empty_files.validate(),
+        Err(ref err) if err.error_code() == "INVALID_ARGUMENT"
+    ));
+
+    Ok(())
+}

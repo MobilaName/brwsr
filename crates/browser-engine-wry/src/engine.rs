@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use browser_domain::{
     BrowserError, Capability, DialogResponse, DownloadId, DownloadInfo, EngineCapabilities, TabId,
+    UploadApprover, UploadPolicy,
 };
 use browser_engine::{
     validate_window_size, BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData,
@@ -59,14 +60,23 @@ pub struct WryEngine {
     proxy: EventLoopProxy<WryUserEvent>,
     capabilities: EngineCapabilities,
     timeout: Duration,
+    upload_policy: UploadPolicy,
+    upload_approver: Option<UploadApprover>,
 }
 
 impl WryEngine {
-    pub(crate) fn new(proxy: EventLoopProxy<WryUserEvent>, timeout: Duration) -> Self {
+    pub(crate) fn new(
+        proxy: EventLoopProxy<WryUserEvent>,
+        timeout: Duration,
+        upload_policy: UploadPolicy,
+        upload_approver: Option<UploadApprover>,
+    ) -> Self {
         Self {
             proxy,
             capabilities: Self::default_capabilities(),
             timeout,
+            upload_policy,
+            upload_approver,
         }
     }
 
@@ -463,6 +473,38 @@ impl BrowserEngine for WryEngine {
         self.require(Capability::Downloads)?;
         send_command(&self.proxy, "cancel_download", self.timeout, |reply| {
             WryCommand::CancelDownload { download_id, reply }
+        })
+    }
+
+    fn upload_files(
+        &mut self,
+        tab_id: TabId,
+        element_id: &str,
+        paths: &[String],
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.require(Capability::FileUpload)?;
+        // Never log file paths or file contents (SECURITY.md §5).
+        tracing::debug!(
+            operation = "upload_file",
+            %tab_id,
+            %element_id,
+            file_count = paths.len(),
+            "dispatching wry file upload"
+        );
+        // Perform policy checks, optional human approval, file I/O, and base64 encoding
+        // on the caller/EngineActor worker thread so the UI event-loop thread never blocks.
+        let request = browser_engine::prepare_upload_request(
+            element_id,
+            paths,
+            &self.upload_policy,
+            self.upload_approver.as_ref(),
+        )?;
+        send_command(&self.proxy, "upload_file", self.timeout, |reply| {
+            WryCommand::UploadFiles {
+                tab_id,
+                request,
+                reply,
+            }
         })
     }
 }

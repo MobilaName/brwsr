@@ -8,5 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64 = "0.23.1"
 browser-domain = { path = "../browser-domain" }
 page-bridge = { path = "../page-bridge" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

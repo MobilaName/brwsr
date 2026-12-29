@@ -862,6 +862,47 @@
     }
   },
   {
+    "name": "page_upload_file",
+    "description": "Attach 1 to 10 host-authorized local files to an <input type=\"file\"> element at expected_revision, strictly restricted to user-configured allowed upload directories or explicit human approval.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "description": "Opaque identifier of the target <input type=\"file\"> element.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Expected document revision for stale-element protection.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "1 to 10 local file paths to attach (canonicalized and restricted to user-approved upload directories or explicit human confirmation).",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "element_id",
+        "expected_revision",
+        "paths"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "transcription_status",
     "description": "Return transcription readiness, pinned whisper model status, and active session details.",
     "inputSchema": {

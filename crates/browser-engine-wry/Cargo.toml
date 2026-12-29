@@ -59,6 +59,7 @@ objc2-web-kit = { version = "0.3.2", features = [
 
 [dev-dependencies]
 browser-core = { path = "../browser-core" }
+tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tracing-subscriber = "0.3.23"
 
@@ -88,4 +89,8 @@ harness = false
 
 [[test]]
 name = "download_contract"
+harness = false
+
+[[test]]
+name = "upload_contract"
 harness = false

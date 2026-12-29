@@ -5,7 +5,8 @@ use std::collections::{HashMap, VecDeque};
 use browser_domain::{
     sanitize_filename, BrowserError, Capability, DeterministicRandom, DialogAction, DialogInfo,
     DialogPolicy, DialogResponse, DocumentRevision, DownloadId, DownloadInfo, DownloadPolicy,
-    DownloadState, EngineCapabilities, OsRandom, RandomSource, TabId, UrlPolicy,
+    DownloadState, EngineCapabilities, OsRandom, RandomSource, TabId, UploadApprover, UploadPolicy,
+    UrlPolicy,
 };
 use page_bridge::{
     ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, BridgeWaitCondition,
@@ -81,6 +82,10 @@ pub struct MockEngine {
     dialog_policy: DialogPolicy,
     download_policy: DownloadPolicy,
     downloads: VecDeque<DownloadInfo>,
+    upload_policy: UploadPolicy,
+    upload_approver: Option<UploadApprover>,
+    last_uploaded_files: Option<(TabId, String, Vec<String>)>,
+    default_snapshot: Option<RawSnapshot>,
 }
 
 impl Default for MockEngine {
@@ -103,6 +108,7 @@ impl MockEngine {
             Capability::Downloads,
             Capability::Dialogs,
             Capability::Read,
+            Capability::FileUpload,
         ])
     }
 
@@ -122,6 +128,10 @@ impl MockEngine {
             dialog_policy: DialogPolicy::Pending,
             download_policy: DownloadPolicy::Allow,
             downloads: VecDeque::new(),
+            upload_policy: UploadPolicy::deny(),
+            upload_approver: None,
+            last_uploaded_files: None,
+            default_snapshot: None,
         }
     }
 
@@ -142,6 +152,12 @@ impl MockEngine {
     /// Overrides the [`UrlPolicy`] used when validating navigation URLs.
     pub fn with_url_policy(mut self, url_policy: UrlPolicy) -> Self {
         self.url_policy = url_policy;
+        self
+    }
+
+    /// Sets a default [`RawSnapshot`] attached to newly created tabs.
+    pub fn with_default_snapshot(mut self, snapshot: RawSnapshot) -> Self {
+        self.default_snapshot = Some(snapshot);
         self
     }
 
@@ -171,6 +187,28 @@ impl MockEngine {
     /// Configures the [`DownloadPolicy`] enforced by download operations.
     pub fn set_download_policy(&mut self, policy: DownloadPolicy) {
         self.download_policy = policy;
+    }
+
+    /// Overrides the [`UploadPolicy`] enforced by [`BrowserEngine::upload_files`].
+    pub fn with_upload_policy(mut self, policy: UploadPolicy) -> Self {
+        self.upload_policy = policy;
+        self
+    }
+
+    /// Configures the [`UploadPolicy`] enforced by [`BrowserEngine::upload_files`].
+    pub fn set_upload_policy(&mut self, policy: UploadPolicy) {
+        self.upload_policy = policy;
+    }
+
+    /// Configures an optional human-approval callback for out-of-directory uploads.
+    pub fn with_upload_approver(mut self, approver: UploadApprover) -> Self {
+        self.upload_approver = Some(approver);
+        self
+    }
+
+    /// Returns the last `(tab_id, bridge_element_id, basenames)` uploaded via [`Self::upload_files`].
+    pub fn last_uploaded_files(&self) -> Option<&(TabId, String, Vec<String>)> {
+        self.last_uploaded_files.as_ref()
     }
 
     /// Simulates a download starting with a sanitized filename.
@@ -357,20 +395,29 @@ impl BrowserEngine for MockEngine {
             None => DEFAULT_URL.to_owned(),
         };
         let tab_id = TabId::generate(self.rng.as_mut());
-        let tab = MockTab {
-            tab_id,
-            title: url.clone(),
-            loading: false,
-            revision: DocumentRevision::FIRST,
-            history: vec![url.clone()],
-            history_index: 0,
-            snapshot: RawSnapshot {
-                url,
+        let snapshot = self
+            .default_snapshot
+            .clone()
+            .unwrap_or_else(|| RawSnapshot {
+                url: url.clone(),
                 title: String::new(),
                 elements: Vec::new(),
                 truncated: false,
                 warnings: Vec::new(),
-            },
+            });
+        let title = if snapshot.title.is_empty() {
+            url.clone()
+        } else {
+            snapshot.title.clone()
+        };
+        let tab = MockTab {
+            tab_id,
+            title,
+            loading: false,
+            revision: DocumentRevision::FIRST,
+            history: vec![url],
+            history_index: 0,
+            snapshot,
             pending_dialog: None,
             last_dialog_response: None,
         };
@@ -482,6 +529,7 @@ impl BrowserEngine for MockEngine {
             | BridgeOp::PressKey(_)
             | BridgeOp::Scroll(_)
             | BridgeOp::Select(_)
+            | BridgeOp::UploadFile(_)
             | BridgeOp::Wait(_) => BridgeResult::Action(ActionOutcome {
                 performed: true,
                 navigation_observed: false,
@@ -769,6 +817,46 @@ impl BrowserEngine for MockEngine {
                 })
             }
         }
+    }
+
+    fn upload_files(
+        &mut self,
+        tab_id: TabId,
+        element_id: &str,
+        paths: &[String],
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.require(Capability::FileUpload)?;
+        let tab = self.tab(tab_id)?;
+        if let Some(el) = tab
+            .snapshot
+            .elements
+            .iter()
+            .find(|el| el.bridge_id == element_id)
+        {
+            if el.input_type.as_deref() != Some("file") {
+                return Err(BrowserError::InvalidArgument {
+                    message: "element is not a file input".to_owned(),
+                });
+            }
+            if !el.enabled {
+                return Err(BrowserError::InvalidArgument {
+                    message: "file input is disabled".to_owned(),
+                });
+            }
+        }
+        let prepared = crate::upload::prepare_upload_request(
+            element_id,
+            paths,
+            &self.upload_policy,
+            self.upload_approver.as_ref(),
+        )?;
+        let names = prepared.files.into_iter().map(|f| f.name).collect();
+        self.last_uploaded_files = Some((tab_id, element_id.to_owned(), names));
+        Ok(ActionOutcome {
+            performed: true,
+            navigation_observed: false,
+            dom_changed: true,
+        })
     }
 }
 
