@@ -110,10 +110,11 @@ Input:
   "root_element_id": "el_7f31",
   "expected_revision": 12,
   "viewport_only": false,
-  "since_revision": 12
+  "since_revision": 12,
+  "focus": "popup"
 }
 ```
-`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`; `root_element_id` is optional and restricts traversal to that element's subtree (requires `expected_revision`); `viewport_only` defaults to `false` and restricts collected elements to those intersecting the viewport bounding box; `since_revision` is optional and returns an incremental diff (`diff_mode: true`, `base_revision`, `document_revision`, `added`, `changed`, `removed`) when that revision is in the per-tab snapshot cache, or falls back to a full snapshot with `diff_fallback: "revision_unavailable"` when evicted or cleared by navigation.
+`max_elements` accepts `1..=2000` (default `500`); `include_non_interactive` defaults to `false`; `root_element_id` is optional and restricts traversal to that element's subtree (requires `expected_revision`; cannot be combined with `focus`); `viewport_only` defaults to `false` and restricts collected elements to those intersecting the viewport bounding box; `since_revision` is optional and returns an incremental diff (`diff_mode: true`, `base_revision`, `document_revision`, `added`, `changed`, `removed`) when that revision is in the per-tab snapshot cache, or falls back to a full snapshot with `diff_fallback: "revision_unavailable"` when evicted or cleared by navigation; `focus` is optional (`"popup"` restricts traversal to the topmost open dialog/popup subtree).
 
 Returns (full snapshot):
 - `tab_id`;
@@ -151,6 +152,27 @@ Element example:
 
 Never include password values. Mask sensitive values and avoid collecting hidden fields.
 
+### `page_find`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "query": "search",
+  "role": "button",
+  "text": "Search",
+  "limit": 20,
+  "visible_only": false
+}
+```
+`query` is optional (case-insensitive substring match against `name`, `text`, or `role`); `role` is optional (exact case-insensitive role match); `text` is optional (case-insensitive substring match against `text` or `name`); `limit` accepts `1..=50` (default `20`); `visible_only` defaults to `false`. Sensitive, password, and hidden elements are never returned.
+
+Returns:
+- `tab_id`;
+- `document_revision`;
+- `elements` (bounded by `limit`, with registered `element_id`s);
+- `total_matches`;
+- `truncated`.
+
 ### `page_read`
 Input:
 ```json
@@ -187,7 +209,14 @@ Input:
 }
 ```
 
-Reject stale element IDs. Return a structured action result and whether navigation or a major DOM change was observed.
+Reject stale element IDs. Return a structured action result (`performed`, `navigation_observed`, `dom_changed`) and an optional bounded `effect` report:
+- `target_state_changed`: whether the target element's state (selected, checked, expanded, disabled, value, or attachment) changed;
+- `aria_changes`: bounded list (max 16) of `{ target?, attribute, before?, after? }` ARIA state attribute changes;
+- `value_after`: target element value after the action (max 256 chars; always `null` for password/sensitive fields);
+- `focus_changed`: whether `document.activeElement` changed;
+- `new_popups`: bounded list (max 8) of newly opened visible popups/dialogs/listboxes/menus/grids.
+
+> **Non-trusted-event caveat:** `page_click` dispatches synthetic DOM events (`element.click()`). Sites that gate interactions on `event.isTrusted === true` may ignore synthetic clicks, in which case `performed` is `true` while `dom_changed` and `effect.target_state_changed` remain `false`.
 
 ### `page_hover`
 Input:
@@ -235,7 +264,7 @@ Input:
 }
 ```
 
-Do not echo typed text in logs or diagnostics. Password inputs are permitted only under the configured sensitive-action policy; their values must never be returned or logged.
+Do not echo typed text in logs or diagnostics. Returns a structured action result (`performed`, `navigation_observed`, `dom_changed`) and an optional bounded `effect` report (`target_state_changed`, `aria_changes`, `value_after`, `focus_changed`, `new_popups`, with `value_after` always `null` for password/sensitive fields). Password inputs are permitted only under the configured sensitive-action policy; their values must never be returned or logged.
 
 ### `page_press_key`
 Input:
@@ -249,7 +278,7 @@ Input:
 }
 ```
 
-Dispatches `keydown`, `keypress`, and `keyup` events to the currently focused element or focuses the optional `element_id` first. Validates an allowlisted key vocabulary (named keys such as `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Space`, `ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`..`F12`, or a single printable ASCII character) and optional `modifiers` (`["Control"|"Alt"|"Shift"|"Meta"]`). Rejects stale revisions with `STALE_ELEMENT` and never logs key sequences.
+Dispatches `keydown`, `keypress`, and `keyup` events to the currently focused element or focuses the optional `element_id` first. Validates an allowlisted key vocabulary (named keys such as `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Space`, `ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`..`F12`, or a single printable ASCII character) and optional `modifiers` (`["Control"|"Alt"|"Shift"|"Meta"]`). Returns a structured action result (`performed`, `navigation_observed`, `dom_changed`) and an optional bounded `effect` report (`target_state_changed`, `aria_changes`, `value_after`, `focus_changed`, `new_popups`). Rejects stale revisions with `STALE_ELEMENT` and never logs key sequences.
 
 ### `page_select_option`
 Input:
@@ -262,7 +291,7 @@ Input:
 }
 ```
 
-Selects an option in a `<select>` or `[role="listbox"]` element by `value`, `label`, or `index` (mutually exclusive: exactly one must be provided), fires `input` and `change` events, and returns a structured action result. Rejects stale revisions with `STALE_ELEMENT`, non-select/listbox elements or disabled/missing options with `INVALID_ARGUMENT`, and never logs option values or labels.
+Selects an option in a `<select>` or `[role="listbox"]` element by `value`, `label`, or `index` (mutually exclusive: exactly one must be provided), fires `input` and `change` events, and returns a structured action result (`performed`, `navigation_observed`, `dom_changed`) and an optional bounded `effect` report (`target_state_changed`, `aria_changes`, `value_after`, `focus_changed`, `new_popups`). Rejects stale revisions with `STALE_ELEMENT`, non-select/listbox elements or disabled/missing options with `INVALID_ARGUMENT`, and never logs option values or labels.
 
 ### `page_scroll`
 Input:
@@ -313,12 +342,14 @@ Input:
     { "action": "credential_fill", "element_id": "el_...", "kind": "password" },
     { "action": "click", "element_id": "el_..." }
   ],
-  "stop_on_navigation": true
+  "stop_on_navigation": true,
+  "stop_on_no_effect": false
 }
 ```
 Executes a bounded sequence (`1..=20` steps) of interaction primitives (`click`, `hover`, `type`, `press_key`, `select_option`, `scroll`, `wait`, `credential_fill`) sequentially in a single MCP round-trip, enforcing the same capability (`input`), revision (`expected_revision`), and credential-fill origin/vault policies as the standalone tools.
 - `stop_on_navigation` (optional, default `true`): aborts remaining steps immediately if a step triggers navigation or changes the document revision (`stopped_reason: "navigation"`).
-- Returns `{ completed_steps, total_steps, final_revision, stopped_reason, step_results }`; on mid-batch failure, returns a structured error (`isError: true`) with `failed_step_index` and partial `step_results` up to the failing step. Typed text and credential values are never echoed or logged.
+- `stop_on_no_effect` (optional, default `false`): aborts remaining steps if an action step produces no observable effect (`dom_changed: false`, `navigation_observed: false`, `target_state_changed: false`, `focus_changed: false`, empty `aria_changes`, empty `new_popups`), returning `stopped_reason: "no_effect"`.
+- Returns `{ completed_steps, total_steps, final_revision, stopped_reason, step_results }` where each step result includes `{ index, action, performed, navigation_observed, dom_changed, effect? }`; on mid-batch failure, returns a structured error (`isError: true`) with `failed_step_index` and partial `step_results` up to the failing step. Typed text and credential values are never echoed or logged.
 
 ### `page_screenshot`
 Input:

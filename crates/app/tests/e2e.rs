@@ -48,6 +48,7 @@ mod macos_e2e {
     const SHADOW_DOM_HTML: &str = include_str!("../../../tests/fixtures/shadow_dom.html");
     const IFRAME_HTML: &str = include_str!("../../../tests/fixtures/iframe.html");
     const IFRAME_CHILD_HTML: &str = include_str!("../../../tests/fixtures/iframe_child.html");
+    const DATEPICKER_HTML: &str = include_str!("../../../tests/fixtures/datepicker.html");
 
     struct FixtureServer {
         base_url: String,
@@ -126,6 +127,7 @@ mod macos_e2e {
             "/shadow-dom" => ("200 OK", SHADOW_DOM_HTML.to_owned()),
             "/iframe" => ("200 OK", IFRAME_HTML.to_owned()),
             "/iframe-child" => ("200 OK", IFRAME_CHILD_HTML.to_owned()),
+            "/datepicker" => ("200 OK", DATEPICKER_HTML.to_owned()),
             "/iframe-child-reloaded" => (
                 "200 OK",
                 "<!doctype html><html><head><meta charset=\"utf-8\"><title>Reloaded</title></head><body><button id=\"reloaded-btn\" type=\"button\">Reloaded Frame</button></body></html>".to_owned(),
@@ -857,6 +859,190 @@ mod macos_e2e {
         let _spa_heading = find_element(&snap_spa2, "SPA Settings");
     }
 
+    async fn verify_datepicker_flow(mcp: &mut McpClient, tab_id: &str, datepicker_url: &str) {
+        mcp.call_tool_ok(
+            "page_navigate",
+            json!({ "tab_id": tab_id, "url": datepicker_url }),
+        )
+        .await;
+        mcp.call_tool_ok(
+            "page_wait",
+            json!({ "tab_id": tab_id, "condition": "navigation_complete", "timeout_ms": 5000 }),
+        )
+        .await;
+        // Reset the shared 20 req/s snapshot/screenshot rate-limit window after prior e2e suites.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+
+        let mut tool_calls = 0usize;
+
+        // 1. Default snapshot reaches >16-level deep datepicker cells and collapses duplicate cell/gridcell.
+        let snap1 = mcp
+            .call_tool_ok("page_snapshot", json!({ "tab_id": tab_id }))
+            .await;
+        tool_calls += 1;
+        let rev1 = snap1["document_revision"].as_u64().expect("rev1");
+        let els1 = snap1["elements"].as_array().expect("snap1 elements");
+        let jan17_matches: Vec<&Value> = els1
+            .iter()
+            .filter(|el| el["name"].as_str() == Some("January 17, 2026"))
+            .collect();
+        assert_eq!(
+            jan17_matches.len(),
+            1,
+            "expected collapsed single element for January 17, 2026 in default snapshot: {snap1}"
+        );
+        let _next_month_btn = find_element(&snap1, "Next month");
+        let amsterdam_id = find_element(&snap1, "Amsterdam")["element_id"]
+            .as_str()
+            .expect("amsterdam option element_id")
+            .to_owned();
+
+        // 2. Select destination from listbox.
+        let select_res = mcp
+            .call_tool_ok(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": amsterdam_id,
+                    "expected_revision": rev1,
+                }),
+            )
+            .await;
+        tool_calls += 1;
+        assert_eq!(select_res["performed"], json!(true));
+
+        // 3. focus: "popup" scopes to the topmost open dialog subtree.
+        let popup_snap = mcp
+            .call_tool_ok(
+                "page_snapshot",
+                json!({ "tab_id": tab_id, "focus": "popup" }),
+            )
+            .await;
+        tool_calls += 1;
+        let rev_popup = popup_snap["document_revision"].as_u64().expect("rev_popup");
+        let jan17_id = find_element(&popup_snap, "January 17, 2026")["element_id"]
+            .as_str()
+            .expect("jan17 element_id")
+            .to_owned();
+        let popup_els = popup_snap["elements"].as_array().expect("popup elements");
+        assert!(
+            popup_els
+                .iter()
+                .all(|el| el["name"].as_str() != Some("Search")),
+            "focus: popup must not include outer Search button: {popup_snap}"
+        );
+
+        // 4. Click January 17, 2026 (re-renders calendar body -> dom_changed + effect).
+        let click1 = mcp
+            .call_tool_ok(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": jan17_id,
+                    "expected_revision": rev_popup,
+                }),
+            )
+            .await;
+        tool_calls += 1;
+        assert_eq!(click1["performed"], json!(true));
+        assert_eq!(click1["dom_changed"], json!(true));
+        assert!(
+            click1.get("effect").is_some(),
+            "page_click must report effect: {click1}"
+        );
+
+        // 5. Re-snapshot: revision bumped, capture Search button ID before next calendar mutation.
+        let snap2 = mcp
+            .call_tool_ok("page_snapshot", json!({ "tab_id": tab_id }))
+            .await;
+        tool_calls += 1;
+        let rev2 = snap2["document_revision"].as_u64().expect("rev2");
+        assert!(
+            rev2 > rev_popup,
+            "expected document_revision to advance after calendar re-render ({rev_popup} -> {rev2})"
+        );
+        let search_btn_id_before_click2 = find_element(&snap2, "Search")["element_id"]
+            .as_str()
+            .expect("search button after")
+            .to_owned();
+        let jan19_id = find_element(&snap2, "January 19, 2026")["element_id"]
+            .as_str()
+            .expect("jan19 element_id")
+            .to_owned();
+
+        // 6. Click January 19, 2026.
+        let click2 = mcp
+            .call_tool_ok(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": jan19_id,
+                    "expected_revision": rev2,
+                }),
+            )
+            .await;
+        tool_calls += 1;
+        assert_eq!(click2["performed"], json!(true), "click2: {click2}");
+        assert_eq!(click2["dom_changed"], json!(true), "click2: {click2}");
+
+        // 7. Use page_find to locate Search button and verify stable ID across DOM mutation.
+        let found = mcp
+            .call_tool_ok(
+                "page_find",
+                json!({
+                    "tab_id": tab_id,
+                    "query": "Search",
+                    "role": "button",
+                }),
+            )
+            .await;
+        tool_calls += 1;
+        let rev3 = found["document_revision"].as_u64().expect("rev3");
+        let found_els = found["elements"].as_array().expect("page_find elements");
+        assert!(
+            !found_els.is_empty(),
+            "page_find must find Search button: {found}"
+        );
+        let found_search_id = find_element(&found, "Search")["element_id"]
+            .as_str()
+            .expect("found search id")
+            .to_owned();
+        assert_eq!(
+            found_search_id, search_btn_id_before_click2,
+            "untouched Search button must keep stable element_id across calendar mutation"
+        );
+
+        // 8. Click Search button.
+        let click_search = mcp
+            .call_tool_ok(
+                "page_click",
+                json!({
+                    "tab_id": tab_id,
+                    "element_id": found_search_id,
+                    "expected_revision": rev3,
+                }),
+            )
+            .await;
+        tool_calls += 1;
+        assert_eq!(click_search["performed"], json!(true));
+        assert!(
+            tool_calls <= 8,
+            "datepicker search flow should complete in <= 8 MCP tool calls (used {tool_calls})"
+        );
+
+        // Verify submitted summary text outside the 8-call interaction budget.
+        mcp.call_tool_ok(
+            "page_wait",
+            json!({
+                "tab_id": tab_id,
+                "condition": "text_present",
+                "text": "Search: Amsterdam | Selected: 17 -> 19",
+                "timeout_ms": 2000,
+            }),
+        )
+        .await;
+    }
+
     async fn verify_screenshot(mcp: &mut McpClient, tab_id: &str) {
         let shot_resp = mcp
             .call_tool_raw(
@@ -1106,6 +1292,7 @@ mod macos_e2e {
             verify_shadow_dom(&mut mcp, &tab_id, &url("/shadow-dom")).await;
             verify_iframes(&mut mcp, &tab_id, &url("/iframe")).await;
             verify_screenshot(&mut mcp, &tab_id).await;
+            verify_datepicker_flow(&mut mcp, &tab_id, &url("/datepicker")).await;
             verify_large_dom_and_tab_close(&mut mcp, &tab_id, &url("/large?count=2200")).await;
 
             runtime.shutdown().await.expect("runtime shutdown");
