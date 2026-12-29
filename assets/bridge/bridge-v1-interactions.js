@@ -793,6 +793,8 @@
                 return handleScroll(op);
             case 'select':
                 return handleSelect(op);
+            case 'upload_file':
+                return handleUploadFile(op);
             case 'wait':
                 return handleWaitSync(op);
             case 'read':
