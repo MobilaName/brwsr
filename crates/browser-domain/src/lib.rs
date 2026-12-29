@@ -7,6 +7,7 @@
 
 pub mod capability;
 pub mod dialog;
+pub mod download;
 pub mod error;
 pub mod ids;
 pub mod limits;
@@ -21,8 +22,12 @@ pub use dialog::{
     DialogAction, DialogInfo, DialogKind, DialogPolicy, DialogResponse,
     MAX_DIALOG_DEFAULT_VALUE_LEN, MAX_DIALOG_MESSAGE_LEN,
 };
+pub use download::{
+    sanitize_filename, DownloadInfo, DownloadPolicy, DownloadState, DEFAULT_DOWNLOAD_FILENAME,
+    MAX_DOWNLOAD_FILENAME_LEN,
+};
 pub use error::BrowserError;
-pub use ids::{ElementId, EntryId, ProfileId, TabId};
+pub use ids::{DownloadId, ElementId, EntryId, ProfileId, TabId};
 pub use limits::{RequestLimits, ScreenshotLimits, SnapshotLimits};
 pub use random::{DeterministicRandom, OsRandom, RandomSource};
 pub use read_model::PageRead;

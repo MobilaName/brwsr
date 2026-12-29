@@ -478,7 +478,7 @@ impl ShellController {
                 }
                 true
             }
-            BrowserEvent::DialogOpened { .. } => false,
+            BrowserEvent::DialogOpened { .. } | BrowserEvent::DownloadUpdated { .. } => false,
         }
     }
 

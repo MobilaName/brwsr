@@ -10,6 +10,29 @@ pub const MIN_WINDOW_HEIGHT: u32 = 480;
 pub const MAX_WINDOW_WIDTH: u32 = 7680;
 /// Maximum allowed browser window height in logical pixels.
 pub const MAX_WINDOW_HEIGHT: u32 = 4320;
+/// Maximum number of recent downloads retained in memory.
+pub const MAX_TRACKED_DOWNLOADS: usize = 100;
+/// Default bounded timeout in milliseconds for `page_downloads` `wait`.
+pub const DEFAULT_DOWNLOAD_WAIT_TIMEOUT_MS: u64 = 10_000;
+/// Maximum bounded timeout in milliseconds for `page_downloads` `wait`.
+pub const MAX_DOWNLOAD_WAIT_TIMEOUT_MS: u64 = 30_000;
+
+/// Validates `timeout_ms` for `page_downloads` `wait` (`1..=MAX_DOWNLOAD_WAIT_TIMEOUT_MS`).
+pub fn validate_download_wait_timeout(timeout_ms: u64) -> Result<(), BrowserError> {
+    if timeout_ms == 0 {
+        return Err(BrowserError::InvalidArgument {
+            message: "timeout_ms must be at least 1".to_owned(),
+        });
+    }
+    if timeout_ms > MAX_DOWNLOAD_WAIT_TIMEOUT_MS {
+        return Err(BrowserError::ResourceLimit {
+            limit: format!(
+                "timeout_ms must be at most {MAX_DOWNLOAD_WAIT_TIMEOUT_MS}, got {timeout_ms}"
+            ),
+        });
+    }
+    Ok(())
+}
 
 /// Logical dimensions of the browser host window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

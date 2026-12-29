@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use browser_domain::{BrowserError, DialogInfo, DocumentRevision, TabId};
+use browser_domain::{BrowserError, DialogInfo, DocumentRevision, DownloadInfo, TabId};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
@@ -67,6 +67,11 @@ pub enum BrowserEvent {
         tab_id: TabId,
         /// Bounded metadata describing the pending dialog.
         dialog: DialogInfo,
+    },
+    /// A managed browser download started, progressed, completed, failed, or was cancelled.
+    DownloadUpdated {
+        /// Current metadata and progress snapshot of the download.
+        download: DownloadInfo,
     },
 }
 

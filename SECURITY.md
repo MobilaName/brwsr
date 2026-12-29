@@ -47,7 +47,7 @@ MVP policy:
 - clicking and typing: allowed after MCP authentication;
 - typing into password/payment fields: governed by a configurable sensitive-input policy;
 - file chooser: user confirmation required;
-- downloads: user confirmation or explicit allowlist;
+- downloads: governed by `DownloadPolicy` (`deny`, `allow`, or explicit `allow_hosts` host allowlist); accepted downloads are written exclusively into the configured managed download directory with sanitized single-segment filenames (preventing path traversal, dotfiles, control chars, and reserved device names); denied downloads are cancelled before writing to disk and `page_downloads` returns `PERMISSION_DENIED`;
 - camera/microphone/geolocation/notifications: follow native WebView permission prompts; never auto-grant;
 - clipboard read: disabled by default;
 - clipboard write: explicit policy;

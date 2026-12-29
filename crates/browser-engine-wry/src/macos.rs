@@ -28,6 +28,10 @@ use wry::{WebView, WebViewExtMacOS};
 use crate::protocol::{ReplyTx, WryUserEvent};
 use crate::shortcuts::{map_macos_key_event, MacModifiers, ShellShortcut};
 
+pub(crate) use crate::macos_downloads::{
+    active_download_bytes, cancel_native_download, install_download_delegate, DownloadDelegateGuard,
+};
+
 /// Configures macOS event-loop activation policy when running headless/hidden.
 pub(crate) fn configure_event_loop(
     event_loop: &mut tao::event_loop::EventLoop<WryUserEvent>,

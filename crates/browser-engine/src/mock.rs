@@ -1,10 +1,11 @@
 //! In-memory [`BrowserEngine`] implementation for host testing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use browser_domain::{
-    BrowserError, Capability, DeterministicRandom, DialogAction, DialogInfo, DialogPolicy,
-    DialogResponse, DocumentRevision, EngineCapabilities, OsRandom, RandomSource, TabId, UrlPolicy,
+    sanitize_filename, BrowserError, Capability, DeterministicRandom, DialogAction, DialogInfo,
+    DialogPolicy, DialogResponse, DocumentRevision, DownloadId, DownloadInfo, DownloadPolicy,
+    DownloadState, EngineCapabilities, OsRandom, RandomSource, TabId, UrlPolicy,
 };
 use page_bridge::{
     ActionOutcome, BridgeOp, BridgeRequest, BridgeResponse, BridgeResult, BridgeWaitCondition,
@@ -15,7 +16,7 @@ use page_bridge::{
 use crate::engine::BrowserEngine;
 use crate::types::{
     validate_window_size, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotFormat,
-    ScreenshotOptions, TabState, WindowSize,
+    ScreenshotOptions, TabState, WindowSize, MAX_TRACKED_DOWNLOADS,
 };
 
 const DEFAULT_URL: &str = "about:blank";
@@ -78,6 +79,8 @@ pub struct MockEngine {
     active_tab: Option<TabId>,
     window_size: WindowSize,
     dialog_policy: DialogPolicy,
+    download_policy: DownloadPolicy,
+    downloads: VecDeque<DownloadInfo>,
 }
 
 impl Default for MockEngine {
@@ -97,6 +100,7 @@ impl MockEngine {
             Capability::Snapshot,
             Capability::Input,
             Capability::Screenshot,
+            Capability::Downloads,
             Capability::Dialogs,
             Capability::Read,
         ])
@@ -116,6 +120,8 @@ impl MockEngine {
                 height: 800,
             },
             dialog_policy: DialogPolicy::Pending,
+            download_policy: DownloadPolicy::Allow,
+            downloads: VecDeque::new(),
         }
     }
 
@@ -154,6 +160,87 @@ impl MockEngine {
     /// Configures the [`DialogPolicy`] used when [`Self::open_dialog`] is called.
     pub fn set_dialog_policy(&mut self, policy: DialogPolicy) {
         self.dialog_policy = policy;
+    }
+
+    /// Overrides the [`DownloadPolicy`] enforced by download operations.
+    pub fn with_download_policy(mut self, policy: DownloadPolicy) -> Self {
+        self.download_policy = policy;
+        self
+    }
+
+    /// Configures the [`DownloadPolicy`] enforced by download operations.
+    pub fn set_download_policy(&mut self, policy: DownloadPolicy) {
+        self.download_policy = policy;
+    }
+
+    /// Simulates a download starting with a sanitized filename.
+    pub fn start_download(
+        &mut self,
+        tab_id: Option<TabId>,
+        suggested_filename: &str,
+        mime_type: Option<&str>,
+        bytes_received: u64,
+    ) -> Result<DownloadInfo, BrowserError> {
+        self.require(Capability::Downloads)?;
+        self.require_download_policy()?;
+        let info = DownloadInfo {
+            download_id: DownloadId::generate(self.rng.as_mut()),
+            tab_id,
+            filename: sanitize_filename(suggested_filename),
+            mime_type: mime_type.map(str::to_owned),
+            state: DownloadState::InProgress,
+            bytes_received,
+            path: None,
+        };
+        if self.downloads.len() >= MAX_TRACKED_DOWNLOADS {
+            self.downloads.pop_front();
+        }
+        self.downloads.push_back(info.clone());
+        Ok(info)
+    }
+
+    /// Simulates an in-progress download completing at `path`.
+    pub fn complete_download(
+        &mut self,
+        download_id: DownloadId,
+        bytes_received: u64,
+        path: impl Into<String>,
+    ) -> Result<DownloadInfo, BrowserError> {
+        let entry = self
+            .downloads
+            .iter_mut()
+            .find(|d| d.download_id == download_id)
+            .ok_or_else(|| BrowserError::InvalidArgument {
+                message: format!("download not found: {download_id}"),
+            })?;
+        entry.state = DownloadState::Completed;
+        entry.bytes_received = bytes_received;
+        entry.path = Some(path.into());
+        Ok(entry.clone())
+    }
+
+    /// Simulates an in-progress download failing.
+    pub fn fail_download(&mut self, download_id: DownloadId) -> Result<DownloadInfo, BrowserError> {
+        let entry = self
+            .downloads
+            .iter_mut()
+            .find(|d| d.download_id == download_id)
+            .ok_or_else(|| BrowserError::InvalidArgument {
+                message: format!("download not found: {download_id}"),
+            })?;
+        entry.state = DownloadState::Failed;
+        entry.path = None;
+        Ok(entry.clone())
+    }
+
+    fn require_download_policy(&self) -> Result<(), BrowserError> {
+        if self.download_policy.is_allowed() {
+            Ok(())
+        } else {
+            Err(BrowserError::PermissionDenied {
+                action: "page_downloads".to_owned(),
+            })
+        }
     }
 
     /// Simulates a native JavaScript dialog opening on `tab_id`.
@@ -651,6 +738,37 @@ impl BrowserEngine for MockEngine {
         }
         tab.last_dialog_response = Some(response.clone());
         Ok(())
+    }
+
+    fn list_downloads(&self) -> Result<Vec<DownloadInfo>, BrowserError> {
+        self.require(Capability::Downloads)?;
+        self.require_download_policy()?;
+        Ok(self.downloads.iter().cloned().collect())
+    }
+
+    fn cancel_download(&mut self, download_id: DownloadId) -> Result<DownloadInfo, BrowserError> {
+        self.require(Capability::Downloads)?;
+        self.require_download_policy()?;
+        let entry = self
+            .downloads
+            .iter_mut()
+            .find(|d| d.download_id == download_id)
+            .ok_or_else(|| BrowserError::InvalidArgument {
+                message: format!("download not found: {download_id}"),
+            })?;
+        match entry.state {
+            DownloadState::InProgress => {
+                entry.state = DownloadState::Cancelled;
+                entry.path = None;
+                Ok(entry.clone())
+            }
+            DownloadState::Cancelled => Ok(entry.clone()),
+            DownloadState::Completed | DownloadState::Failed => {
+                Err(BrowserError::InvalidArgument {
+                    message: format!("download {download_id} is already {}", entry.state),
+                })
+            }
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 //! The [`BrowserEngine`] trait (ARCHITECTURE.md §6).
 
-use browser_domain::{BrowserError, DialogResponse, EngineCapabilities, TabId};
+use browser_domain::{
+    BrowserError, Capability, DialogResponse, DownloadId, DownloadInfo, EngineCapabilities, TabId,
+};
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
     RawSnapshot, ReadRequest, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest,
@@ -133,4 +135,18 @@ pub trait BrowserEngine {
         tab_id: TabId,
         response: &DialogResponse,
     ) -> Result<(), BrowserError>;
+
+    /// Lists recent managed downloads tracked by the engine (bounded).
+    fn list_downloads(&self) -> Result<Vec<DownloadInfo>, BrowserError> {
+        Err(BrowserError::UnsupportedCapability {
+            capability: Capability::Downloads,
+        })
+    }
+
+    /// Cancels an active managed download identified by `download_id`.
+    fn cancel_download(&mut self, _download_id: DownloadId) -> Result<DownloadInfo, BrowserError> {
+        Err(BrowserError::UnsupportedCapability {
+            capability: Capability::Downloads,
+        })
+    }
 }

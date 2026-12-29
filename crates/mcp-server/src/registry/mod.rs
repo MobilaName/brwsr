@@ -7,7 +7,10 @@
 mod helpers;
 
 use browser_domain::SnapshotLimits;
-use browser_engine::{MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+use browser_engine::{
+    DEFAULT_DOWNLOAD_WAIT_TIMEOUT_MS, MAX_DOWNLOAD_WAIT_TIMEOUT_MS, MAX_WINDOW_HEIGHT,
+    MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
+};
 use credentials::service::{
     MAX_ALLOWED_DOMAINS, MAX_DOMAIN_LEN, MAX_LABEL_LEN, MAX_PASSWORD_LEN, MAX_TOTP_SECRET_LEN,
     MAX_USERNAME_LEN,
@@ -485,6 +488,38 @@ pub fn mvp_tools() -> Vec<Tool> {
                     ),
                 ],
                 &["tab_id", "action"],
+            ),
+        ),
+        tool(
+            "page_downloads",
+            "List recent managed downloads, wait for a download to reach a terminal state within a bounded timeout, or cancel an active download.",
+            object_schema(
+                vec![
+                    (
+                        "action",
+                        enum_prop(
+                            "Download management action to perform.",
+                            &["list", "wait", "cancel"],
+                            None,
+                        ),
+                    ),
+                    (
+                        "download_id",
+                        non_empty_string_prop(
+                            "Opaque download identifier (required for 'wait' and 'cancel').",
+                        ),
+                    ),
+                    (
+                        "timeout_ms",
+                        int_prop(
+                            "Maximum time in milliseconds to wait for download completion (only valid for 'wait').",
+                            1,
+                            Some(MAX_DOWNLOAD_WAIT_TIMEOUT_MS),
+                            Some(DEFAULT_DOWNLOAD_WAIT_TIMEOUT_MS),
+                        ),
+                    ),
+                ],
+                &["action"],
             ),
         ),
         tool(

@@ -321,6 +321,9 @@ async fn dispatch_page_tool(
         "page_dialog_respond" => {
             crate::dialog_handlers::handle_page_dialog_respond(handle, arguments).await
         }
+        "page_downloads" => {
+            crate::download_handlers::handle_page_downloads(handle, arguments).await
+        }
         _ => {
             return Err(McpError::invalid_params(
                 format!("unknown tool: {name}"),
