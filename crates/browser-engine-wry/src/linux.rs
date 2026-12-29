@@ -6,7 +6,9 @@
 //!
 //! All functions in this module must be called on the main/event-loop thread.
 
-use browser_domain::{BrowserError, Capability, DialogResponse, TabId};
+use std::path::PathBuf;
+
+use browser_domain::{BrowserError, Capability, DialogResponse, DownloadId, DownloadPolicy, TabId};
 use browser_engine::{ScreenshotData, ScreenshotOptions};
 use tao::event_loop::{EventLoop, EventLoopBuilder, EventLoopProxy};
 use webkit2gtk::{SettingsExt, WebViewExt};
@@ -102,3 +104,23 @@ pub(crate) fn install_dialog_delegate(
 }
 
 pub(crate) fn resolve_dialog(_dialog_id: u64, _response: &DialogResponse) {}
+
+pub(crate) type DownloadDelegateGuard = ();
+
+pub(crate) fn install_download_delegate(
+    _webview: &WebView,
+    _tab_id: TabId,
+    _proxy: EventLoopProxy<WryUserEvent>,
+    _download_dir: PathBuf,
+    _download_policy: DownloadPolicy,
+) -> Option<DownloadDelegateGuard> {
+    None
+}
+
+pub(crate) fn cancel_native_download(_download_id: DownloadId) -> bool {
+    false
+}
+
+pub(crate) fn active_download_bytes(_download_id: DownloadId) -> Option<u64> {
+    None
+}

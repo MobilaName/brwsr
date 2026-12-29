@@ -34,10 +34,24 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSMenuItem",
     "NSResponder",
 ] }
-objc2-foundation = { version = "0.3.2", features = ["NSData", "NSDictionary", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3.2", features = [
+    "NSData",
+    "NSDictionary",
+    "NSError",
+    "NSProgress",
+    "NSString",
+    "NSURL",
+    "NSURLRequest",
+    "NSURLResponse",
+] }
 objc2-web-kit = { version = "0.3.2", features = [
     "block2",
+    "WKDownload",
+    "WKDownloadDelegate",
     "WKFrameInfo",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKNavigationResponse",
     "WKSnapshotConfiguration",
     "WKUIDelegate",
     "WKWebView",
@@ -70,4 +84,8 @@ harness = false
 
 [[test]]
 name = "dialog_contract"
+harness = false
+
+[[test]]
+name = "download_contract"
 harness = false

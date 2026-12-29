@@ -13,11 +13,15 @@
 
 mod backend;
 mod bridge;
+mod downloads;
 mod engine;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_downloads;
+mod permissions;
 mod protocol;
 mod screenshot;
 mod shortcuts;
@@ -26,10 +30,11 @@ mod unsupported;
 #[cfg(target_os = "windows")]
 mod windows;
 
+use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use browser_domain::{BrowserError, Capability, DialogPolicy, EngineCapabilities};
+use browser_domain::{BrowserError, Capability, DialogPolicy, DownloadPolicy, EngineCapabilities};
 use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::ControlFlow;
@@ -47,6 +52,7 @@ use crate::unsupported as platform;
 use crate::windows as platform;
 
 use crate::backend::WryBackend;
+pub use crate::downloads::default_download_dir;
 pub use crate::engine::{
     WryEngine, DEFAULT_WRY_COMMAND_TIMEOUT, MAX_SCROLL_AMOUNT, MAX_WAIT_TIMEOUT_MS,
 };
@@ -116,6 +122,7 @@ pub fn platform_descriptor(platform: TargetPlatform) -> PlatformDescriptor {
                 Capability::Snapshot,
                 Capability::Input,
                 Capability::Screenshot,
+                Capability::Downloads,
                 Capability::Dialogs,
                 Capability::Read,
             ]),
@@ -159,6 +166,10 @@ pub struct WryConfig {
     pub content_top_inset: f64,
     /// Policy controlling how newly opened JavaScript dialogs are handled.
     pub dialog_policy: DialogPolicy,
+    /// Directory where managed browser downloads are saved.
+    pub download_dir: PathBuf,
+    /// Policy controlling whether managed downloads are permitted (`SECURITY.md` §4).
+    pub download_policy: DownloadPolicy,
 }
 
 impl Default for WryConfig {
@@ -171,6 +182,8 @@ impl Default for WryConfig {
             command_timeout: DEFAULT_WRY_COMMAND_TIMEOUT,
             content_top_inset: 0.0,
             dialog_policy: DialogPolicy::Pending,
+            download_dir: default_download_dir(),
+            download_policy: DownloadPolicy::Allow,
         }
     }
 }
@@ -236,6 +249,8 @@ where
         proxy,
         config.content_top_inset,
         config.dialog_policy,
+        config.download_dir,
+        config.download_policy,
     ));
     let worker = spawn_worker(engine);
     let mut modifiers = ModifiersState::empty();
@@ -330,6 +345,9 @@ where
                                 dialog_id,
                             } => {
                                 state.handle_dialog_opened(tab_id, dialog, dialog_id);
+                            }
+                            WryUserEvent::DownloadUpdated { download } => {
+                                state.handle_download_updated(download);
                             }
                             WryUserEvent::ScreenshotMetricsReady {
                                 tab_id,

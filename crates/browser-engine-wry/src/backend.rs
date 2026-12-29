@@ -4,6 +4,7 @@
 //! `WebView`): it is constructed on the event-loop thread and never leaves it.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use browser_domain::{
     BrowserError, DialogAction, DialogInfo, DialogPolicy, DialogResponse, DocumentRevision,
-    OsRandom, TabId, UrlPolicy,
+    DownloadPolicy, OsRandom, TabId, UrlPolicy,
 };
 use browser_engine::{
     validate_window_size, NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState,
@@ -25,7 +26,7 @@ use page_bridge::{
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
-use wry::{PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebView, WebViewBuilder};
+use wry::{PageLoadEvent, Rect, WebView, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
 pub(crate) use crate::linux as platform;
@@ -37,6 +38,8 @@ pub(crate) use crate::unsupported as platform;
 pub(crate) use crate::windows as platform;
 
 use crate::bridge;
+use crate::downloads::DownloadStore;
+use crate::permissions::permission_policy;
 use crate::protocol::{LoadStage, ReplyTx, WryCommand, WryUserEvent};
 
 const DEFAULT_URL: &str = "about:blank";
@@ -53,6 +56,7 @@ pub(crate) struct WryTab {
     history_index: usize,
     pending_dialog: Option<(DialogInfo, u64)>,
     _dialog_delegate: Option<platform::DialogDelegateGuard>,
+    _download_delegate: Option<platform::DownloadDelegateGuard>,
 }
 
 impl WryTab {
@@ -101,6 +105,9 @@ pub(crate) struct WryBackend {
     next_wait_id: u64,
     pending_waits: HashMap<u64, PendingWait>,
     dialog_policy: DialogPolicy,
+    download_dir: PathBuf,
+    pub(crate) download_policy: DownloadPolicy,
+    pub(crate) downloads: DownloadStore,
 }
 
 impl WryBackend {
@@ -109,6 +116,8 @@ impl WryBackend {
         proxy: EventLoopProxy<WryUserEvent>,
         content_top_inset: f64,
         dialog_policy: DialogPolicy,
+        download_dir: PathBuf,
+        download_policy: DownloadPolicy,
     ) -> Self {
         Self {
             window,
@@ -122,6 +131,9 @@ impl WryBackend {
             next_wait_id: 1,
             pending_waits: HashMap::new(),
             dialog_policy,
+            download_dir,
+            download_policy,
+            downloads: DownloadStore::default(),
         }
     }
 
@@ -298,6 +310,12 @@ impl WryBackend {
             } => {
                 let _ = reply.send(self.respond_dialog(tab_id, &response));
             }
+            WryCommand::ListDownloads { reply } => {
+                let _ = reply.send(self.list_downloads());
+            }
+            WryCommand::CancelDownload { download_id, reply } => {
+                let _ = reply.send(self.cancel_download(download_id));
+            }
             WryCommand::Shutdown { reply } => {
                 for (_, wait) in self.pending_waits.drain() {
                     wait.done.store(true, Ordering::Relaxed);
@@ -432,6 +450,12 @@ impl WryBackend {
         if let Some(user_agent) = platform::default_user_agent() {
             builder = builder.with_user_agent(user_agent);
         }
+        #[cfg(target_os = "macos")]
+        {
+            // Enable WryNavigationDelegate's download policy path; actual
+            // WKDownload handling is intercepted by BrwsrNavigationDelegate.
+            builder = builder.with_download_started_handler(|_, _| false);
+        }
 
         let webview = if self.content_top_inset > 0.0 {
             builder
@@ -447,6 +471,13 @@ impl WryBackend {
         platform::configure_webview(&webview);
         let dialog_delegate =
             platform::install_dialog_delegate(&webview, tab_id, self.proxy.clone());
+        let download_delegate = platform::install_download_delegate(
+            &webview,
+            tab_id,
+            self.proxy.clone(),
+            self.download_dir.clone(),
+            self.download_policy.clone(),
+        );
 
         if let Some(prev_id) = self.active_tab {
             self.set_tab_visible(prev_id, false);
@@ -465,6 +496,7 @@ impl WryBackend {
             history_index: 0,
             pending_dialog: None,
             _dialog_delegate: dialog_delegate,
+            _download_delegate: download_delegate,
         };
         let state = tab.to_state(Some(tab_id));
         self.tabs.insert(tab_id, tab);
@@ -916,64 +948,9 @@ impl WryBackend {
     }
 }
 
-fn permission_policy(kind: PermissionKind) -> PermissionResponse {
-    match kind {
-        PermissionKind::ClipboardRead => PermissionResponse::Deny,
-        _ => PermissionResponse::Default,
-    }
-}
-
 fn content_rect(width: f64, height: f64, top_inset: f64) -> Rect {
     Rect {
         position: LogicalPosition::new(0.0, top_inset).into(),
         size: LogicalSize::new(width.max(0.0), (height - top_inset).max(0.0)).into(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::permission_policy;
-    use wry::{PermissionKind, PermissionResponse};
-
-    #[test]
-    fn permission_policy_denies_clipboard_read() {
-        assert_eq!(
-            permission_policy(PermissionKind::ClipboardRead),
-            PermissionResponse::Deny
-        );
-    }
-
-    #[test]
-    fn permission_policy_uses_default_for_media_and_other_permissions() {
-        let default_kinds = [
-            PermissionKind::Camera,
-            PermissionKind::Microphone,
-            PermissionKind::DisplayCapture,
-            PermissionKind::Geolocation,
-            PermissionKind::Notifications,
-            PermissionKind::Midi,
-            PermissionKind::Sensors,
-            PermissionKind::MediaKeySystemAccess,
-            PermissionKind::LocalFonts,
-            PermissionKind::WindowManagement,
-            PermissionKind::PointerLock,
-            PermissionKind::AutomaticDownloads,
-            PermissionKind::FileSystemAccess,
-            PermissionKind::Autoplay,
-            PermissionKind::Other,
-        ];
-
-        for kind in default_kinds {
-            assert_eq!(
-                permission_policy(kind),
-                PermissionResponse::Default,
-                "expected Default for {kind}"
-            );
-            assert_ne!(
-                permission_policy(kind),
-                PermissionResponse::Allow,
-                "must never auto-grant {kind}"
-            );
-        }
     }
 }

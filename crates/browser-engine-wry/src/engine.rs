@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use browser_domain::{BrowserError, Capability, DialogResponse, EngineCapabilities, TabId};
+use browser_domain::{
+    BrowserError, Capability, DialogResponse, DownloadId, DownloadInfo, EngineCapabilities, TabId,
+};
 use browser_engine::{
     validate_window_size, BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData,
     ScreenshotOptions, SelectRequest, TabState, WindowSize,
@@ -449,6 +451,20 @@ impl BrowserEngine for WryEngine {
             }
         })
     }
+
+    fn list_downloads(&self) -> Result<Vec<DownloadInfo>, BrowserError> {
+        self.require(Capability::Downloads)?;
+        send_command(&self.proxy, "list_downloads", self.timeout, |reply| {
+            WryCommand::ListDownloads { reply }
+        })
+    }
+
+    fn cancel_download(&mut self, download_id: DownloadId) -> Result<DownloadInfo, BrowserError> {
+        self.require(Capability::Downloads)?;
+        send_command(&self.proxy, "cancel_download", self.timeout, |reply| {
+            WryCommand::CancelDownload { download_id, reply }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -512,37 +528,54 @@ mod tests {
         ));
     }
 
+    fn assert_caps(caps: EngineCapabilities, present: &[Capability], absent: &[Capability]) {
+        for &cap in present {
+            assert!(caps.has(cap), "expected capability {cap}");
+        }
+        for &cap in absent {
+            assert!(!caps.has(cap), "unexpected capability {cap}");
+        }
+    }
+
     #[test]
     fn platform_descriptors_reflect_verified_status_and_capabilities() {
         let mac = crate::platform_descriptor(crate::TargetPlatform::MacOs);
         assert_eq!(mac.engine_name, "wry-webkit");
         assert!(mac.verified);
-        assert!(mac.capabilities.has(Capability::Screenshot));
-        assert!(mac.capabilities.has(Capability::Tabs));
-        assert!(mac.capabilities.has(Capability::Dialogs));
-        assert!(mac.capabilities.has(Capability::Read));
+        assert_caps(
+            mac.capabilities,
+            &[
+                Capability::Tabs,
+                Capability::Screenshot,
+                Capability::Downloads,
+                Capability::Dialogs,
+                Capability::Read,
+            ],
+            &[],
+        );
 
-        let linux = crate::platform_descriptor(crate::TargetPlatform::Linux);
-        assert_eq!(linux.engine_name, "wry-webkitgtk");
-        assert!(!linux.verified);
-        assert!(linux.capabilities.has(Capability::Tabs));
-        assert!(linux.capabilities.has(Capability::Navigation));
-        assert!(linux.capabilities.has(Capability::Snapshot));
-        assert!(linux.capabilities.has(Capability::Input));
-        assert!(!linux.capabilities.has(Capability::Screenshot));
-        assert!(!linux.capabilities.has(Capability::Dialogs));
-        assert!(!linux.capabilities.has(Capability::Read));
+        let base = [
+            Capability::Tabs,
+            Capability::Navigation,
+            Capability::Snapshot,
+            Capability::Input,
+        ];
+        let mac_only = [
+            Capability::Screenshot,
+            Capability::Downloads,
+            Capability::Dialogs,
+            Capability::Read,
+        ];
 
-        let windows = crate::platform_descriptor(crate::TargetPlatform::Windows);
-        assert_eq!(windows.engine_name, "wry-webview2");
-        assert!(!windows.verified);
-        assert!(windows.capabilities.has(Capability::Tabs));
-        assert!(windows.capabilities.has(Capability::Navigation));
-        assert!(windows.capabilities.has(Capability::Snapshot));
-        assert!(windows.capabilities.has(Capability::Input));
-        assert!(!windows.capabilities.has(Capability::Screenshot));
-        assert!(!windows.capabilities.has(Capability::Dialogs));
-        assert!(!windows.capabilities.has(Capability::Read));
+        for (target, expected_name) in [
+            (crate::TargetPlatform::Linux, "wry-webkitgtk"),
+            (crate::TargetPlatform::Windows, "wry-webview2"),
+        ] {
+            let desc = crate::platform_descriptor(target);
+            assert_eq!(desc.engine_name, expected_name);
+            assert!(!desc.verified);
+            assert_caps(desc.capabilities, &base, &mac_only);
+        }
 
         let other = crate::platform_descriptor(crate::TargetPlatform::Other);
         assert_eq!(other.engine_name, "wry-unsupported");

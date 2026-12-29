@@ -4,7 +4,7 @@
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
-use browser_domain::{BrowserError, DialogInfo, DialogResponse, TabId};
+use browser_domain::{BrowserError, DialogInfo, DialogResponse, DownloadId, DownloadInfo, TabId};
 use browser_engine::image_ops::FullPagePlan;
 use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabState, WindowSize};
 use page_bridge::{
@@ -57,6 +57,8 @@ pub(crate) enum WryUserEvent {
         dialog: DialogInfo,
         dialog_id: u64,
     },
+    /// Native managed download started, completed, failed, or was cancelled.
+    DownloadUpdated { download: DownloadInfo },
     /// Bridge metrics received for an element-cropped or full-page screenshot.
     ScreenshotMetricsReady {
         tab_id: TabId,
@@ -207,6 +209,13 @@ pub(crate) enum WryCommand {
         tab_id: TabId,
         response: DialogResponse,
         reply: ReplyTx<()>,
+    },
+    ListDownloads {
+        reply: ReplyTx<Vec<DownloadInfo>>,
+    },
+    CancelDownload {
+        download_id: DownloadId,
+        reply: ReplyTx<DownloadInfo>,
     },
     Shutdown {
         reply: ReplyTx<()>,
