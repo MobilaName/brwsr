@@ -181,6 +181,15 @@ pub enum EngineCommand {
         /// Target download identifier.
         download_id: DownloadId,
     },
+    /// Attach one or more host-authorized local files to an `<input type="file">` element.
+    UploadFiles {
+        /// Target tab identifier.
+        tab_id: TabId,
+        /// Bridge-local element ID.
+        element_id: String,
+        /// Requested local file paths (validated by engine upload policy).
+        paths: Vec<String>,
+    },
 }
 
 /// Typed reply returned by [`EngineActor`] to [`BrowserHandle`].
@@ -301,6 +310,13 @@ fn dispatch_to_engine<E: BrowserEngine>(
         EngineCommand::CancelDownload { download_id } => engine
             .cancel_download(download_id)
             .map(EngineReply::Download),
+        EngineCommand::UploadFiles {
+            tab_id,
+            element_id,
+            paths,
+        } => engine
+            .upload_files(tab_id, &element_id, &paths)
+            .map(EngineReply::Action),
     }
 }
 

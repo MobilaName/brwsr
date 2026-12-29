@@ -149,4 +149,17 @@ pub trait BrowserEngine {
             capability: Capability::Downloads,
         })
     }
+
+    /// Attaches one or more host-authorized local files to an `<input type="file">`
+    /// element identified by its bridge-local `element_id`.
+    fn upload_files(
+        &mut self,
+        _tab_id: TabId,
+        _element_id: &str,
+        _paths: &[String],
+    ) -> Result<ActionOutcome, BrowserError> {
+        Err(BrowserError::UnsupportedCapability {
+            capability: Capability::FileUpload,
+        })
+    }
 }

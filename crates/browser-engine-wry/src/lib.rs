@@ -34,7 +34,10 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use browser_domain::{BrowserError, Capability, DialogPolicy, DownloadPolicy, EngineCapabilities};
+use browser_domain::{
+    BrowserError, Capability, DialogPolicy, DownloadPolicy, EngineCapabilities, UploadApprover,
+    UploadPolicy,
+};
 use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::ControlFlow;
@@ -125,6 +128,7 @@ pub fn platform_descriptor(platform: TargetPlatform) -> PlatformDescriptor {
                 Capability::Downloads,
                 Capability::Dialogs,
                 Capability::Read,
+                Capability::FileUpload,
             ]),
         },
         TargetPlatform::Linux => PlatformDescriptor {
@@ -149,7 +153,7 @@ pub fn platform_descriptor(platform: TargetPlatform) -> PlatformDescriptor {
 }
 
 /// Configuration for the `tao` + `wry` host window and event loop.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct WryConfig {
     /// Initial window title.
     pub title: String,
@@ -170,6 +174,31 @@ pub struct WryConfig {
     pub download_dir: PathBuf,
     /// Policy controlling whether managed downloads are permitted (`SECURITY.md` §4).
     pub download_policy: DownloadPolicy,
+    /// Policy controlling which local files may be attached via `page_upload_file` (`SECURITY.md` §4).
+    pub upload_policy: UploadPolicy,
+    /// Optional human-approval callback used when `upload_policy.prompt_if_outside` is enabled.
+    pub upload_approver: Option<UploadApprover>,
+}
+
+impl std::fmt::Debug for WryConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WryConfig")
+            .field("title", &self.title)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("visible", &self.visible)
+            .field("command_timeout", &self.command_timeout)
+            .field("content_top_inset", &self.content_top_inset)
+            .field("dialog_policy", &self.dialog_policy)
+            .field("download_dir", &self.download_dir)
+            .field("download_policy", &self.download_policy)
+            .field("upload_policy", &self.upload_policy)
+            .field(
+                "upload_approver",
+                &self.upload_approver.as_ref().map(|_| "<approver>"),
+            )
+            .finish()
+    }
 }
 
 impl Default for WryConfig {
@@ -184,6 +213,8 @@ impl Default for WryConfig {
             dialog_policy: DialogPolicy::Pending,
             download_dir: default_download_dir(),
             download_policy: DownloadPolicy::Allow,
+            upload_policy: UploadPolicy::deny(),
+            upload_approver: None,
         }
     }
 }
@@ -243,7 +274,12 @@ where
     let mut shell = Some(init_shell(&window)?);
     let proxy = event_loop.create_proxy();
     let _shortcut_guard = platform::install_shortcuts(proxy.clone(), config.visible);
-    let engine = WryEngine::new(proxy.clone(), config.command_timeout);
+    let engine = WryEngine::new(
+        proxy.clone(),
+        config.command_timeout,
+        config.upload_policy,
+        config.upload_approver,
+    );
     let mut backend = Some(WryBackend::new(
         window,
         proxy,

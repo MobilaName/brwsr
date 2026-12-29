@@ -10,7 +10,7 @@ use browser_engine::{NavigationOutcome, ScreenshotData, ScreenshotOptions, TabSt
 use page_bridge::{
     ActionOutcome, BridgeRequest, BridgeResponse, DragRequest, PressKeyRequest, RawReadResult,
     RawSnapshot, ReadRequest, ScreenshotMetrics, ScrollRequest, SelectRequest, SnapshotRequest,
-    TypeRequest, WaitRequest,
+    TypeRequest, UploadFileRequest, WaitRequest,
 };
 use tao::event_loop::EventLoopProxy;
 
@@ -216,6 +216,11 @@ pub(crate) enum WryCommand {
     CancelDownload {
         download_id: DownloadId,
         reply: ReplyTx<DownloadInfo>,
+    },
+    UploadFiles {
+        tab_id: TabId,
+        request: UploadFileRequest,
+        reply: ReplyTx<ActionOutcome>,
     },
     Shutdown {
         reply: ReplyTx<()>,

@@ -243,6 +243,29 @@ impl BrowserHandle {
         .await
     }
 
+    /// Attaches host-authorized local files to an `<input type="file">` element in `tab_id`
+    /// after verifying `expected_revision`.
+    pub async fn upload_files(
+        &self,
+        tab_id: TabId,
+        element_id: ElementId,
+        expected_revision: DocumentRevision,
+        paths: Vec<String>,
+    ) -> Result<ActionOutcome, BrowserError> {
+        self.resolve_and_send_action(
+            tab_id,
+            element_id,
+            expected_revision,
+            "upload_files",
+            |bridge_id| EngineCommand::UploadFiles {
+                tab_id,
+                element_id: bridge_id,
+                paths,
+            },
+        )
+        .await
+    }
+
     /// Waits for a page condition in `tab_id` up to a bounded timeout.
     pub async fn wait(
         &self,
