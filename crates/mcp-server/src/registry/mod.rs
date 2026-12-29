@@ -36,6 +36,10 @@ pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_WAIT_TIMEOUT_MS: u64 = 30_000;
 /// Maximum number of steps accepted by `page_act_batch`.
 pub const MAX_BATCH_STEPS: usize = 20;
+/// Default number of elements returned by `page_find`.
+pub const DEFAULT_FIND_LIMIT: usize = 20;
+/// Maximum number of elements returned by `page_find`.
+pub const MAX_FIND_LIMIT: usize = 50;
 
 /// Builds the complete list of MVP tools returned by `tools/list`.
 #[must_use]
@@ -146,6 +150,49 @@ pub fn mvp_tools() -> Vec<Tool> {
                             None,
                             None,
                         ),
+                    ),
+                    (
+                        "focus",
+                        enum_prop(
+                            "Optional focus mode; \"popup\" restricts traversal to the topmost open dialog/popup subtree.",
+                            &["popup"],
+                            None,
+                        ),
+                    ),
+                ],
+                &["tab_id"],
+            ),
+        ),
+        tool(
+            "page_find",
+            "Find matching non-sensitive page elements by query, role, or text without returning a full snapshot.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "query",
+                        non_empty_string_prop("Case-insensitive substring to match against element name, text, or role."),
+                    ),
+                    (
+                        "role",
+                        non_empty_string_prop("Exact case-insensitive accessibility role filter (e.g. button, link, textbox)."),
+                    ),
+                    (
+                        "text",
+                        non_empty_string_prop("Case-insensitive substring to match against element text or accessible name."),
+                    ),
+                    (
+                        "limit",
+                        int_prop(
+                            "Maximum number of matching elements to return (1..=50, default 20).",
+                            1,
+                            Some(MAX_FIND_LIMIT as u64),
+                            Some(DEFAULT_FIND_LIMIT as u64),
+                        ),
+                    ),
+                    (
+                        "visible_only",
+                        bool_prop("When true, exclude elements that are not currently visible.", false),
                     ),
                 ],
                 &["tab_id"],

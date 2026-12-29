@@ -9,6 +9,7 @@ mod batch_handler;
 mod credential_handlers;
 mod dialog_handlers;
 mod download_handlers;
+mod find_handler;
 mod handlers;
 pub mod manifest;
 mod middleware;

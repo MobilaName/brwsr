@@ -10,8 +10,8 @@ use browser_engine::{validate_window_size, NavigationOutcome};
 use credentials::CredentialService;
 use page_bridge::{
     ActionOutcome, BridgeWaitCondition, DragRequest, KeyModifier, PressKeyRequest, ReadRequest,
-    ScrollDirection, ScrollRequest, SelectRequest, SnapshotRequest, TypeRequest, WaitRequest,
-    DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_NETWORK_IDLE_MS,
+    ScrollDirection, ScrollRequest, SelectRequest, SnapshotFocus, SnapshotRequest, TypeRequest,
+    WaitRequest, DEFAULT_NETWORK_IDLE_MS, DEFAULT_READ_MAX_CHARS, MAX_NETWORK_IDLE_MS,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, JsonObject, ProtocolVersion,
@@ -63,6 +63,8 @@ struct PageSnapshotArgs {
     #[serde(default)]
     viewport_only: bool,
     since_revision: Option<DocumentRevision>,
+    #[serde(default)]
+    focus: Option<SnapshotFocus>,
 }
 
 pub(crate) fn default_true() -> bool {
@@ -305,6 +307,7 @@ async fn dispatch_page_tool(
     Ok(match name {
         "page_navigate" => handle_page_navigate(handle, url_policy, arguments).await,
         "page_snapshot" => handle_page_snapshot(handle, arguments).await,
+        "page_find" => crate::find_handler::handle_page_find(handle, arguments).await,
         "page_read" => handle_page_read(handle, arguments).await,
         "page_click" => handle_element_action(handle, arguments, ElementActionKind::Click).await,
         "page_hover" => handle_element_action(handle, arguments, ElementActionKind::Hover).await,
@@ -562,6 +565,9 @@ pub(crate) fn action_result(
     if let (Some(el), Some(map)) = (element_id, obj.as_object_mut()) {
         map.insert("element_id".to_owned(), json!(el));
     }
+    if let (Some(effect), Some(map)) = (outcome.effect, obj.as_object_mut()) {
+        map.insert("effect".to_owned(), json!(effect));
+    }
     CallToolResult::structured(obj)
 }
 
@@ -602,6 +608,7 @@ async fn handle_page_snapshot(
         max_depth: DEFAULT_SNAPSHOT_MAX_DEPTH,
         root_element_id: None,
         viewport_only: args.viewport_only,
+        focus: args.focus,
     };
     let snapshot = handle
         .capture_snapshot_since(
