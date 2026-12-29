@@ -324,6 +324,9 @@ async fn dispatch_page_tool(
         "page_downloads" => {
             crate::download_handlers::handle_page_downloads(handle, arguments).await
         }
+        "page_upload_file" => {
+            crate::upload_handlers::handle_page_upload_file(handle, arguments).await
+        }
         _ => {
             return Err(McpError::invalid_params(
                 format!("unknown tool: {name}"),
@@ -545,7 +548,7 @@ pub(crate) fn parse_bounded_u32(name: &str, value: u64, max: u64) -> Result<u32,
     })
 }
 
-fn action_result(
+pub(crate) fn action_result(
     tab_id: TabId,
     element_id: Option<ElementId>,
     outcome: ActionOutcome,

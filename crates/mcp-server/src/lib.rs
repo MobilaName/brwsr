@@ -16,6 +16,7 @@ pub mod registry;
 mod screenshot_handler;
 mod skills;
 mod transcription_handlers;
+mod upload_handlers;
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{Arc, RwLock};

@@ -378,6 +378,23 @@ Returns:
 
 Reports `PERMISSION_DENIED` when downloads are disallowed by policy and `UNSUPPORTED_CAPABILITY` on unverified platforms without `Capability::Downloads`.
 
+### `page_upload_file`
+Input:
+```json
+{
+  "tab_id": "tab_...",
+  "element_id": "el_...",
+  "expected_revision": 12,
+  "paths": ["/path/to/allowed/file.txt"]
+}
+```
+Attaches `1..=10` host-authorized local files to an `<input type="file">` element at `expected_revision`, verifying the input's `multiple` and `accept` constraints and firing `input` + `change` events.
+
+- Every path is canonicalized in Rust and verified to lie strictly inside user-configured allowed upload directories (rejecting `..` traversal and symlinks escaping the allowed root) or explicitly approved via per-request human confirmation (`SECURITY.md` §4); returns `PERMISSION_DENIED` otherwise without echoing filesystem paths.
+- Local filesystem paths are never exposed to untrusted page JavaScript (only sanitized basenames, inferred MIME types, and bounded file contents are bridged).
+- Rejects non-file inputs, disabled inputs, `multiple` violations, `accept` constraint mismatches, and empty/`>10` path lists with `INVALID_ARGUMENT`, stale revisions with `STALE_ELEMENT`, and unverified platforms without `Capability::FileUpload` with `UNSUPPORTED_CAPABILITY`.
+- Never logs file paths or file contents.
+
 ### `transcription_status`
 Input: none.
 

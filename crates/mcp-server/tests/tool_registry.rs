@@ -113,8 +113,8 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
 
     assert_eq!(
         actual_tools.as_array().map(Vec::len),
-        Some(32),
-        "expected exactly 32 tools"
+        Some(33),
+        "expected exactly 33 tools"
     );
     assert_eq!(
         actual_tools, &expected_tools,
@@ -134,6 +134,10 @@ async fn tools_list_matches_committed_golden_schema() -> Result<(), Box<dyn std:
     assert!(
         names.contains(&"page_downloads"),
         "page_downloads must be exposed in tools/list"
+    );
+    assert!(
+        names.contains(&"page_upload_file"),
+        "page_upload_file must be exposed in tools/list"
     );
 
     let future_tools = [

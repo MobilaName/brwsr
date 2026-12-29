@@ -6,7 +6,7 @@
 
 mod helpers;
 
-use browser_domain::SnapshotLimits;
+use browser_domain::{SnapshotLimits, MAX_UPLOAD_FILES};
 use browser_engine::{
     DEFAULT_DOWNLOAD_WAIT_TIMEOUT_MS, MAX_DOWNLOAD_WAIT_TIMEOUT_MS, MAX_WINDOW_HEIGHT,
     MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
@@ -520,6 +520,39 @@ pub fn mvp_tools() -> Vec<Tool> {
                     ),
                 ],
                 &["action"],
+            ),
+        ),
+        tool(
+            "page_upload_file",
+            "Attach 1 to 10 host-authorized local files to an <input type=\"file\"> element at expected_revision, strictly restricted to user-configured allowed upload directories or explicit human approval.",
+            object_schema(
+                vec![
+                    ("tab_id", non_empty_string_prop("Opaque identifier of the target tab.")),
+                    (
+                        "element_id",
+                        non_empty_string_prop("Opaque identifier of the target <input type=\"file\"> element."),
+                    ),
+                    (
+                        "expected_revision",
+                        int_prop(
+                            "Expected document revision for stale-element protection.",
+                            0,
+                            None,
+                            None,
+                        ),
+                    ),
+                    (
+                        "paths",
+                        json!({
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": MAX_UPLOAD_FILES,
+                            "items": { "type": "string", "minLength": 1 },
+                            "description": "1 to 10 local file paths to attach (canonicalized and restricted to user-approved upload directories or explicit human confirmation).",
+                        }),
+                    ),
+                ],
+                &["tab_id", "element_id", "expected_revision", "paths"],
             ),
         ),
         tool(

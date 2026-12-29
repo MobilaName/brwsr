@@ -46,7 +46,7 @@ MVP policy:
 - navigation to HTTP/HTTPS: allowed by default;
 - clicking and typing: allowed after MCP authentication;
 - typing into password/payment fields: governed by a configurable sensitive-input policy;
-- file chooser: user confirmation required;
+- file chooser / file upload (`page_upload_file`): governed by `UploadPolicy` (defaults to `deny`); every requested path is canonicalized in Rust and restricted strictly to user-configured allowed upload directories (rejecting `..` traversal and symlinks escaping the root) or explicit per-request human confirmation, returning `PERMISSION_DENIED` otherwise without leaking paths; arbitrary filesystem paths are never exposed to untrusted page JavaScript;
 - downloads: governed by `DownloadPolicy` (`deny`, `allow`, or explicit `allow_hosts` host allowlist); accepted downloads are written exclusively into the configured managed download directory with sanitized single-segment filenames (preventing path traversal, dotfiles, control chars, and reserved device names); denied downloads are cancelled before writing to disk and `page_downloads` returns `PERMISSION_DENIED`;
 - camera/microphone/geolocation/notifications: follow native WebView permission prompts; never auto-grant;
 - clipboard read: disabled by default;
