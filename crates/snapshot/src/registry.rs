@@ -22,6 +22,8 @@ struct RegisteredElement {
 struct TabRegistry {
     current_revision: DocumentRevision,
     active: HashMap<ElementId, RegisteredElement>,
+    preserved_candidates: HashMap<String, ElementId>,
+    preserved_ids: HashSet<ElementId>,
     stale_set: HashSet<ElementId>,
     stale_order: VecDeque<ElementId>,
 }
@@ -31,6 +33,8 @@ impl TabRegistry {
         Self {
             current_revision: revision,
             active: HashMap::new(),
+            preserved_candidates: HashMap::new(),
+            preserved_ids: HashSet::new(),
             stale_set: HashSet::new(),
             stale_order: VecDeque::new(),
         }
@@ -47,11 +51,38 @@ impl TabRegistry {
         }
     }
 
+    fn flush_unclaimed_preserved(&mut self) {
+        self.preserved_candidates.clear();
+        let unclaimed: Vec<ElementId> = self.preserved_ids.drain().collect();
+        for id in unclaimed {
+            self.push_stale(id);
+        }
+    }
+
     fn invalidate_active(&mut self, next_revision: DocumentRevision) {
         self.current_revision = next_revision;
+        self.flush_unclaimed_preserved();
         let drained: Vec<ElementId> = self.active.drain().map(|(id, _)| id).collect();
         for id in drained {
             self.push_stale(id);
+        }
+    }
+
+    fn advance_revision(&mut self, next_revision: DocumentRevision) {
+        if next_revision > self.current_revision {
+            self.current_revision = next_revision;
+        }
+    }
+
+    fn begin_snapshot(&mut self, next_revision: DocumentRevision) {
+        self.current_revision = next_revision;
+        self.flush_unclaimed_preserved();
+        let drained: Vec<(ElementId, RegisteredElement)> = self.active.drain().collect();
+        for (id, entry) in drained {
+            self.preserved_candidates
+                .entry(entry.bridge_id)
+                .or_insert(id);
+            self.preserved_ids.insert(id);
         }
     }
 
@@ -63,6 +94,9 @@ impl TabRegistry {
             .collect();
         for id in matching {
             self.active.remove(&id);
+            self.preserved_ids.remove(&id);
+            self.preserved_candidates
+                .retain(|_, candidate| *candidate != id);
             self.push_stale(id);
         }
     }
@@ -85,6 +119,18 @@ impl ElementRegistry {
     pub fn invalidate_tab(&mut self, tab_id: TabId, new_revision: DocumentRevision) {
         match self.tabs.get_mut(&tab_id) {
             Some(tab) => tab.invalidate_active(new_revision),
+            None => {
+                self.tabs.insert(tab_id, TabRegistry::new(new_revision));
+            }
+        }
+    }
+
+    /// Advances `tab_id`'s tracked revision to `new_revision` without
+    /// invalidating active element IDs (used for non-navigation DOM-mutation
+    /// revision bumps).
+    pub fn advance_revision(&mut self, tab_id: TabId, new_revision: DocumentRevision) {
+        match self.tabs.get_mut(&tab_id) {
+            Some(tab) => tab.advance_revision(new_revision),
             None => {
                 self.tabs.insert(tab_id, TabRegistry::new(new_revision));
             }
@@ -115,7 +161,7 @@ impl ElementRegistry {
                 ),
             }),
             Some(tab) => {
-                tab.invalidate_active(revision);
+                tab.begin_snapshot(revision);
                 Ok(())
             }
             None => {
@@ -181,6 +227,21 @@ impl ElementRegistry {
         Ok(element_id)
     }
 
+    /// Claims a previously active [`ElementId`] for `(tab_id, bridge_id)`
+    /// captured at the start of the current snapshot, if one exists.
+    pub fn take_preserved_id(&mut self, tab_id: TabId, bridge_id: &str) -> Option<ElementId> {
+        self.tabs
+            .get_mut(&tab_id)
+            .and_then(|tab| tab.preserved_candidates.remove(bridge_id))
+    }
+
+    /// Marks any unclaimed preserved candidates from the current snapshot as stale.
+    pub fn finish_snapshot(&mut self, tab_id: TabId) {
+        if let Some(tab) = self.tabs.get_mut(&tab_id) {
+            tab.flush_unclaimed_preserved();
+        }
+    }
+
     /// Re-activates a previously issued `element_id` for `(tab_id, revision)`
     /// with its latest `bridge_id` and `frame_id` so unchanged elements remain
     /// valid across incremental diff snapshots.
@@ -205,6 +266,7 @@ impl ElementRegistry {
                 ),
             });
         }
+        tab.preserved_ids.remove(&element_id);
         tab.stale_set.remove(&element_id);
         tab.active.insert(
             element_id,
@@ -234,7 +296,7 @@ impl ElementRegistry {
             return Ok(entry);
         }
 
-        if tab.stale_set.contains(&element_id) {
+        if tab.stale_set.contains(&element_id) || tab.preserved_ids.contains(&element_id) {
             return Err(BrowserError::StaleElement { tab_id, element_id });
         }
 

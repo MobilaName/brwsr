@@ -233,3 +233,36 @@
 **Trade-offs**
 - `tinyasr` requires two model files (`en-es-it-pt.tzf` and `silero_vad.onnx`, overridden via `BRWSR_TINYASR_MODEL_PATH` and `BRWSR_TINYASR_VAD_PATH`) downloaded as `.gz` archives and verified via SHA-256 before decompression (`flate2`);
 - repository license is now copyleft (`GPL-3.0-or-later`).
+
+## ADR-015: Stable element IDs across snapshots via WeakMap and preserved host registry entries
+
+**Status:** Accepted
+
+**Decision:** Preserve opaque `ElementId`s and bridge-local `bridge_id`s for the same live DOM node across snapshots while the node remains attached in the same document (without navigation), instead of re-minting IDs on every snapshot or matching by mutable UI properties (`role`/`name`/`value`):
+- **Page bridge (`assets/bridge/bridge-v1.js`):** maintain a `WeakMap` (`state.nodeIds`) mapping live DOM `Element` object identity to its `bridge_id`. Repeated `registerElement(el, ...)` calls for the same attached DOM node return its existing `bridge_id` and refresh its LRU position in `state.registry`. Detached nodes (`el.isConnected === false`) or invalidated frames are deleted from both `state.registry` and `state.nodeIds`. Monotonic `state.nextId` ensures a newly created DOM node never reuses an old `bridge_id`.
+- **Host registry (`crates/snapshot/src/registry.rs`, `crates/snapshot/src/builder.rs`):** `ElementRegistry::begin_snapshot` moves active entries to `preserved_candidates` (keyed by `bridge_id`) and `stale_set`; `SnapshotBuilder` claims matching `bridge_id`s via `take_preserved_id` + `reregister_preserved` so the same `ElementId` survives across snapshots (including when attributes/labels change or `document_revision` advances on DOM mutation). Elements absent from the subsequent snapshot (detached) remain in `stale_set` (`STALE_ELEMENT`), and `invalidate_tab` (navigation) clears `preserved_candidates` so no IDs survive across navigations.
+
+**Why**
+- **Resilient multi-step workflows:** agents can take a snapshot, interact with a control (e.g., date picker or form field), and continue using previously observed `ElementId`s for untouched attached controls without re-discovering them.
+- **No false-positive ID reuse:** keying by live DOM node identity (`WeakMap`) rather than UI text/role guarantees that replacing a detached node with an identical-looking new node mints a fresh `bridge_id` and `ElementId`, while the detached node's `ElementId` fails with `STALE_ELEMENT`.
+
+**Trade-offs**
+- A node detached and absent from a full snapshot is marked `STALE_ELEMENT` on the host; a scoped or truncated snapshot that omits an attached node will also mark it stale until re-snapshotted in full.
+- `WeakMap` retention is bounded by DOM node lifetime and `state.registry` LRU eviction (`DEFAULT_MAX_REGISTRY_SIZE`).
+
+## ADR-016: DOM-mutation `document_revision` tracking and strict `expected_revision` semantics
+
+**Status:** Accepted
+
+**Decision:** Advance `document_revision` on significant DOM mutations (not only on full navigations), while keeping `expected_revision` as a strict equality check (`STALE_ELEMENT` on mismatch) and preserving attached `ElementId`s across non-navigation revision bumps:
+- **Throttled bridge `MutationObserver` (`assets/bridge/bridge-v1-interactions.js`, `assets/bridge/bridge-v1-snapshot.js`):** Observe `childList` and interactive-state attributes (`hidden`, `disabled`, `aria-disabled`, `aria-hidden`) as significant mutations; `style`/`class`-only mutations emit `dom_mutated { significant: false }` without bumping revision. Coalesce and rate-limit `dom_mutated` IPC events with a `100 ms` leading/trailing throttle (`MUTATION_THROTTLE_MS = 100`, no polling). On significant mutation, set `state.domDirty = true` and advance `state.revision` on the next snapshot if not already synced by the host (`init({ revision, preserveRegistry: true })`).
+- **Host separation of navigation vs DOM-mutation bumps (`browser-engine`, `browser-engine-wry`, `browser-core`, `snapshot`):** Add `TabState.navigation_epoch` (incremented only on navigation/document replacement). When `WryBackend` receives `BridgeEventKind::DomMutated { significant: true }`, it increments `tab.revision` without incrementing `tab.navigation_epoch`. `TabRegistry::sync_tab_from_engine` checks `navigation_epoch` first: navigation bumps call `invalidate_tab_state` (invalidating all `ElementId`s), whereas non-navigation revision bumps call `ElementRegistry::advance_revision` (updating `current_revision` while keeping active `ElementId`s eligible for `reregister_preserved` per ADR-015).
+- **`expected_revision` remains a strict equality check:** Interactions and `root_element_id` snapshots with `expected_revision != current_revision` continue to fail with `STALE_ELEMENT` even after a DOM-mutation bump.
+
+**Why**
+- **Meaningful freshness guard:** Keeping `expected_revision` strict guarantees an agent cannot silently click or type against a page whose DOM mutated since its last snapshot; `STALE_ELEMENT` signals that a re-snapshot is needed.
+- **Low-friction recovery:** Because attached `ElementId`s survive non-navigation revision bumps (ADR-015), re-snapshotting after a DOM mutation yields the updated `document_revision` while keeping untouched `ElementId`s stable.
+- **Bounded host traffic:** Leading/trailing throttling prevents mutation storms on dynamic SPAs from flooding the WebView IPC channel or event loop.
+
+**Trade-offs**
+- High-frequency background DOM mutations (e.g., live tickers inserting nodes) between `page_snapshot` and `page_click` will cause `STALE_ELEMENT`, requiring the agent to re-snapshot; `style`/`class`-only animations are excluded to minimize false-positive churn.
