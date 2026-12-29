@@ -146,6 +146,12 @@ opaque_id!(
     "cred_"
 );
 
+opaque_id!(
+    /// Opaque identifier for a managed browser download.
+    DownloadId,
+    "dl_"
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

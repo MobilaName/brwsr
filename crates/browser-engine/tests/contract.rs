@@ -696,3 +696,83 @@ fn image_ops_clamp_crop_stitch_and_plan_full_page() {
     let err = compute_full_page_plan(&metrics, 100, 100, &tiny_limits).unwrap_err();
     assert_eq!(err.error_code(), "RESOURCE_LIMIT");
 }
+
+#[test]
+fn mock_engine_downloads_lifecycle_and_policy_and_capability_gating() {
+    use browser_domain::{DownloadId, DownloadPolicy, DownloadState};
+
+    // 1. Without Capability::Downloads -> UNSUPPORTED_CAPABILITY
+    let mut no_dl = MockEngine::with_capabilities(EngineCapabilities::declare([Capability::Tabs]));
+    assert_eq!(
+        no_dl.list_downloads().unwrap_err().error_code(),
+        "UNSUPPORTED_CAPABILITY"
+    );
+    let mut rng = DeterministicRandom::new(77);
+    let fake_id = DownloadId::generate(&mut rng);
+    assert_eq!(
+        no_dl.cancel_download(fake_id).unwrap_err().error_code(),
+        "UNSUPPORTED_CAPABILITY"
+    );
+
+    // 2. With DownloadPolicy::Deny -> PERMISSION_DENIED
+    let mut denied = MockEngine::new().with_download_policy(DownloadPolicy::Deny);
+    assert_eq!(
+        denied.list_downloads().unwrap_err().error_code(),
+        "PERMISSION_DENIED"
+    );
+    assert_eq!(
+        denied.cancel_download(fake_id).unwrap_err().error_code(),
+        "PERMISSION_DENIED"
+    );
+
+    // 3. Full lifecycle: start -> complete, start -> cancel (idempotent), unknown -> INVALID_ARGUMENT
+    let mut engine = MockEngine::new().with_seed(99);
+    assert!(engine.capabilities().has(Capability::Downloads));
+    assert!(engine.list_downloads().unwrap().is_empty());
+
+    let tab = engine.create_tab(Some("https://example.com")).unwrap();
+    let dl1 = engine
+        .start_download(
+            Some(tab.tab_id),
+            "../../etc/report.pdf",
+            Some("application/pdf"),
+            128,
+        )
+        .unwrap();
+    assert_eq!(dl1.filename, "report.pdf");
+    assert_eq!(dl1.state, DownloadState::InProgress);
+    assert!(dl1.path.is_none());
+
+    let completed = engine
+        .complete_download(dl1.download_id, 4096, "/tmp/downloads/report.pdf")
+        .unwrap();
+    assert_eq!(completed.state, DownloadState::Completed);
+    assert_eq!(completed.bytes_received, 4096);
+    assert_eq!(completed.path.as_deref(), Some("/tmp/downloads/report.pdf"));
+
+    // Cancelling a completed download is rejected.
+    assert_eq!(
+        engine
+            .cancel_download(dl1.download_id)
+            .unwrap_err()
+            .error_code(),
+        "INVALID_ARGUMENT"
+    );
+
+    // Cancelling an active download succeeds and is idempotent.
+    let dl2 = engine
+        .start_download(
+            Some(tab.tab_id),
+            "archive.zip",
+            Some("application/zip"),
+            512,
+        )
+        .unwrap();
+    let cancelled = engine.cancel_download(dl2.download_id).unwrap();
+    assert_eq!(cancelled.state, DownloadState::Cancelled);
+    assert!(cancelled.path.is_none());
+    let cancelled_again = engine.cancel_download(dl2.download_id).unwrap();
+    assert_eq!(cancelled_again.state, DownloadState::Cancelled);
+
+    assert_eq!(engine.list_downloads().unwrap().len(), 2);
+}
