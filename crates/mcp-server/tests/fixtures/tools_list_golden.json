@@ -828,6 +828,40 @@
     }
   },
   {
+    "name": "page_downloads",
+    "description": "List recent managed downloads, wait for a download to reach a terminal state within a bounded timeout, or cancel an active download.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Download management action to perform.",
+          "enum": [
+            "list",
+            "wait",
+            "cancel"
+          ],
+          "type": "string"
+        },
+        "download_id": {
+          "description": "Opaque download identifier (required for 'wait' and 'cancel').",
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeout_ms": {
+          "default": 10000,
+          "description": "Maximum time in milliseconds to wait for download completion (only valid for 'wait').",
+          "maximum": 30000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "transcription_status",
     "description": "Return transcription readiness, pinned whisper model status, and active session details.",
     "inputSchema": {

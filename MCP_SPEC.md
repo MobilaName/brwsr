@@ -356,6 +356,28 @@ Resolves an active native JavaScript dialog (`alert`, `confirm`, `prompt`, or `b
 
 Returns `{ "tab_id": "tab_...", "resolved": true, "action": "accept" }`.
 
+### `page_downloads`
+Input:
+```json
+{
+  "action": "list",
+  "download_id": "dl_...",
+  "timeout_ms": 10000
+}
+```
+- `action` (required): `"list" | "wait" | "cancel"`.
+- `download_id`: required for `"wait"` and `"cancel"`, rejected for `"list"`.
+- `timeout_ms`: bounded `1..=30000` (default `10000`), valid only for `"wait"`.
+
+Intercepts WebView downloads into the configured managed download directory with sanitized filenames (preventing path traversal), tracks bounded download state (`in_progress` | `completed` | `failed` | `cancelled`, `download_id`, `filename`, `mime_type`, `bytes_received`, and `path` on completion), and respects the user download permission policy (`SECURITY.md` §4).
+
+Returns:
+- `action: "list"` -> `{ "action": "list", "downloads": [ { download_id, tab_id?, filename, mime_type?, state, bytes_received, path? } ] }`
+- `action: "wait"` -> `{ "action": "wait", "download": { ... } }` once the download reaches a terminal state, or `TIMEOUT` if `timeout_ms` elapses while still `in_progress`.
+- `action: "cancel"` -> `{ "action": "cancel", "download": { ... } }` with `state: "cancelled"`.
+
+Reports `PERMISSION_DENIED` when downloads are disallowed by policy and `UNSUPPORTED_CAPABILITY` on unverified platforms without `Capability::Downloads`.
+
 ### `transcription_status`
 Input: none.
 
@@ -553,7 +575,6 @@ Never return native stack traces or filesystem paths to MCP clients in productio
 Potential future tools:
 - `page_select_option`;
 - `page_hover`;
-- `page_downloads`;
 - `browser_profile_create`;
 - `browser_profile_switch`;
 - `page_evaluate` (disabled by default; privileged capability);
