@@ -45,6 +45,11 @@ cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/Brwsr.icns"
 cp "$BIN_SRC" "$APP_BUNDLE/Contents/MacOS/brwsr"
 chmod 755 "$APP_BUNDLE/Contents/MacOS/brwsr"
 
+SHORT_VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/Info.plist")"
+GIT_SHA="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)"
+BUNDLE_VERSION="${BUNDLE_VERSION:-${SHORT_VERSION}+${GIT_SHA}}"
+plutil -replace CFBundleVersion -string "$BUNDLE_VERSION" "$APP_BUNDLE/Contents/Info.plist"
+
 plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
 plutil -lint "$ENTITLEMENTS_SRC" >/dev/null
 

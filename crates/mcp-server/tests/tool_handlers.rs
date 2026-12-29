@@ -167,6 +167,18 @@ async fn slice1_status_and_tab_lifecycle_handlers() -> Result<(), Box<dyn std::e
     let status = mcp.call_tool("browser_status", json!({})).await?;
     assert_eq!(status["isError"], false);
     assert_eq!(status["structuredContent"]["ready"], true);
+    assert_eq!(
+        status["structuredContent"]["app_version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(!status["structuredContent"]["git_sha"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+    assert!(!status["structuredContent"]["build_time"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
     assert_eq!(status["structuredContent"]["engine"]["name"], "mock");
     assert!(status["structuredContent"]["capabilities"].is_array());
 

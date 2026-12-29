@@ -52,7 +52,7 @@ Tool names and JSON schemas are versioned API contracts. Keep names stable once 
 Input: none.
 
 Returns:
-- app version;
+- app version (`app_version`), `git_sha`, and `build_time`;
 - MCP protocol version;
 - engine name and version where available;
 - platform;

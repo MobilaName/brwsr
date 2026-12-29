@@ -411,6 +411,8 @@ async fn handle_browser_status(
 
     Ok(CallToolResult::structured(json!({
         "app_version": env!("CARGO_PKG_VERSION"),
+        "git_sha": env!("BRWSR_GIT_SHA"),
+        "build_time": env!("BRWSR_BUILD_TIME"),
         "mcp_protocol_version": ProtocolVersion::LATEST.as_str(),
         "engine": {
             "name": info.name,
