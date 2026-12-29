@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use crate::event_bus::{BrowserEvent, EventBus};
 use crate::tab_manager::{TabEntry, TabQueue, TabRegistry};
 
+use super::downloads::DownloadTracker;
 use super::{EngineCommand, EngineEnvelope, EngineReply};
 
 /// Async, cloneable handle for dispatching typed browser commands to an [`super::EngineActor`].
@@ -21,7 +22,8 @@ use super::{EngineCommand, EngineEnvelope, EngineReply};
 pub struct BrowserHandle {
     sender: mpsc::Sender<EngineEnvelope>,
     pub(super) registry: Arc<Mutex<TabRegistry>>,
-    event_bus: EventBus,
+    pub(super) downloads: Arc<Mutex<DownloadTracker>>,
+    pub(super) event_bus: EventBus,
     queue_capacity: usize,
     command_timeout: Duration,
 }
@@ -47,6 +49,7 @@ impl BrowserHandle {
         Ok(Self {
             sender,
             registry: Arc::new(Mutex::new(TabRegistry::default())),
+            downloads: Arc::new(Mutex::new(DownloadTracker::default())),
             event_bus,
             queue_capacity,
             command_timeout,
@@ -63,6 +66,7 @@ impl BrowserHandle {
         Ok(Self {
             sender: self.sender.clone(),
             registry: Arc::clone(&self.registry),
+            downloads: Arc::clone(&self.downloads),
             event_bus: self.event_bus.clone(),
             queue_capacity: self.queue_capacity,
             command_timeout,

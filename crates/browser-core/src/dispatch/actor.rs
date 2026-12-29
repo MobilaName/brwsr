@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use browser_domain::{BrowserError, DialogResponse, EngineCapabilities, TabId};
+use browser_domain::{
+    BrowserError, DialogResponse, DownloadId, DownloadInfo, EngineCapabilities, TabId,
+};
 use browser_engine::{
     BrowserEngine, EngineInfo, NavigationOutcome, ScreenshotData, ScreenshotOptions, SelectRequest,
     TabState, WindowSize,
@@ -172,6 +174,13 @@ pub enum EngineCommand {
         /// Dialog resolution action and optional prompt input.
         response: DialogResponse,
     },
+    /// List recent managed downloads tracked by the engine.
+    ListDownloads,
+    /// Cancel an active managed download.
+    CancelDownload {
+        /// Target download identifier.
+        download_id: DownloadId,
+    },
 }
 
 /// Typed reply returned by [`EngineActor`] to [`BrowserHandle`].
@@ -201,6 +210,10 @@ pub enum EngineReply {
     Screenshot(ScreenshotData),
     /// Logical window dimensions after resize.
     WindowSize(WindowSize),
+    /// List of recent managed downloads.
+    Downloads(Vec<DownloadInfo>),
+    /// Single managed download state.
+    Download(DownloadInfo),
 }
 
 /// Bounded channel message pairing an [`EngineCommand`] with a oneshot reply channel.
@@ -284,6 +297,10 @@ fn dispatch_to_engine<E: BrowserEngine>(
         EngineCommand::RespondDialog { tab_id, response } => engine
             .respond_dialog(tab_id, &response)
             .map(|()| EngineReply::Unit),
+        EngineCommand::ListDownloads => engine.list_downloads().map(EngineReply::Downloads),
+        EngineCommand::CancelDownload { download_id } => engine
+            .cancel_download(download_id)
+            .map(EngineReply::Download),
     }
 }
 

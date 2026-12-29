@@ -8,6 +8,7 @@
 
 mod actions;
 mod actor;
+mod downloads;
 mod handle;
 mod read;
 mod snapshot;
