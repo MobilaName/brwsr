@@ -15,6 +15,7 @@ pub mod random;
 pub mod read_model;
 pub mod revision;
 pub mod snapshot_model;
+pub mod upload;
 pub mod url_policy;
 
 pub use capability::{Capability, EngineCapabilities};
@@ -33,4 +34,8 @@ pub use random::{DeterministicRandom, OsRandom, RandomSource};
 pub use read_model::PageRead;
 pub use revision::{DocumentRevision, ElementHandle};
 pub use snapshot_model::{Snapshot, SnapshotDiff, SnapshotElement, SnapshotOutcome};
+pub use upload::{
+    infer_mime_type, validate_upload_paths, UploadApprover, UploadPolicy, MAX_UPLOAD_FILES,
+    MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES,
+};
 pub use url_policy::UrlPolicy;

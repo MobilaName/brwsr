@@ -42,11 +42,13 @@ pub enum Capability {
     Dialogs,
     /// Extract main readable page content and tables as bounded Markdown.
     Read,
+    /// Attach local files to `<input type="file">` elements under explicit policy.
+    FileUpload,
 }
 
 impl Capability {
     /// Number of capabilities; also the discriminant one past the last.
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 12;
 }
 /// The single source of truth for the capability vocabulary: each
 /// capability paired with its stable wire name, in canonical
@@ -64,6 +66,7 @@ const WIRE: [(Capability, &str); Capability::COUNT] = [
     (Capability::Downloads, "downloads"),
     (Capability::Dialogs, "dialogs"),
     (Capability::Read, "read"),
+    (Capability::FileUpload, "file_upload"),
 ];
 /// [`EngineCapabilities`].
 const _: () = {
@@ -80,7 +83,7 @@ impl Capability {
     /// All capabilities, in canonical (declaration) order.
     pub const ALL: [Capability; Capability::COUNT] = [
         WIRE[0].0, WIRE[1].0, WIRE[2].0, WIRE[3].0, WIRE[4].0, WIRE[5].0, WIRE[6].0, WIRE[7].0,
-        WIRE[8].0, WIRE[9].0, WIRE[10].0,
+        WIRE[8].0, WIRE[9].0, WIRE[10].0, WIRE[11].0,
     ];
 
     /// The stable wire name, used for serialization and `Display`.
@@ -92,7 +95,7 @@ impl Capability {
     /// [`WIRE`]. Private because it only feeds the serde error text.
     const WIRE_NAMES: [&'static str; Capability::COUNT] = [
         WIRE[0].1, WIRE[1].1, WIRE[2].1, WIRE[3].1, WIRE[4].1, WIRE[5].1, WIRE[6].1, WIRE[7].1,
-        WIRE[8].1, WIRE[9].1, WIRE[10].1,
+        WIRE[8].1, WIRE[9].1, WIRE[10].1, WIRE[11].1,
     ];
 }
 
@@ -301,6 +304,7 @@ mod tests {
             (Capability::Downloads, "downloads"),
             (Capability::Dialogs, "dialogs"),
             (Capability::Read, "read"),
+            (Capability::FileUpload, "file_upload"),
         ] {
             assert_eq!(cap.to_string(), wire);
             assert_eq!(
