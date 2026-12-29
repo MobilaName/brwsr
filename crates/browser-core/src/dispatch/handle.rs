@@ -78,6 +78,18 @@ impl BrowserHandle {
         &self.event_bus
     }
 
+    pub(super) async fn sync_tab_state(&self, tab_id: TabId) {
+        if let Ok(EngineReply::TabState(engine_state)) = self
+            .send_and_wait("tab_state", EngineCommand::TabState { tab_id })
+            .await
+        {
+            self.registry
+                .lock()
+                .await
+                .sync_tab_from_engine(&engine_state);
+        }
+    }
+
     /// Sends `command` over the bounded channel and awaits the reply up to the default timeout.
     pub async fn send_and_wait(
         &self,
@@ -311,15 +323,7 @@ impl BrowserHandle {
                 return Err(BrowserError::TabNotFound { tab_id });
             }
 
-            if let Ok(EngineReply::TabState(engine_state)) = self
-                .send_and_wait("tab_state", EngineCommand::TabState { tab_id })
-                .await
-            {
-                self.registry
-                    .lock()
-                    .await
-                    .sync_tab_from_engine(&engine_state);
-            }
+            self.sync_tab_state(tab_id).await;
 
             let next_revision = {
                 let mut registry = self.registry.lock().await;
@@ -340,6 +344,7 @@ impl BrowserHandle {
                 let next_revision: DocumentRevision = entry.state.revision.next();
                 entry.state.loading = true;
                 entry.state.revision = next_revision;
+                entry.state.navigation_epoch = entry.state.navigation_epoch.saturating_add(1);
                 registry.invalidate_tab_state(tab_id, next_revision);
 
                 if let Err(err) = self.event_bus.emit(BrowserEvent::NavigationStarted {
@@ -381,6 +386,8 @@ impl BrowserHandle {
                         if let Some(EngineReply::TabState(state)) = engine_state {
                             entry.state.can_go_back = state.can_go_back;
                             entry.state.can_go_forward = state.can_go_forward;
+                            entry.state.navigation_epoch =
+                                entry.state.navigation_epoch.max(state.navigation_epoch);
                         }
                         if final_revision != next_revision {
                             registry.invalidate_tab_state(tab_id, final_revision);
@@ -525,6 +532,7 @@ impl BrowserHandle {
                             max_depth: 32,
                             root_element_id: None,
                             viewport_only: false,
+                            focus: None,
                         },
                     },
                 )
@@ -542,18 +550,13 @@ impl BrowserHandle {
             if entry.state.revision != revision {
                 return Err(BrowserError::NavigationInProgress { tab_id });
             }
-            let base_opt = registry
-                .snapshot_cache
-                .get_with_mode(tab_id, revision, true)
-                .cloned();
             let mut rng = OsRandom;
-            let snap = SnapshotBuilder::new(limits).build_with_baseline(
+            let snap = SnapshotBuilder::new(limits).build(
                 tab_id,
                 revision,
                 raw,
                 &mut registry.elements,
                 &mut rng,
-                base_opt.as_ref(),
             )?;
             registry
                 .snapshot_cache

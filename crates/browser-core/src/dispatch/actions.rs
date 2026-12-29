@@ -34,6 +34,7 @@ impl BrowserHandle {
         F: FnOnce(String) -> EngineCommand,
     {
         self.run_on_tab(tab_id, || async move {
+            self.sync_tab_state(tab_id).await;
             let bridge_id = {
                 let registry = self.registry.lock().await;
                 Self::resolve_element_locked(&registry, tab_id, element_id, expected_revision)?
@@ -93,6 +94,7 @@ impl BrowserHandle {
         mut request: DragRequest,
     ) -> Result<ActionOutcome, BrowserError> {
         self.run_on_tab(tab_id, || async move {
+            self.sync_tab_state(tab_id).await;
             let (source_bridge_id, target_bridge_id) = {
                 let registry = self.registry.lock().await;
                 let src = Self::resolve_element_locked(
@@ -147,15 +149,15 @@ impl BrowserHandle {
             .tabs
             .get(&tab_id)
             .ok_or(BrowserError::TabNotFound { tab_id })?;
-        if entry.state.loading {
-            return Err(BrowserError::NavigationInProgress { tab_id });
-        }
         if entry.state.revision != expected_revision {
             let sentinel = ElementId::parse("el_0000000000000000")?;
             return Err(BrowserError::StaleElement {
                 tab_id,
                 element_id: sentinel,
             });
+        }
+        if entry.state.loading {
+            return Err(BrowserError::NavigationInProgress { tab_id });
         }
         Ok(())
     }
@@ -198,6 +200,7 @@ impl BrowserHandle {
 
         request.element_id = None;
         self.run_on_tab(tab_id, || async move {
+            self.sync_tab_state(tab_id).await;
             {
                 let registry = self.registry.lock().await;
                 Self::ensure_tab_revision_locked(&registry, tab_id, expected_revision)?;
@@ -287,6 +290,7 @@ impl BrowserHandle {
         build_condition: impl FnOnce(String) -> BridgeWaitCondition,
     ) -> Result<ActionOutcome, BrowserError> {
         self.run_on_tab(tab_id, || async move {
+            self.sync_tab_state(tab_id).await;
             let bridge_id = {
                 let registry = self.registry.lock().await;
                 let revision = registry

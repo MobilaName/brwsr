@@ -72,6 +72,10 @@ impl TabRegistry {
         self.elements.invalidate_tab(tab_id, new_revision);
         self.snapshot_cache.clear_tab(tab_id);
     }
+
+    pub(crate) fn advance_tab_revision(&mut self, tab_id: TabId, new_revision: DocumentRevision) {
+        self.elements.advance_revision(tab_id, new_revision);
+    }
     pub(crate) fn snapshot(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
         let entry = self
             .tabs
@@ -118,16 +122,35 @@ impl TabRegistry {
         &mut self,
         engine_state: &TabState,
     ) -> Option<browser_domain::DialogInfo> {
-        let should_invalidate = {
+        enum SyncAction {
+            None,
+            InvalidateNavigation,
+            AdvanceDomMutation,
+        }
+        let sync_action = {
             let entry = self.tabs.get(&engine_state.tab_id)?;
-            engine_state.revision > entry.state.revision
+            if engine_state.navigation_epoch > entry.state.navigation_epoch {
+                SyncAction::InvalidateNavigation
+            } else if engine_state.revision > entry.state.revision {
+                SyncAction::AdvanceDomMutation
+            } else {
+                SyncAction::None
+            }
         };
-        if should_invalidate {
-            self.invalidate_tab_state(engine_state.tab_id, engine_state.revision);
+        match sync_action {
+            SyncAction::InvalidateNavigation => {
+                self.invalidate_tab_state(engine_state.tab_id, engine_state.revision);
+            }
+            SyncAction::AdvanceDomMutation => {
+                self.advance_tab_revision(engine_state.tab_id, engine_state.revision);
+            }
+            SyncAction::None => {}
         }
         let entry = self.tabs.get_mut(&engine_state.tab_id)?;
         let mut opened = None;
-        if engine_state.revision >= entry.state.revision {
+        if engine_state.revision >= entry.state.revision
+            || engine_state.navigation_epoch > entry.state.navigation_epoch
+        {
             if let Some(ref dialog) = engine_state.pending_dialog {
                 if entry.state.pending_dialog.as_ref() != Some(dialog) {
                     opened = Some(dialog.clone());
@@ -349,6 +372,7 @@ impl<E: BrowserEngine> TabManager<E> {
             let next_revision: DocumentRevision = entry.state.revision.next();
             entry.state.loading = true;
             entry.state.revision = next_revision;
+            entry.state.navigation_epoch = entry.state.navigation_epoch.saturating_add(1);
             registry.elements.invalidate_tab(tab_id, next_revision);
 
             if let Err(err) = self.event_bus.emit(BrowserEvent::NavigationStarted {
@@ -413,25 +437,27 @@ impl<E: BrowserEngine> TabManager<E> {
         options: &SnapshotRequest,
     ) -> Result<Snapshot, BrowserError> {
         self.run_serialized(tab_id, |engine, registry| {
-            let revision = {
+            let (revision, still_loading) = {
                 let entry = registry
                     .tabs
                     .get(&tab_id)
                     .ok_or(BrowserError::TabNotFound { tab_id })?;
-                if entry.state.loading {
+                if entry.state.loading && !entry.state.dom_ready {
                     return Err(BrowserError::NavigationInProgress { tab_id });
                 }
-                entry.state.revision
+                (entry.state.revision, entry.state.loading)
             };
             let raw = engine.capture_snapshot(tab_id, options)?;
             let mut rng = OsRandom;
-            SnapshotBuilder::default().build(
+            let mut snapshot = SnapshotBuilder::default().build(
                 tab_id,
                 revision,
                 raw,
                 &mut registry.elements,
                 &mut rng,
-            )
+            )?;
+            crate::append_loading_warning(still_loading, &mut snapshot.warnings);
+            Ok(snapshot)
         })
         .await
     }

@@ -41,10 +41,17 @@ impl BrowserHandle {
         options: &SnapshotRequest,
     ) -> Result<SnapshotOutcome, BrowserError> {
         options.validate()?;
-        let cache_eligible = root_element_id.is_none() && !options.viewport_only;
+        if root_element_id.is_some() && options.focus.is_some() {
+            return Err(BrowserError::InvalidArgument {
+                message: "root_element_id and focus cannot be combined".to_owned(),
+            });
+        }
+        let cache_eligible =
+            root_element_id.is_none() && !options.viewport_only && options.focus.is_none();
         let include_non_interactive = options.include_non_interactive;
         let mut resolved_options = options.clone();
         self.run_on_tab(tab_id, || async move {
+            self.sync_tab_state(tab_id).await;
             let (revision, bridge_root) = {
                 let registry = self.registry.lock().await;
                 Self::resolve_tab_and_optional_root(
@@ -81,6 +88,7 @@ impl BrowserHandle {
                 .tabs
                 .get(&tab_id)
                 .ok_or(BrowserError::TabNotFound { tab_id })?;
+            let still_loading = entry.state.loading;
             if entry.state.revision != revision {
                 return Err(BrowserError::NavigationInProgress { tab_id });
             }
@@ -96,14 +104,14 @@ impl BrowserHandle {
             };
 
             let mut rng = OsRandom;
-            let mut snapshot = SnapshotBuilder::new(limits).build_with_baseline(
+            let mut snapshot = SnapshotBuilder::new(limits).build(
                 tab_id,
                 revision,
                 raw,
                 &mut registry.elements,
                 &mut rng,
-                base_opt,
             )?;
+            crate::append_loading_warning(still_loading, &mut snapshot.warnings);
 
             let outcome = match (since_revision, base_opt) {
                 (Some(_), Some(base)) => SnapshotOutcome::Diff(diff_snapshots(base, &snapshot)),
@@ -149,7 +157,7 @@ impl BrowserHandle {
             .tabs
             .get(&tab_id)
             .ok_or(BrowserError::TabNotFound { tab_id })?;
-        if entry.state.loading {
+        if entry.state.loading && !entry.state.dom_ready {
             return Err(BrowserError::NavigationInProgress { tab_id });
         }
         let bridge_root = if let Some(el_id) = root_element_id {
@@ -176,11 +184,11 @@ impl BrowserHandle {
             .tabs
             .get(&tab_id)
             .ok_or(BrowserError::TabNotFound { tab_id })?;
-        if entry.state.loading {
-            return Err(BrowserError::NavigationInProgress { tab_id });
-        }
         if entry.state.revision != expected_revision {
             return Err(BrowserError::StaleElement { tab_id, element_id });
+        }
+        if entry.state.loading && !entry.state.dom_ready {
+            return Err(BrowserError::NavigationInProgress { tab_id });
         }
         registry
             .elements

@@ -336,6 +336,7 @@ async fn engine_actor_never_receives_commands_after_tab_close() {
                     max_depth: 10,
                     root_element_id: None,
                     viewport_only: false,
+                    focus: None,
                 },
             )
             .await
@@ -606,6 +607,7 @@ async fn snapshot_interactions_and_stale_element_rejection_work_over_dispatch() 
                 max_depth: 8,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -940,6 +942,7 @@ async fn browser_handle_syncs_engine_initiated_navigation_for_list_state_and_his
                 max_depth: 8,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -1013,6 +1016,7 @@ async fn press_key_validates_revision_with_and_without_element_id() {
                 max_depth: 8,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -1150,6 +1154,7 @@ async fn drag_validates_target_delta_and_revisions() {
                 max_depth: 8,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -1334,6 +1339,7 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
                 performed: true,
                 navigation_observed: false,
                 dom_changed: false,
+                effect: None,
             })
         }
         fn hover(
@@ -1445,6 +1451,7 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
                 max_depth: 16,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -1487,6 +1494,7 @@ async fn browser_handle_surfaces_pending_dialog_in_events_tabs_and_snapshot_and_
                 max_depth: 16,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -1558,6 +1566,7 @@ async fn read_page_resolves_root_element_id_rejects_stale_and_bounds_max_chars()
                 max_depth: 8,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await
@@ -1660,6 +1669,7 @@ async fn capture_snapshot_resolves_root_element_id_rejects_stale_and_forwards_vi
         max_depth: 8,
         root_element_id: None,
         viewport_only: false,
+        focus: None,
     };
     let snap = handle
         .capture_snapshot(tab.tab_id, None, None, &base_req)
@@ -1749,6 +1759,7 @@ async fn capture_snapshot_since_returns_diff_and_clears_cache_on_navigation() {
         max_depth: 8,
         root_element_id: None,
         viewport_only: false,
+        focus: None,
     };
 
     // 1. Initial full snapshot populates cache.
@@ -1848,6 +1859,7 @@ async fn capture_snapshot_since_isolates_scoped_and_filtered_snapshots_from_full
         max_depth: 8,
         root_element_id: None,
         viewport_only: false,
+        focus: None,
     };
 
     // 1. Baseline full snapshot populates cache.
@@ -1940,6 +1952,475 @@ async fn ensure_tab_revision_validates_current_revision_and_rejects_stale_or_mis
         .await
         .expect_err("unknown tab should fail");
     assert_eq!(not_found_err.error_code(), "TAB_NOT_FOUND");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn action_outcome_forwards_effect_through_browser_handle() {
+    use page_bridge::{ActionEffect, AriaChange};
+
+    struct EffectEngine {
+        inner: MockEngine,
+    }
+
+    impl BrowserEngine for EffectEngine {
+        fn engine_info(&self) -> browser_engine::EngineInfo {
+            self.inner.engine_info()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            self.inner.create_tab(initial_url)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.inner.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.inner.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            _options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            let _ = self.inner.tab_state(tab_id)?;
+            Ok(RawSnapshot {
+                url: "https://example.com".to_owned(),
+                title: "Example".to_owned(),
+                elements: vec![RawBridgeElement {
+                    bridge_id: "b_17".to_owned(),
+                    role: "gridcell".to_owned(),
+                    name: Some("January 17, 2026".to_owned()),
+                    text: Some("17".to_owned()),
+                    visible: true,
+                    enabled: true,
+                    checked: None,
+                    selected: Some(false),
+                    sensitive: false,
+                    input_type: None,
+                    value: None,
+                    frame_id: None,
+                }],
+                truncated: false,
+                warnings: vec![],
+            })
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &page_bridge::ReadRequest,
+        ) -> Result<page_bridge::RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            _element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            let _ = self.inner.tab_state(tab_id)?;
+            Ok(ActionOutcome {
+                performed: true,
+                navigation_observed: false,
+                dom_changed: true,
+                effect: Some(ActionEffect {
+                    target_state_changed: true,
+                    aria_changes: vec![AriaChange {
+                        target: Some("gridcell: January 17, 2026".to_owned()),
+                        attribute: "aria-selected".to_owned(),
+                        before: Some("false".to_owned()),
+                        after: Some("true".to_owned()),
+                    }],
+                    value_after: None,
+                    focus_changed: true,
+                    new_popups: vec![],
+                }),
+            })
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn upload_files(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+            paths: &[String],
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.upload_files(tab_id, element_id, paths)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
+    }
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(32, move || EffectEngine {
+        inner: MockEngine::new(),
+    })
+    .unwrap();
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .unwrap();
+    let tab_id = tab.tab_id;
+    let snap = handle
+        .capture_snapshot(
+            tab_id,
+            None,
+            None,
+            &SnapshotRequest {
+                include_non_interactive: false,
+                max_elements: 100,
+                max_text_len: 512,
+                max_depth: 16,
+                root_element_id: None,
+                viewport_only: false,
+                focus: None,
+            },
+        )
+        .await
+        .unwrap();
+    let el_id = snap.elements[0].element_id;
+
+    let outcome = handle
+        .click(tab_id, el_id, snap.document_revision)
+        .await
+        .unwrap();
+    assert!(outcome.dom_changed);
+    let effect = outcome.effect.expect("effect must be forwarded");
+    assert!(effect.target_state_changed);
+    assert!(effect.focus_changed);
+    assert_eq!(effect.aria_changes.len(), 1);
+    assert_eq!(effect.aria_changes[0].attribute, "aria-selected");
+
+    drop(handle);
+    actor_thread.join().expect("actor thread joins cleanly");
+}
+
+#[tokio::test]
+async fn capture_snapshot_allows_dom_ready_fallback_with_loading_warning() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    struct LoadingStateEngine {
+        inner: MockEngine,
+        loading: Arc<AtomicBool>,
+        dom_ready: Arc<AtomicBool>,
+    }
+
+    impl BrowserEngine for LoadingStateEngine {
+        fn engine_info(&self) -> browser_engine::EngineInfo {
+            self.inner.engine_info()
+        }
+        fn capabilities(&self) -> browser_domain::EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            self.inner.create_tab(initial_url)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.inner.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            let mut tabs = self.inner.list_tabs()?;
+            for tab in &mut tabs {
+                tab.loading = self.loading.load(Ordering::Relaxed);
+                tab.dom_ready = self.dom_ready.load(Ordering::Relaxed);
+            }
+            Ok(tabs)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            let mut state = self.inner.tab_state(tab_id)?;
+            state.loading = self.loading.load(Ordering::Relaxed);
+            state.dom_ready = self.dom_ready.load(Ordering::Relaxed);
+            Ok(state)
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.navigate(tab_id, url)
+        }
+        fn reload(
+            &mut self,
+            tab_id: TabId,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.reload(tab_id)
+        }
+        fn go_back(
+            &mut self,
+            tab_id: TabId,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.go_back(tab_id)
+        }
+        fn go_forward(
+            &mut self,
+            tab_id: TabId,
+        ) -> Result<browser_engine::NavigationOutcome, BrowserError> {
+            self.inner.go_forward(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::BridgeRequest,
+        ) -> Result<page_bridge::BridgeResponse, BrowserError> {
+            self.inner.eval_bridge(tab_id, request)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.inner.capture_snapshot(tab_id, options)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &page_bridge::ReadRequest,
+        ) -> Result<page_bridge::RawReadResult, BrowserError> {
+            self.inner.read_page(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &browser_engine::ScreenshotOptions,
+        ) -> Result<browser_engine::ScreenshotData, BrowserError> {
+            self.inner.capture_screenshot(tab_id, options)
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.inner.resize_window(width, height)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.inner.respond_dialog(tab_id, response)
+        }
+        fn list_downloads(&self) -> Result<Vec<browser_domain::DownloadInfo>, BrowserError> {
+            self.inner.list_downloads()
+        }
+        fn cancel_download(
+            &mut self,
+            download_id: browser_domain::DownloadId,
+        ) -> Result<browser_domain::DownloadInfo, BrowserError> {
+            self.inner.cancel_download(download_id)
+        }
+        fn upload_files(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+            paths: &[String],
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.inner.upload_files(tab_id, element_id, paths)
+        }
+    }
+
+    let loading = Arc::new(AtomicBool::new(false));
+    let dom_ready = Arc::new(AtomicBool::new(true));
+    let loading_clone = Arc::clone(&loading);
+    let dom_ready_clone = Arc::clone(&dom_ready);
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(32, move || LoadingStateEngine {
+        inner: MockEngine::new(),
+        loading: loading_clone,
+        dom_ready: dom_ready_clone,
+    })
+    .expect("valid actor");
+    let tab = handle
+        .create_tab(Some("https://example.com"))
+        .await
+        .expect("create tab");
+    let tab_id = tab.tab_id;
+
+    let req = SnapshotRequest {
+        include_non_interactive: false,
+        max_elements: 100,
+        max_text_len: 512,
+        max_depth: 16,
+        root_element_id: None,
+        viewport_only: false,
+        focus: None,
+    };
+
+    // 1. loading:true, dom_ready:false -> NAVIGATION_IN_PROGRESS.
+    loading.store(true, Ordering::Relaxed);
+    dom_ready.store(false, Ordering::Relaxed);
+    let err = handle
+        .capture_snapshot(tab_id, None, None, &req)
+        .await
+        .expect_err("snapshot before dom_ready must fail");
+    assert!(matches!(err, BrowserError::NavigationInProgress { .. }));
+
+    // 2. loading:true, dom_ready:true -> snapshot succeeds with warnings:["loading"].
+    dom_ready.store(true, Ordering::Relaxed);
+    let snap = handle
+        .capture_snapshot(tab_id, None, None, &req)
+        .await
+        .expect("snapshot after dom_ready must succeed");
+    assert!(
+        snap.warnings.iter().any(|w| w == "loading"),
+        "expected 'loading' warning, got {:?}",
+        snap.warnings
+    );
 
     drop(handle);
     actor_thread.join().expect("actor thread joins cleanly");

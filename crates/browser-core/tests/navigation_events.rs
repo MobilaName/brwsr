@@ -217,6 +217,7 @@ async fn navigating_invalidates_prior_element_ids_with_stale_element() {
         max_depth: 16,
         root_element_id: None,
         viewport_only: false,
+        focus: None,
     };
     let snap = manager.capture_snapshot(tab.tab_id, &req).await.unwrap();
     assert_eq!(snap.document_revision, DocumentRevision::FIRST);

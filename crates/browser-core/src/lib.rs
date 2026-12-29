@@ -18,3 +18,11 @@ pub use dispatch::{
 pub use event_bus::{BrowserEvent, EventBus, DEFAULT_EVENT_BUS_CAPACITY};
 pub use profile_manager::{ActiveProfile, ProfileError, ProfileManager};
 pub use tab_manager::TabManager;
+
+/// Appends `"loading"` to `warnings` when a tab is still loading (e.g. slow subresources
+/// after `DOMContentLoaded`), avoiding duplicate entries.
+pub(crate) fn append_loading_warning(still_loading: bool, warnings: &mut Vec<String>) {
+    if still_loading && !warnings.iter().any(|w| w == "loading") {
+        warnings.push("loading".to_owned());
+    }
+}
