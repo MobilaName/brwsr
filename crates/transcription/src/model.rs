@@ -1,26 +1,39 @@
-//! Model path resolution for the pinned `ggml-large-v3-turbo-q5_0` model.
+//! Model path resolution for the pinned TinyASR `en-es-it-pt` and Silero VAD models.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// Pinned Whisper model identifier.
-pub const MODEL_NAME: &str = "ggml-large-v3-turbo-q5_0";
+/// Pinned TinyASR model identifier.
+pub const MODEL_NAME: &str = "en-es-it-pt";
 
-/// Pinned Whisper GGML model filename.
-pub const MODEL_FILENAME: &str = "ggml-large-v3-turbo-q5_0.bin";
+/// Pinned TinyASR uncompressed model filename.
+pub const MODEL_FILENAME: &str = "en-es-it-pt.tzf";
 
-/// Pinned download URL for the `ggml-large-v3-turbo-q5_0` model.
+/// Pinned gzipped download URL for the `en-es-it-pt` TinyASR model.
 pub const MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz";
 
-/// Expected lowercase hex SHA-256 digest for `ggml-large-v3-turbo-q5_0.bin`.
-pub const MODEL_SHA256: &str = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
+/// Expected lowercase hex SHA-256 digest for the downloaded `en-es-it-pt.tzf.gz` archive.
+pub const MODEL_SHA256: &str = "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20";
 
-/// Optional environment variable overriding the model file path.
-pub const MODEL_ENV_VAR: &str = "BRWSR_WHISPER_MODEL_PATH";
+/// Pinned Silero VAD ONNX filename.
+pub const VAD_FILENAME: &str = "silero_vad.onnx";
 
-/// Resolves the model path from `BRWSR_WHISPER_MODEL_PATH` if set and
-/// non-empty, otherwise `<app_data_dir>/models/ggml-large-v3-turbo-q5_0.bin`.
+/// Pinned gzipped download URL for `silero_vad.onnx.gz`.
+pub const VAD_URL: &str =
+    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz";
+
+/// Expected lowercase hex SHA-256 digest for the downloaded `silero_vad.onnx.gz` archive.
+pub const VAD_SHA256: &str = "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13";
+
+/// Optional environment variable overriding the TinyASR `.tzf` model file path.
+pub const MODEL_ENV_VAR: &str = "BRWSR_TINYASR_MODEL_PATH";
+
+/// Optional environment variable overriding the Silero VAD `.onnx` file path.
+pub const VAD_ENV_VAR: &str = "BRWSR_TINYASR_VAD_PATH";
+
+/// Resolves the TinyASR model path from `BRWSR_TINYASR_MODEL_PATH` if set and
+/// non-empty, otherwise `<app_data_dir>/models/en-es-it-pt.tzf`.
 pub fn resolve_model_path(app_data_dir: &Path) -> PathBuf {
     let env_val = std::env::var_os(MODEL_ENV_VAR);
     resolve_model_path_with_env(app_data_dir, env_val.as_deref())
@@ -28,13 +41,40 @@ pub fn resolve_model_path(app_data_dir: &Path) -> PathBuf {
 
 /// Deterministic helper for resolving the model path given an optional env override.
 pub fn resolve_model_path_with_env(app_data_dir: &Path, env_override: Option<&OsStr>) -> PathBuf {
-    if let Some(raw) = env_override {
-        let s = raw.to_string_lossy();
-        if !s.trim().is_empty() {
-            return PathBuf::from(raw);
-        }
+    if let Some(path) = non_empty_env_path(env_override) {
+        return path;
     }
     app_data_dir.join("models").join(MODEL_FILENAME)
+}
+
+/// Resolves the Silero VAD path from `BRWSR_TINYASR_VAD_PATH` if set and
+/// non-empty, otherwise as a sibling `silero_vad.onnx` next to `model_path`.
+pub fn resolve_vad_path_for_model(model_path: &Path) -> PathBuf {
+    let env_val = std::env::var_os(VAD_ENV_VAR);
+    resolve_vad_path_for_model_with_env(model_path, env_val.as_deref())
+}
+
+/// Deterministic helper for resolving the Silero VAD path next to `model_path`.
+pub fn resolve_vad_path_for_model_with_env(
+    model_path: &Path,
+    env_override: Option<&OsStr>,
+) -> PathBuf {
+    if let Some(path) = non_empty_env_path(env_override) {
+        return path;
+    }
+    match model_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(VAD_FILENAME),
+        _ => PathBuf::from(VAD_FILENAME),
+    }
+}
+
+fn non_empty_env_path(env_override: Option<&OsStr>) -> Option<PathBuf> {
+    let raw = env_override?;
+    if raw.to_string_lossy().trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(raw))
+    }
 }
 
 /// Returns `true` when `path` points to an existing, non-empty regular file.
@@ -44,28 +84,42 @@ pub fn is_model_ready(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Returns `true` when both the TinyASR model and its paired Silero VAD model are ready.
+pub fn are_models_ready(model_path: &Path) -> bool {
+    is_model_ready(model_path) && is_model_ready(&resolve_vad_path_for_model(model_path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn model_constants_match_pinned_large_v3_turbo_q5_0() {
-        assert_eq!(MODEL_NAME, "ggml-large-v3-turbo-q5_0");
-        assert_eq!(MODEL_FILENAME, "ggml-large-v3-turbo-q5_0.bin");
+    fn model_constants_match_pinned_tinyasr_en_es_it_pt_and_silero_vad() {
+        assert_eq!(MODEL_NAME, "en-es-it-pt");
+        assert_eq!(MODEL_FILENAME, "en-es-it-pt.tzf");
         assert_eq!(
             crate::MODEL_URL,
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
+            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz"
         );
         assert_eq!(
             crate::MODEL_SHA256,
-            "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+        );
+        assert_eq!(VAD_FILENAME, "silero_vad.onnx");
+        assert_eq!(
+            VAD_URL,
+            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz"
+        );
+        assert_eq!(
+            VAD_SHA256,
+            "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
         );
     }
 
     #[test]
     fn resolve_model_path_uses_app_data_dir_when_env_unset_or_empty() {
         let app_data = Path::new("/tmp/brwsr-data");
-        let expected = PathBuf::from("/tmp/brwsr-data/models/ggml-large-v3-turbo-q5_0.bin");
+        let expected = PathBuf::from("/tmp/brwsr-data/models/en-es-it-pt.tzf");
 
         assert_eq!(resolve_model_path_with_env(app_data, None), expected);
         assert_eq!(
@@ -75,6 +129,23 @@ mod tests {
         assert_eq!(
             resolve_model_path_with_env(app_data, Some(OsStr::new("   "))),
             expected
+        );
+    }
+
+    #[test]
+    fn resolve_vad_path_defaults_to_sibling_of_model_unless_overridden() {
+        let model_path = Path::new("/custom/models/en-es-it-pt.tzf");
+        assert_eq!(
+            resolve_vad_path_for_model_with_env(model_path, None),
+            PathBuf::from("/custom/models/silero_vad.onnx")
+        );
+        assert_eq!(
+            resolve_vad_path_for_model_with_env(model_path, Some(OsStr::new("  "))),
+            PathBuf::from("/custom/models/silero_vad.onnx")
+        );
+        assert_eq!(
+            resolve_vad_path_for_model_with_env(model_path, Some(OsStr::new("/vad/custom.onnx"))),
+            PathBuf::from("/vad/custom.onnx")
         );
     }
 

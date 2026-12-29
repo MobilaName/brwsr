@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use browser_domain::BrowserError;
 use transcription::{
-    AudioSource, MockAudioCapture, MockTranscriber, TranscribedChunk, TranscriptFormat,
-    TranscriptionReadQuery, TranscriptionSessionState, TranscriptionWorker, WhisperCppTranscriber,
+    AudioSource, MockAudioCapture, MockTranscriber, TinyAsrTranscriber, TranscribedChunk,
+    TranscriptFormat, TranscriptionReadQuery, TranscriptionSessionState, TranscriptionWorker,
     WorkerConfig, MODEL_FILENAME, MODEL_NAME,
 };
 
@@ -268,12 +268,12 @@ async fn start_surfaces_transcriber_prepare_error_without_starting_capture() {
 }
 
 #[tokio::test]
-async fn whisper_transcriber_surfaces_missing_model_error_on_start_without_leaking_path() {
+async fn tinyasr_transcriber_surfaces_missing_model_error_on_start_without_leaking_path() {
     let secret_dir =
-        std::env::temp_dir().join(format!("whisper_missing_dir_secret_{}", std::process::id()));
+        std::env::temp_dir().join(format!("tinyasr_missing_dir_secret_{}", std::process::id()));
     let model_path = secret_dir.join(MODEL_FILENAME);
     let capture = MockAudioCapture::new();
-    let transcriber = WhisperCppTranscriber::new(model_path);
+    let transcriber = TinyAsrTranscriber::new(model_path);
 
     let handle = TranscriptionWorker::spawn(
         Box::new(capture),
@@ -289,7 +289,7 @@ async fn whisper_transcriber_surfaces_missing_model_error_on_start_without_leaki
     match err {
         BrowserError::EngineError { detail } => {
             assert!(
-                !detail.contains("whisper_missing_dir_secret_"),
+                !detail.contains("tinyasr_missing_dir_secret_"),
                 "error detail leaked filesystem path: {detail}"
             );
         }

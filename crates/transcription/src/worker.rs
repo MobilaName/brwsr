@@ -17,7 +17,7 @@ use crate::handle::{
 };
 use crate::resampler::{is_speech_rms, DEFAULT_RMS_THRESHOLD};
 use crate::{
-    is_model_ready, AudioSource, TranscriptSegment, TranscriptionSessionState,
+    are_models_ready, AudioSource, TranscriptSegment, TranscriptionSessionState,
     TranscriptionSessionSummary, TranscriptionStatus, MODEL_NAME, TRANSCRIPTION_SAMPLE_RATE,
 };
 
@@ -35,7 +35,7 @@ const RECENT_SESSIONS_LIMIT: usize = 20;
 /// Configuration for [`TranscriptionWorker`].
 #[derive(Debug, Clone)]
 pub struct WorkerConfig {
-    /// Path to `ggml-large-v3-turbo-q5_0.bin` used for readiness reporting.
+    /// Path to `en-es-it-pt.tzf` used for readiness reporting.
     pub model_path: PathBuf,
     /// Optional SQLite database path (`None` uses an in-memory database).
     pub db_path: Option<PathBuf>,
@@ -155,7 +155,7 @@ impl WorkerState {
                 .and_then(|s| s.language.clone()),
             tab_id: self.active_session.as_ref().and_then(|s| s.tab_id),
             model_name: MODEL_NAME.to_owned(),
-            model_ready: is_model_ready(&self.config.model_path),
+            model_ready: are_models_ready(&self.config.model_path),
             segments_buffered,
             dropped_samples: self.sink.dropped_samples(),
             recent_sessions,

@@ -10,12 +10,13 @@ workspace = true
 [dependencies]
 browser-domain = { path = "../browser-domain" }
 cpal = "0.18.2"
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 persistence = { path = "../persistence" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.3"
+tinyasr = "0.1.0"
 tokio = { version = "1.53.3", features = ["fs", "io-util", "sync"] }
-whisper-rs = "0.16.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
@@ -26,7 +27,6 @@ objc2-core-foundation = "0.3.2"
 objc2-core-media = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCStream", "SCError", "bitflags", "block2", "dispatch2", "objc2-core-media"] }
-whisper-rs = { version = "0.16.0", features = ["metal"] }
 
 [dev-dependencies]
 serde_json = "1.0.157"
