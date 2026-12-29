@@ -7,6 +7,7 @@ import vm from 'node:vm';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bridgeSource = [
     '../../../assets/bridge/bridge-v1.js',
+    '../../../assets/bridge/bridge-v1-snapshot.js',
     '../../../assets/bridge/bridge-v1-read.js',
     '../../../assets/bridge/bridge-v1-screenshot.js',
     '../../../assets/bridge/bridge-v1-upload.js',

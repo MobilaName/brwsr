@@ -6,12 +6,18 @@ import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bridgePath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1.js');
+const snapshotPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-snapshot.js');
 const screenshotPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-screenshot.js');
+const effectPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-effect.js');
 const interactionsPath = path.resolve(__dirname, '../../../assets/bridge/bridge-v1-interactions.js');
 const bridgeSource =
     fs.readFileSync(bridgePath, 'utf8') +
     '\n' +
+    fs.readFileSync(snapshotPath, 'utf8') +
+    '\n' +
     fs.readFileSync(screenshotPath, 'utf8') +
+    '\n' +
+    fs.readFileSync(effectPath, 'utf8') +
     '\n' +
     fs.readFileSync(interactionsPath, 'utf8');
 
@@ -2036,6 +2042,782 @@ assert.equal(idleOk2.payload.result.performed, true);
     }
 }
 
+// --- T4: Stable bridge_id across snapshots via WeakMap; no ID reuse on replacement ---
+{
+    const { bridge, makeDpEl, dpBody } = createDatepickerBridgeSandbox();
+    const ephemeral = makeDpEl('button', { id: 'ephemeral-btn', type: 'button' }, { textContent: 'Ephemeral' });
+    dpBody.appendChild(ephemeral);
+
+    const s1 = JSON.parse(bridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 't4_snap_1',
+            revision: 1,
+            op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+        },
+    }));
+    const s2 = JSON.parse(bridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 't4_snap_2',
+            revision: 1,
+            op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+        },
+    }));
+
+    const search1 = s1.payload.result.elements.find((e) => e.name === 'Search');
+    const search2 = s2.payload.result.elements.find((e) => e.name === 'Search');
+    const eph1 = s1.payload.result.elements.find((e) => e.name === 'Ephemeral');
+    const eph2 = s2.payload.result.elements.find((e) => e.name === 'Ephemeral');
+    assert.ok(search1 && search2 && eph1 && eph2, 'T4 setup: elements must exist in both snapshots');
+    assert.equal(search2.bridge_id, search1.bridge_id, 'T4: same attached DOM node must keep bridge_id across snapshots');
+    assert.equal(eph2.bridge_id, eph1.bridge_id, 'T4: same attached ephemeral node must keep bridge_id across snapshots');
+
+    // Detach ephemeral node and replace with a brand new button with identical attributes/text
+    ephemeral.isConnected = false;
+    dpBody.children = dpBody.children.filter((c) => c !== ephemeral);
+    const replacement = makeDpEl('button', { id: 'ephemeral-btn', type: 'button' }, { textContent: 'Ephemeral' });
+    dpBody.appendChild(replacement);
+
+    const clickDetached = JSON.parse(bridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 't4_click_detached',
+            revision: 1,
+            op: { op: 'click', element_id: eph1.bridge_id },
+        },
+    }));
+    assert.equal(clickDetached.payload.result.status, 'error', 'T4: clicking detached node must fail');
+
+    const s3 = JSON.parse(bridge.handleRequest({
+        version: 1,
+        payload: {
+            kind: 'request',
+            request_id: 't4_snap_3',
+            revision: 1,
+            op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+        },
+    }));
+    const search3 = s3.payload.result.elements.find((e) => e.name === 'Search');
+    const eph3 = s3.payload.result.elements.find((e) => e.name === 'Ephemeral');
+    assert.equal(search3.bridge_id, search1.bridge_id, 'T4: untouched Search button must still keep bridge_id');
+    assert.notEqual(eph3.bridge_id, eph1.bridge_id, 'T4: different DOM node must not reuse detached node bridge_id');
+}
+
 for (const msg of emitted) {
     process.stdout.write(`${msg}\n`);
+}
+
+function createDatepickerBridgeSandbox() {
+    const fixturePath = path.resolve(__dirname, '../../../tests/fixtures/datepicker.html');
+    const fixtureHtml = fs.readFileSync(fixturePath, 'utf8');
+    assert.ok(fixtureHtml.includes('id="datepicker-dialog"'), 'datepicker.html must define datepicker-dialog');
+    assert.ok(fixtureHtml.includes('January 17, 2026'), 'datepicker.html must define January 17, 2026');
+
+    const rect17 = { left: 200, top: 300, right: 240, bottom: 332, width: 40, height: 32 };
+    const defaultRect = { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 };
+    function makeDpEl(tag, attrs = {}, props = {}) {
+        const el = createElement(tag, attrs, props);
+        el.getBoundingClientRect = () => props.rect || defaultRect;
+        el.focus = () => {
+            el.focused = true;
+            dpDoc.activeElement = el;
+        };
+        return el;
+    }
+
+    const destInput = makeDpEl('input', {
+        id: 'dest-input',
+        type: 'text',
+        role: 'combobox',
+        'aria-label': 'Destination',
+        'aria-expanded': 'false',
+    });
+    const optAms = makeDpEl('div', { role: 'option', 'data-value': 'Amsterdam', 'aria-selected': 'false' }, { textContent: 'Amsterdam' });
+    const destListbox = makeDpEl('div', { id: 'dest-listbox', role: 'listbox', 'aria-label': 'Destination suggestions' });
+    destListbox.appendChild(optAms);
+
+    const noopBtn = makeDpEl('button', { id: 'noop-btn', type: 'button' }, { textContent: 'No-op filter' });
+    const clearBtnSvgTitle = makeDpEl('title', {}, { textContent: 'Clear' });
+    const clearBtnSvg = makeDpEl('svg', { width: '14', height: '14', 'aria-hidden': 'true' });
+    clearBtnSvg.appendChild(clearBtnSvgTitle);
+    const clearBtn = makeDpEl('button', { id: 'clear-btn', type: 'button', title: 'Clear search' });
+    clearBtn.appendChild(clearBtnSvg);
+    const searchBtn = makeDpEl('button', { id: 'search-btn', type: 'button' }, { textContent: 'Search' });
+    const dialog = makeDpEl('div', { id: 'datepicker-dialog', role: 'dialog', 'aria-label': 'Choose dates' });
+    const tabpanel = makeDpEl('div', { role: 'tabpanel', 'aria-label': 'January 2026' });
+    dialog.appendChild(tabpanel);
+
+    // 18 nested wrappers (>16 levels deep from body)
+    let deepParent = tabpanel;
+    for (let i = 1; i <= 18; i += 1) {
+        const wrapper = makeDpEl('div', { class: `dp-l${i}` });
+        deepParent.appendChild(wrapper);
+        deepParent = wrapper;
+    }
+
+    const grid = makeDpEl('table', { id: 'calendar-grid', role: 'grid', 'aria-label': 'January 2026' });
+    const tbody = makeDpEl('tbody', { id: 'calendar-body' });
+    grid.appendChild(tbody);
+    deepParent.appendChild(grid);
+
+    let selectedDays = [];
+    let currentBtn17 = null;
+    const dpListeners = new Map();
+    const dpMutationObservers = [];
+
+    function renderCalendar() {
+        for (const child of tbody.children) {
+            child.isConnected = false;
+        }
+        tbody.children = [];
+        const row = makeDpEl('tr', { role: 'row' });
+        for (const info of [
+            { day: 16, label: 'January 16, 2026' },
+            { day: 17, label: 'January 17, 2026', rect: rect17 },
+            { day: 18, label: 'January 18, 2026' },
+        ]) {
+            const isSelected = selectedDays.includes(info.day);
+            const td = makeDpEl('td', {
+                role: 'cell',
+                tabindex: '0',
+                'aria-label': info.label,
+            }, { rect: info.rect });
+            const btn = makeDpEl('button', {
+                type: 'button',
+                role: 'gridcell',
+                'aria-label': info.label,
+                'aria-selected': isSelected ? 'true' : 'false',
+            }, { textContent: String(info.day), rect: info.rect });
+            btn.click = () => {
+                btn.clickedCount += 1;
+                if (!selectedDays.includes(info.day)) {
+                    selectedDays.push(info.day);
+                }
+                renderCalendar();
+            };
+            if (info.day === 17) {
+                currentBtn17 = btn;
+            }
+            td.appendChild(btn);
+            row.appendChild(td);
+        }
+        tbody.appendChild(row);
+        for (const obs of dpMutationObservers) {
+            obs.records.push({ type: 'childList', target: tbody });
+            if (typeof obs.cb === 'function') {
+                obs.cb(obs.records);
+            }
+        }
+    }
+    renderCalendar();
+
+    const dpBody = makeDpEl('body');
+    dpBody.appendChild(destInput);
+    dpBody.appendChild(destListbox);
+    dpBody.appendChild(noopBtn);
+    dpBody.appendChild(clearBtn);
+    dpBody.appendChild(searchBtn);
+    dpBody.appendChild(dialog);
+
+    const dpDoc = {
+        readyState: 'complete',
+        URL: 'https://fixture.test/datepicker',
+        title: 'Datepicker & Combobox Fixture',
+        body: dpBody,
+        documentElement: dpBody,
+        activeElement: dpBody,
+        querySelectorAll() { return []; },
+        getElementById(id) {
+            if (id === 'calendar-grid') return grid;
+            if (id === 'search-btn') return searchBtn;
+            if (id === 'noop-btn') return noopBtn;
+            return null;
+        },
+        addEventListener(type, fn) {
+            dpListeners.set(type, fn);
+        },
+    };
+
+    class FakeMutationObserver {
+        constructor(cb) {
+            this.cb = cb;
+            this.records = [];
+            dpMutationObservers.push(this);
+        }
+        observe() {}
+        disconnect() {}
+        takeRecords() {
+            const out = this.records.slice();
+            this.records = [];
+            return out;
+        }
+    }
+
+    const dpSandbox = vm.createContext({
+        Map,
+        Set,
+        WeakSet,
+        WeakMap,
+        Element: MockElement,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        JSON,
+        Math,
+        Date,
+        RegExp,
+        Error,
+        MutationObserver: FakeMutationObserver,
+        Event: class Event { constructor(type, opts = {}) { this.type = type; this.bubbles = Boolean(opts.bubbles); } },
+        MouseEvent: class MouseEvent { constructor(type, opts = {}) { this.type = type; this.bubbles = Boolean(opts.bubbles); } },
+        PointerEvent: class PointerEvent { constructor(type, opts = {}) { this.type = type; this.bubbles = Boolean(opts.bubbles); } },
+        document: dpDoc,
+        window: null,
+        location: { href: 'https://fixture.test/datepicker' },
+        innerWidth: 1024,
+        innerHeight: 768,
+        getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    });
+    dpSandbox.window = dpSandbox;
+    vm.runInContext(bridgeSource, dpSandbox);
+    dpSandbox.__agentBridge.init({ revision: 1 });
+    return {
+        bridge: dpSandbox.__agentBridge,
+        getCurrentBtn17: () => currentBtn17,
+        makeDpEl,
+        dpBody,
+    };
+}
+
+function runDatepickerRepro(filter) {
+    const all = !filter || filter === 'all';
+
+    // F1: Deeply nested date-picker cells (>16 levels) missing from default snapshot
+    if (all || filter === 'f1') {
+        const { bridge } = createDatepickerBridgeSandbox();
+        const snap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f1',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100 },
+            },
+        }));
+        const res = snap.payload.result;
+        const jan17 = res.elements.find((e) => e.name === 'January 17, 2026');
+        assert.ok(jan17, 'F1: default snapshot must include deeply nested January 17, 2026 cell');
+        assert.ok(
+            !res.warnings.includes('max depth reached'),
+            'F1: default snapshot must not truncate open popup with "max depth reached"',
+        );
+
+        // focus: "popup" returns only the topmost open popup subtree
+        const popupSnap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f1_focus_popup',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, focus: 'popup' },
+            },
+        }));
+        const popupRes = popupSnap.payload.result;
+        assert.ok(
+            popupRes.elements.some((e) => e.name === 'January 17, 2026'),
+            'F1 focus:popup must include January 17, 2026 from topmost open dialog',
+        );
+        assert.ok(
+            !popupRes.elements.some((e) => e.name === 'Search' || e.name === 'No-op filter' || e.name === 'Destination' || e.name === 'Amsterdam'),
+            'F1 focus:popup must exclude elements outside the topmost open popup',
+        );
+
+        // focus: "popup" still respects max_elements bounding
+        const boundedPopupSnap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f1_focus_popup_bounded',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 2, focus: 'popup' },
+            },
+        }));
+        const boundedPopupRes = boundedPopupSnap.payload.result;
+        assert.ok(boundedPopupRes.elements.length <= 2, 'F1 focus:popup must respect max_elements');
+        assert.equal(boundedPopupRes.truncated, true, 'F1 focus:popup with max_elements=2 must be truncated');
+        assert.ok(
+            boundedPopupRes.warnings.includes('element limit reached'),
+            'F1 focus:popup with max_elements=2 must emit element limit reached warning',
+        );
+    }
+
+    // F2: Stable element IDs across snapshots & document_revision bumps on DOM re-render
+    if (all || filter === 'f2') {
+        const { bridge } = createDatepickerBridgeSandbox();
+        const snap1 = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f2_1',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+            },
+        }));
+        const rev1 = snap1.payload.revision;
+        const search1 = snap1.payload.result.elements.find((e) => e.name === 'Search');
+        const jan17_1 = snap1.payload.result.elements.find((e) => e.name === 'January 17, 2026' && e.role === 'gridcell');
+        assert.ok(search1 && jan17_1, 'F2 setup: Search and January 17, 2026 must be present when max_depth=32');
+
+        const snap2 = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f2_2',
+                revision: rev1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+            },
+        }));
+        const search2 = snap2.payload.result.elements.find((e) => e.name === 'Search');
+        const jan17_2 = snap2.payload.result.elements.find((e) => e.name === 'January 17, 2026' && e.role === 'gridcell');
+        assert.equal(snap2.payload.revision, rev1, 'F2: revision must not change when DOM is unchanged');
+        assert.equal(search2.bridge_id, search1.bridge_id, 'F2: unchanged Search button must keep stable bridge_id');
+        assert.equal(jan17_2.bridge_id, jan17_1.bridge_id, 'F2: unchanged Jan 17 button must keep stable bridge_id');
+
+        bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f2_click',
+                revision: rev1,
+                op: { op: 'click', element_id: jan17_2.bridge_id },
+            },
+        });
+
+        const snap3 = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f2_3',
+                revision: rev1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+            },
+        }));
+        const search3 = snap3.payload.result.elements.find((e) => e.name === 'Search');
+        assert.ok(snap3.payload.revision > rev1, 'F2: revision must bump after calendar DOM re-render');
+        assert.equal(search3.bridge_id, search1.bridge_id, 'F2: untouched attached Search button must keep bridge_id across re-render');
+    }
+
+    // F3: Click reports accurate dom_changed and effect
+    if (all || filter === 'f3') {
+        const { bridge, makeDpEl, dpBody } = createDatepickerBridgeSandbox();
+        const pwInput = makeDpEl('input', { type: 'password', 'aria-label': 'Passcode' });
+        const sizeListbox = makeDpEl('div', { role: 'listbox', 'aria-label': 'Size' });
+        const optSmall = makeDpEl('div', { role: 'option', 'aria-selected': 'true' }, { textContent: 'Small' });
+        const optMedium = makeDpEl('div', { role: 'option', 'aria-selected': 'false' }, { textContent: 'Medium' });
+        sizeListbox.appendChild(optSmall);
+        sizeListbox.appendChild(optMedium);
+        const openPopupBtn = makeDpEl('button', { type: 'button' }, { textContent: 'Open Modal' });
+        openPopupBtn.click = () => {
+            const modal = makeDpEl('div', { role: 'dialog', 'aria-label': 'Confirm Booking' });
+            dpBody.appendChild(modal);
+        };
+        dpBody.appendChild(pwInput);
+        dpBody.appendChild(sizeListbox);
+        dpBody.appendChild(openPopupBtn);
+
+        const snap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_snap',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+            },
+        }));
+        const jan17 = snap.payload.result.elements.find((e) => e.name === 'January 17, 2026' && e.role === 'gridcell');
+        const noopBtn = snap.payload.result.elements.find((e) => e.name === 'No-op filter');
+        assert.ok(jan17 && noopBtn, 'F3 setup: Jan 17 and No-op filter must be present');
+
+        const clickJan17 = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_click_17',
+                revision: 1,
+                op: { op: 'click', element_id: jan17.bridge_id },
+            },
+        }));
+        assert.equal(clickJan17.payload.result.dom_changed, true, 'F3: click causing calendar re-render must report dom_changed: true');
+        assert.ok(clickJan17.payload.result.effect, 'F3: click result must include effect report');
+        assert.equal(clickJan17.payload.result.effect.target_state_changed, true, 'F3: calendar re-render must report target_state_changed: true');
+
+        const clickNoop = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_click_noop',
+                revision: 1,
+                op: { op: 'click', element_id: noopBtn.bridge_id },
+            },
+        }));
+        assert.equal(clickNoop.payload.result.dom_changed, false, 'F3: no-op click must report dom_changed: false');
+        assert.ok(clickNoop.payload.result.effect, 'F3: no-op click result must include effect report');
+        assert.equal(clickNoop.payload.result.effect.target_state_changed, false, 'F3: no-op click must report target_state_changed: false');
+        assert.deepEqual(clickNoop.payload.result.effect.aria_changes, []);
+        assert.deepEqual(clickNoop.payload.result.effect.new_popups, []);
+
+        // Type into non-sensitive combobox -> value_after populated, focus_changed true
+        const destEl = snap.payload.result.elements.find((e) => e.name === 'Destination');
+        assert.ok(destEl, 'F3 setup: Destination input must be present');
+        const typeDest = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_type_dest',
+                revision: 1,
+                op: { op: 'type', element_id: destEl.bridge_id, text: 'Amsterdam', clear_first: true },
+            },
+        }));
+        assert.equal(typeDest.payload.result.effect.target_state_changed, true);
+        assert.equal(typeDest.payload.result.effect.value_after, 'Amsterdam');
+        assert.equal(typeDest.payload.result.effect.focus_changed, true);
+
+        // Type into password field -> value_after MUST be null (masked)
+        const pwEl = snap.payload.result.elements.find((e) => e.input_type === 'password');
+        assert.ok(pwEl, 'F3 setup: password field must exist');
+        const typePw = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_type_pw',
+                revision: 1,
+                op: { op: 'type', element_id: pwEl.bridge_id, text: 'super-secret-pw', clear_first: true },
+            },
+        }));
+        assert.equal(typePw.payload.result.effect.target_state_changed, true);
+        assert.equal(typePw.payload.result.effect.focus_changed, true);
+        assert.equal(typePw.payload.result.effect.value_after, null, 'F3: password value_after must be masked as null');
+
+        // Select option in listbox -> aria_changes reports aria-selected change
+        const lbEl = snap.payload.result.elements.find((e) => e.role === 'listbox' && e.name === 'Size');
+        assert.ok(lbEl, 'F3 setup: Size listbox must exist');
+        const selectMedium = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_select_medium',
+                revision: 1,
+                op: { op: 'select', element_id: lbEl.bridge_id, label: 'Medium' },
+            },
+        }));
+        assert.equal(selectMedium.payload.result.dom_changed, true);
+        assert.ok(
+            selectMedium.payload.result.effect.aria_changes.some((c) => c.attribute === 'aria-selected' && c.after === 'true'),
+            'F3: listbox select must report aria-selected change'
+        );
+
+        // Press key without DOM mutation -> dom_changed: false
+        const pressNoop = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_press_noop',
+                revision: 1,
+                op: { op: 'press_key', key: 'Escape', modifiers: [] },
+            },
+        }));
+        assert.equal(pressNoop.payload.result.dom_changed, false);
+        assert.ok(pressNoop.payload.result.effect);
+
+        // Click opening a dialog -> new_popups populated
+        const modalBtn = snap.payload.result.elements.find((e) => e.name === 'Open Modal');
+        const clickModal = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f3_click_modal',
+                revision: 1,
+                op: { op: 'click', element_id: modalBtn.bridge_id },
+            },
+        }));
+        assert.ok(
+            clickModal.payload.result.effect.new_popups.some((p) => p.includes('Confirm Booking')),
+            'F3: opening a dialog must report it in effect.new_popups'
+        );
+    }
+
+    // F4: Duplicate cell + gridcell collapsed to one element per date
+    if (all || filter === 'f4') {
+        const { bridge, makeDpEl, dpBody } = createDatepickerBridgeSandbox();
+        const snap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f4_snap',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100, max_depth: 32 },
+            },
+        }));
+        const jan17Matches = snap.payload.result.elements.filter((e) => e.name === 'January 17, 2026');
+        assert.equal(jan17Matches.length, 1, `F4: expected 1 element for January 17, 2026, got ${jan17Matches.length} (cell + gridcell duplicated)`);
+        assert.equal(jan17Matches[0].role, 'gridcell', 'F4: collapsed date cell must keep the interactive gridcell button');
+
+        // Reverse wrapping: non-interactive gridcell wrapping interactive cell with same name/bounds -> keep interactive cell
+        const revRect = { left: 300, top: 300, right: 340, bottom: 332, width: 40, height: 32 };
+        const outerGridcell = makeDpEl('div', { role: 'gridcell', 'aria-label': 'Reverse Date' }, { rect: revRect });
+        const innerCellBtn = makeDpEl('button', { type: 'button', role: 'cell', 'aria-label': 'Reverse Date' }, { textContent: '20', rect: revRect });
+        outerGridcell.appendChild(innerCellBtn);
+        dpBody.appendChild(outerGridcell);
+
+        // Non-duplicate nested roles must remain untouched:
+        // 1) cell wrapping button (role 'button', not 'gridcell') with same name & bounds
+        const actionRect = { left: 350, top: 300, right: 390, bottom: 332, width: 40, height: 32 };
+        const actionCell = makeDpEl('td', { role: 'cell', tabindex: '0', 'aria-label': 'Nested Action' }, { rect: actionRect });
+        const actionBtn = makeDpEl('button', { type: 'button' }, { textContent: 'Nested Action', rect: actionRect });
+        actionCell.appendChild(actionBtn);
+        dpBody.appendChild(actionCell);
+
+        // 2) cell wrapping gridcell with different name
+        const diffNameRect = { left: 400, top: 300, right: 440, bottom: 332, width: 40, height: 32 };
+        const diffNameCell = makeDpEl('td', { role: 'cell', tabindex: '0', 'aria-label': 'Cell Label A' }, { rect: diffNameRect });
+        const diffNameGridcell = makeDpEl('button', { type: 'button', role: 'gridcell', 'aria-label': 'Gridcell Label B' }, { textContent: '21', rect: diffNameRect });
+        diffNameCell.appendChild(diffNameGridcell);
+        dpBody.appendChild(diffNameCell);
+
+        // 3) cell wrapping gridcell with different bounds
+        const diffBoundsCell = makeDpEl('td', { role: 'cell', tabindex: '0', 'aria-label': 'Diff Bounds' }, { rect: { left: 450, top: 300, right: 550, bottom: 332, width: 100, height: 32 } });
+        const diffBoundsGridcell = makeDpEl('button', { type: 'button', role: 'gridcell', 'aria-label': 'Diff Bounds' }, { textContent: '22', rect: { left: 450, top: 300, right: 490, bottom: 332, width: 40, height: 32 } });
+        diffBoundsCell.appendChild(diffBoundsGridcell);
+        dpBody.appendChild(diffBoundsCell);
+
+        const snap2 = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f4_snap_2',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: true, max_elements: 100, max_depth: 32 },
+            },
+        }));
+        const revMatches = snap2.payload.result.elements.filter((e) => e.name === 'Reverse Date');
+        assert.equal(revMatches.length, 1, 'F4: gridcell wrapping cell with same name/bounds must collapse to 1');
+        assert.equal(revMatches[0].role, 'cell', 'F4: collapsed reverse wrapper must keep the interactive cell');
+
+        const nestedActionMatches = snap2.payload.result.elements.filter((e) => e.name === 'Nested Action');
+        assert.equal(nestedActionMatches.length, 2, 'F4: non-duplicate nested roles (cell + button) must remain untouched');
+
+        const diffNameA = snap2.payload.result.elements.filter((e) => e.name === 'Cell Label A');
+        const diffNameB = snap2.payload.result.elements.filter((e) => e.name === 'Gridcell Label B');
+        assert.equal(diffNameA.length, 1, 'F4: cell with different name must remain');
+        assert.equal(diffNameB.length, 1, 'F4: gridcell with different name must remain');
+
+        const diffBoundsMatches = snap2.payload.result.elements.filter((e) => e.name === 'Diff Bounds');
+        assert.equal(diffBoundsMatches.length, 2, 'F4: cell + gridcell with different bounds must remain untouched');
+    }
+
+    // F6: max_elements honoured + unnamed icon buttons get accessible names
+    if (all || filter === 'f6') {
+        const { bridge, makeDpEl, dpBody } = createDatepickerBridgeSandbox();
+
+        const imgIcon = makeDpEl('img', { src: 'close.png', alt: 'Close dialog' });
+        const imgBtn = makeDpEl('button', { id: 'img-icon-btn', type: 'button' });
+        imgBtn.appendChild(imgIcon);
+
+        const svgTitle = makeDpEl('title', {}, { textContent: 'Next month' });
+        const svgEl = makeDpEl('svg', { width: '16', height: '16' });
+        svgEl.appendChild(svgTitle);
+        const svgBtn = makeDpEl('button', { id: 'svg-icon-btn', type: 'button' });
+        svgBtn.appendChild(svgEl);
+
+        const svgAria = makeDpEl('svg', { 'aria-label': 'Previous month' });
+        const svgAriaBtn = makeDpEl('button', { id: 'svg-aria-btn', type: 'button' });
+        svgAriaBtn.appendChild(svgAria);
+
+        const submitInput = makeDpEl('input', { id: 'apply-input', type: 'submit', value: 'Apply' }, { value: 'Apply' });
+
+        dpBody.appendChild(imgBtn);
+        dpBody.appendChild(svgBtn);
+        dpBody.appendChild(svgAriaBtn);
+        dpBody.appendChild(submitInput);
+
+        // Add enough extra buttons so total interactive elements > 20
+        for (let i = 1; i <= 15; i += 1) {
+            dpBody.appendChild(makeDpEl('button', { type: 'button' }, { textContent: `Extra ${i}` }));
+        }
+
+        const fullSnap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f6_names',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 100 },
+            },
+        }));
+        const els = fullSnap.payload.result.elements;
+        assert.ok(els.length > 20, 'F6 setup: expected > 20 interactive elements');
+
+        const clearEl = els.find((e) => e.name === 'Clear search');
+        assert.ok(clearEl, 'F6: #clear-btn must derive name from title attribute');
+        assert.ok(els.some((e) => e.name === 'Close dialog'), 'F6: button with child img[alt] must derive name');
+        assert.ok(els.some((e) => e.name === 'Next month'), 'F6: button with child svg > title must derive name');
+        assert.ok(els.some((e) => e.name === 'Previous month'), 'F6: button with child svg[aria-label] must derive name');
+        assert.ok(els.some((e) => e.name === 'Apply' && e.role === 'button'), 'F6: input[type=submit] must derive name from value');
+
+        const boundedSnap = JSON.parse(bridge.handleRequest({
+            version: 1,
+            payload: {
+                kind: 'request',
+                request_id: 'repro_f6_max_elements',
+                revision: 1,
+                op: { op: 'snapshot', include_non_interactive: false, max_elements: 20 },
+            },
+        }));
+        const bounded = boundedSnap.payload.result;
+        assert.ok(bounded.elements.length <= 20, `F6: max_elements:20 must return <= 20 elements, got ${bounded.elements.length}`);
+        assert.equal(bounded.truncated, true, 'F6: max_elements:20 on >20 elements must set truncated: true');
+        assert.ok(
+            bounded.warnings.includes('element limit reached'),
+            'F6: max_elements:20 truncation must emit element limit reached warning',
+        );
+    }
+
+    // F2 storm: rapid mutation storm must be rate-limited (no host flood, no polling)
+    // and style/class-only mutations must not bump document_revision
+    if (all || filter === 'f2_storm') {
+        let fakeNow = 1000;
+        let nextTimerId = 1;
+        const scheduledTimers = new Map();
+        const stormEvents = [];
+        let stormObserverCb = null;
+
+        const stormBody = createElement('body');
+        const stormBtn = createElement('button', { id: 'storm-btn', type: 'button' }, { textContent: 'Stay' });
+        stormBody.appendChild(stormBtn);
+
+        const stormDoc = {
+            readyState: 'complete',
+            URL: 'https://fixture.test/storm',
+            title: 'Storm Fixture',
+            body: stormBody,
+            documentElement: stormBody,
+            activeElement: stormBody,
+            querySelectorAll() { return []; },
+            getElementById() { return null; },
+            addEventListener() {},
+        };
+
+        class StormMutationObserver {
+            constructor(cb) {
+                stormObserverCb = cb;
+            }
+            observe() {}
+            disconnect() {}
+        }
+
+        const FakeDate = class extends Date {
+            static now() { return fakeNow; }
+        };
+
+        const stormSandbox = vm.createContext({
+            Map,
+            Set,
+            WeakSet,
+            WeakMap,
+            Element: MockElement,
+            Number,
+            String,
+            Boolean,
+            Array,
+            Object,
+            JSON,
+            Math,
+            Date: FakeDate,
+            RegExp,
+            Error,
+            MutationObserver: StormMutationObserver,
+            setTimeout(fn, delay) {
+                const id = nextTimerId++;
+                scheduledTimers.set(id, { fn, at: fakeNow + (Number(delay) || 0) });
+                return id;
+            },
+            clearTimeout(id) {
+                scheduledTimers.delete(id);
+            },
+            document: stormDoc,
+            window: null,
+            location: { href: 'https://fixture.test/storm' },
+            innerWidth: 1024,
+            innerHeight: 768,
+            getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+        });
+        stormSandbox.window = stormSandbox;
+        vm.runInContext(bridgeSource, stormSandbox);
+        const stormBridge = stormSandbox.__agentBridge;
+        stormBridge.init({
+            revision: 1,
+            postMessage(raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed.payload && parsed.payload.kind === 'event' && parsed.payload.event.event === 'dom_mutated') {
+                    stormEvents.push(parsed.payload.event);
+                }
+            },
+        });
+
+        const s1 = JSON.parse(stormBridge.handleRequest({
+            version: 1,
+            payload: { kind: 'request', request_id: 'storm_s1', revision: 1, op: { op: 'snapshot', include_non_interactive: false, max_elements: 50 } },
+        }));
+        assert.equal(s1.payload.revision, 1);
+
+        // Non-significant style/class mutation must NOT bump revision on next snapshot
+        stormObserverCb([{ type: 'attributes', attributeName: 'class' }, { type: 'attributes', attributeName: 'style' }]);
+        const s2 = JSON.parse(stormBridge.handleRequest({
+            version: 1,
+            payload: { kind: 'request', request_id: 'storm_s2', revision: 1, op: { op: 'snapshot', include_non_interactive: false, max_elements: 50 } },
+        }));
+        assert.equal(s2.payload.revision, 1, 'style/class-only mutation must not bump revision');
+
+        // Advance past any cooldown, then fire 500 rapid childList mutations within 10ms
+        fakeNow += 500;
+        stormEvents.length = 0;
+        for (let i = 0; i < 500; i += 1) {
+            if (i % 50 === 0) fakeNow += 1;
+            stormObserverCb([{ type: 'childList' }]);
+        }
+        assert.ok(stormEvents.length <= 2, `mutation storm must be throttled, emitted ${stormEvents.length} events immediately`);
+        assert.ok(scheduledTimers.size <= 1, `at most 1 trailing timer should be scheduled, got ${scheduledTimers.size}`);
+
+        // Flush the single trailing timer after throttle window
+        fakeNow += 200;
+        for (const [id, entry] of [...scheduledTimers.entries()]) {
+            if (entry.at <= fakeNow) {
+                scheduledTimers.delete(id);
+                entry.fn();
+            }
+        }
+        assert.ok(stormEvents.length <= 2, `total events for 500-mutation storm must be <= 2, got ${stormEvents.length}`);
+        assert.equal(scheduledTimers.size, 0, 'no polling timers should remain when idle');
+        assert.equal(stormEvents.every((e) => e.significant === true), true, 'coalesced storm event must preserve significant:true');
+
+        // Next snapshot after storm must bump revision by 1 and preserve Stay button bridge_id
+        const s3 = JSON.parse(stormBridge.handleRequest({
+            version: 1,
+            payload: { kind: 'request', request_id: 'storm_s3', revision: 1, op: { op: 'snapshot', include_non_interactive: false, max_elements: 50 } },
+        }));
+        assert.equal(s3.payload.revision, 2, 'revision must increment after significant mutation storm');
+        assert.equal(s3.payload.result.elements[0].bridge_id, s1.payload.result.elements[0].bridge_id, 'attached element keeps bridge_id');
+    }
+}
+
+const reproArg = process.argv.find((arg) => arg === '--repro' || arg.startsWith('--repro='));
+if (reproArg) {
+    const filter = reproArg.includes('=') ? reproArg.split('=')[1] : 'all';
+    runDatepickerRepro(filter);
 }
