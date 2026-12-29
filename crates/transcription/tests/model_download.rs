@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use transcription::{download_model_from_url, is_model_ready, DownloadError, DownloadProgress};
+use transcription::{
+    download_gzip_model_from_url, download_model_from_url, is_model_ready, DownloadError,
+    DownloadProgress,
+};
 
 struct TempDirGuard(PathBuf);
 
@@ -308,4 +311,75 @@ async fn concurrent_downloads_do_not_collide_on_temp_file() {
     assert!(res_a.is_ok(), "download A failed: {res_a:?}");
     assert!(res_b.is_ok(), "download B failed: {res_b:?}");
     assert!(is_model_ready(&dest));
+}
+
+#[tokio::test]
+async fn downloads_verifies_sha256_and_decompresses_gzip_model() {
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write as _;
+
+    let dir = TempDirGuard::new("download_gzip_ok");
+    let dest = dir.path().join("models").join("en-es-it-pt.tzf");
+
+    let raw_payload = b"tinyasr-uncompressed-model-bytes-repeated-for-gzip".repeat(64);
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&raw_payload).unwrap();
+    let gz_payload = encoder.finish().unwrap();
+    let expected_sha = sha256_hex(&gz_payload);
+
+    let url = spawn_mock_server(
+        "200 OK",
+        gz_payload.chunks(256).map(|c| c.to_vec()).collect(),
+        Some(gz_payload.len()),
+    )
+    .await;
+
+    let mut progress_events = Vec::new();
+    download_gzip_model_from_url(&url, &expected_sha, &dest, |progress| {
+        progress_events.push(progress);
+    })
+    .await
+    .unwrap();
+
+    assert!(is_model_ready(&dest));
+    assert_eq!(std::fs::read(&dest).unwrap(), raw_payload);
+    let last = progress_events.last().unwrap();
+    assert_eq!(last.downloaded_bytes, gz_payload.len() as u64);
+    assert_eq!(last.total_bytes, Some(gz_payload.len() as u64));
+
+    let entries: Vec<_> = std::fs::read_dir(dest.parent().unwrap())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["en-es-it-pt.tzf"]);
+}
+
+#[tokio::test]
+async fn rejects_corrupt_gzip_stream_and_cleans_up_temp_files() {
+    let dir = TempDirGuard::new("download_gzip_corrupt");
+    let dest = dir.path().join("en-es-it-pt.tzf");
+
+    let bogus_gz = b"not-valid-gzip-stream".to_vec();
+    let expected_sha = sha256_hex(&bogus_gz);
+    let url = spawn_mock_server("200 OK", vec![bogus_gz.clone()], Some(bogus_gz.len())).await;
+
+    let err = download_gzip_model_from_url(&url, &expected_sha, &dest, |_| {})
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        err,
+        DownloadError::Io {
+            operation: "decompress",
+            ..
+        }
+    ));
+    assert!(!dest.exists());
+
+    let entries: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert!(entries.is_empty(), "expected no leftover temp files");
 }

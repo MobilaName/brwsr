@@ -231,10 +231,10 @@ fn chrome_html_renders_whisper_pill_and_download_button_contract() {
     assert!(html.contains(r#"id="whisper-download-btn""#));
     assert!(html.contains("download_whisper_model"));
     assert!(html.contains("whisper_status"));
-    assert!(html.contains("Whisper: Ready"));
-    assert!(html.contains("Whisper: Missing"));
-    assert!(html.contains("Whisper: Downloading..."));
-    assert!(html.contains("Whisper: Error"));
+    assert!(html.contains("TinyASR: Ready"));
+    assert!(html.contains("TinyASR: Missing"));
+    assert!(html.contains("TinyASR: Downloading..."));
+    assert!(html.contains("TinyASR: Error"));
 }
 
 #[test]

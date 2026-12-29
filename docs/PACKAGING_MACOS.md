@@ -52,11 +52,11 @@ On macOS, `Brwsr` stores all runtime state under:
   brwsr.db              # SQLite metadata (settings, profiles, MCP endpoint config)
   mcp-token             # 0600 bearer token file (not stored in SQLite or manifest)
   mcp-manifest.json     # active MCP connection manifest (removed on clean shutdown)
-  models/               # optional local Whisper model (ggml-large-v3-turbo-q5_0.bin)
+  models/               # optional local TinyASR models (en-es-it-pt.tzf, silero_vad.onnx)
   profiles/             # per-profile native WebView data directories & profile locks
 ```
 
-To provision the optional local transcription model (`ggml-large-v3-turbo-q5_0.bin`, 574 MB, SHA-256 verified), run `./scripts/fetch-whisper-model.sh` (or set `BRWSR_WHISPER_MODEL_PATH`).
+To provision the optional local transcription models (`en-es-it-pt.tzf` + `silero_vad.onnx`, ~34 MiB compressed, SHA-256 verified), run `./scripts/fetch-tinyasr-model.sh` (or set `BRWSR_TINYASR_MODEL_PATH` / `BRWSR_TINYASR_VAD_PATH`).
 
 ## 5. Code Signing & Notarization
 

@@ -557,12 +557,12 @@ pub fn mvp_tools() -> Vec<Tool> {
         ),
         tool(
             "transcription_status",
-            "Return transcription readiness, pinned whisper model status, and active session details.",
+            "Return transcription readiness, pinned tinyasr model status, and active session details.",
             object_schema(Vec::new(), &[]),
         ),
         tool(
             "transcription_start",
-            "Start OS-level call audio capture and local whisper.cpp transcription.",
+            "Start OS-level call audio capture and local tinyasr transcription.",
             object_schema(
                 vec![
                     (

@@ -51,9 +51,9 @@ This document records verified platform behavior for Brwsr. Capabilities are mar
 
 | Platform | System / Call Audio | Microphone Input | Inference Backend | Status |
 |---|---|---|---|---|
-| macOS (Apple Silicon / arm64) | `ScreenCaptureKit` (`SCStream` audio-only, macOS 13.0+) | `cpal 0.18.2` (CoreAudio) | `whisper-rs 0.16.0` (`metal` enabled, `ggml-large-v3-turbo-q5_0`) | **Compiles & unit/mock-pipeline tests pass**; live `ScreenCaptureKit` + model inference requires user TCC permission & local `ggml-large-v3-turbo-q5_0.bin` |
-| Windows | `cpal 0.18.2` (WASAPI loopback, `#[cfg(target_os = "windows")]`) | `cpal 0.18.2` (WASAPI input) | `whisper-rs 0.16.0` (CPU) | **Code present, not verified on this host** |
-| Linux | `cpal 0.18.2` (`host.input_devices()` `"monitor"` device / `linux-monitor`, `#[cfg(target_os = "linux")]`; returns `EngineError` if no monitor device is found) | `cpal 0.18.2` (PulseAudio/PipeWire/ALSA default input, `#[cfg(target_os = "linux")]`) | `whisper-rs 0.16.0` (CPU) | **Code present, not verified on this host** |
+| macOS (Apple Silicon / arm64) | `ScreenCaptureKit` (`SCStream` audio-only, macOS 13.0+) | `cpal 0.18.2` (CoreAudio) | `tinyasr 0.1.0` (`en-es-it-pt.tzf` + `silero_vad.onnx`) | **Compiles & unit/mock-pipeline tests pass**; live `ScreenCaptureKit` + model inference requires user TCC permission & local `en-es-it-pt.tzf` + `silero_vad.onnx` |
+| Windows | `cpal 0.18.2` (WASAPI loopback, `#[cfg(target_os = "windows")]`) | `cpal 0.18.2` (WASAPI input) | `tinyasr 0.1.0` (CPU SIMD) | **Code present, not verified on this host** |
+| Linux | `cpal 0.18.2` (`host.input_devices()` `"monitor"` device / `linux-monitor`, `#[cfg(target_os = "linux")]`; returns `EngineError` if no monitor device is found) | `cpal 0.18.2` (PulseAudio/PipeWire/ALSA default input, `#[cfg(target_os = "linux")]`) | `tinyasr 0.1.0` (CPU SIMD) | **Code present, not verified on this host** |
 
 ## Credential Vault Keychain (`crates/credentials`)
 

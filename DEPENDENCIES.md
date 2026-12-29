@@ -30,11 +30,12 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 ### Persistence
 - `rusqlite = "0.44.0"` (`bundled`) — direct, synchronous SQLite access isolated off the UI thread (ADR-009). `sqlx` is not used.
 
-### Audio Capture & Transcription (`crates/transcription`, ADR-012)
-- `whisper-rs = "0.16.0"` — Rust bindings to `whisper.cpp` for local `ggml-large-v3-turbo-q5_0` inference (with `metal` feature enabled on `#[cfg(target_os = "macos")]`).
+### Audio Capture & Transcription (`crates/transcription`, ADR-012 / ADR-014)
+- `tinyasr = "0.1.0"` (`GPL-3.0-or-later`) — pure-Rust INT4 quantized speech recognition (`en-es-it-pt.tzf`) with built-in Silero VAD (`silero_vad.onnx`).
+- `flate2 = "1.0"` (`rust_backend`, `default-features = false`) — pure-Rust gzip decompression for `.tzf.gz` and `silero_vad.onnx.gz` model archives.
 - `cpal = "0.18.2"` — cross-platform audio I/O (microphone input on macOS/Linux; WASAPI input and loopback on Windows).
-- `reqwest = "0.13.5"` (`rustls`, `stream`, `default-features = false`) — pure-Rust streaming HTTPS download of the pinned Whisper model.
-- `sha2 = "0.11.3"` — incremental SHA-256 verification of the downloaded Whisper model before atomic installation.
+- `reqwest = "0.13.5"` (`rustls`, `stream`, `default-features = false`) — pure-Rust streaming HTTPS download of the pinned TinyASR and Silero VAD models.
+- `sha2 = "0.11.3"` — incremental SHA-256 verification of downloaded model archives before decompression and atomic installation.
 - macOS-only (`#[cfg(target_os = "macos")]`): `objc2-screen-capture-kit = "0.3.2"`, `objc2-core-media = "0.3.2"`, `objc2-core-audio-types = "0.3.2"`, `objc2-core-foundation = "0.3.2"`, `dispatch2 = "0.3.1"` (for `ScreenCaptureKit` system/call audio capture).
 
 ### Credential vault (`crates/credentials`, ADR-013)
@@ -53,8 +54,7 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 ### macOS
 - Xcode Command Line Tools.
 - macOS SDK (13.0+ for `ScreenCaptureKit`).
-- `cmake` (for building `whisper.cpp` via `whisper-rs`).
-- Native `WebKit`, `Metal`, and `ScreenCaptureKit` frameworks (provided by macOS).
+- Native `WebKit` and `ScreenCaptureKit` frameworks (provided by macOS).
 - Code signing and notarization credentials for distribution.
 
 ### Windows

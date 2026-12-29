@@ -217,3 +217,19 @@
 - subdomain matching without a public-suffix list treats any subdomain of the entry domain as the same site;
 - Linux requires a running Secret Service (GNOME Keyring/KWallet) and `libdbus`; headless Linux reports `Unavailable`;
 - `hmac`/`sha1`/`zeroize`/`keyring` are new dependencies (see `DEPENDENCIES.md`).
+
+## ADR-014: Replace `whisper-rs` with pure-Rust `tinyasr` and adopt GPL-3.0-or-later
+
+**Status:** Accepted (supersedes the `whisper-rs` engine choice in ADR-012)
+
+**Decision:** Replace `whisper-rs` (`whisper.cpp` + `ggml-large-v3-turbo-q5_0.bin`, 574 MB) with `tinyasr` (`0.1.0`, `GPL-3.0-or-later`), using the pinned INT4 model `en-es-it-pt.tzf` (~32 MiB compressed) paired with `silero_vad.onnx` (~1.9 MiB compressed), and add a root `LICENSE` (`GNU General Public License v3.0`) with `license = "GPL-3.0-or-later"` in `Cargo.toml`.
+
+**Why**
+- **Zero C++/CMake build toolchain:** `tinyasr` is pure Rust with hand-tuned SIMD kernels, eliminating `cmake`, `whisper.cpp`, and long C++ compilation times across all platforms.
+- **~17× smaller model footprint:** `en-es-it-pt.tzf` + `silero_vad.onnx` (~34 MiB total compressed) replaces the 574 MB `ggml-large-v3-turbo-q5_0.bin` download and loads with ~46 MB RAM.
+- **Built-in Silero VAD & end-of-turn segmentation:** `tinyasr::Transcription` performs VAD-gated sentence segmentation directly on 16 kHz mono `f32` PCM slices behind the existing `TranscriberBackend` trait (`TinyAsrTranscriber`).
+- **License compliance:** `tinyasr` is licensed under `GPL-3.0-or-later`, so the repository adopts `GPL-3.0` (`LICENSE` and workspace `Cargo.toml`).
+
+**Trade-offs**
+- `tinyasr` requires two model files (`en-es-it-pt.tzf` and `silero_vad.onnx`, overridden via `BRWSR_TINYASR_MODEL_PATH` and `BRWSR_TINYASR_VAD_PATH`) downloaded as `.gz` archives and verified via SHA-256 before decompression (`flate2`);
+- repository license is now copyleft (`GPL-3.0-or-later`).

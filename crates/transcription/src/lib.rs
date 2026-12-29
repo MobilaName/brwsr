@@ -1,7 +1,8 @@
-//! OS-level call audio capture and local `whisper.cpp` transcription.
+//! OS-level call audio capture and local `tinyasr` transcription.
 //!
 //! This crate isolates audio capture, resampling, bounded buffering, and
-//! `ggml-large-v3-turbo-q5_0` inference behind typed domain boundaries.
+//! `tinyasr` (`en-es-it-pt.tzf` + `silero_vad.onnx`) inference behind typed
+//! domain boundaries.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -12,7 +13,7 @@ pub mod model;
 pub mod platform;
 pub mod resampler;
 pub mod ring_buffer;
-pub mod whisper;
+pub mod tinyasr;
 pub mod worker;
 
 use std::fmt;
@@ -24,24 +25,28 @@ pub use capture::{
     AudioCaptureBackend, AudioSampleSink, MockAudioCapture, MockTranscriber, TranscribedChunk,
     TranscriberBackend,
 };
-pub use download::{download_model, download_model_from_url, DownloadError, DownloadProgress};
+pub use download::{
+    download_gzip_model_from_url, download_model, download_model_from_url, download_tinyasr_models,
+    DownloadError, DownloadProgress,
+};
 pub use handle::{
     TranscriptFormat, TranscriptionHandle, TranscriptionReadQuery, TranscriptionReadResult,
     DEFAULT_READ_LIMIT, MAX_READ_LIMIT,
 };
 pub use model::{
-    is_model_ready, resolve_model_path, resolve_model_path_with_env, MODEL_ENV_VAR, MODEL_FILENAME,
-    MODEL_NAME, MODEL_SHA256, MODEL_URL,
+    are_models_ready, is_model_ready, resolve_model_path, resolve_model_path_with_env,
+    resolve_vad_path_for_model, resolve_vad_path_for_model_with_env, MODEL_ENV_VAR, MODEL_FILENAME,
+    MODEL_NAME, MODEL_SHA256, MODEL_URL, VAD_ENV_VAR, VAD_FILENAME, VAD_SHA256, VAD_URL,
 };
 pub use platform::default_audio_capture;
 pub use resampler::{
     downmix_to_mono, is_speech_rms, resample_to_16k, rms_energy, DEFAULT_RMS_THRESHOLD,
 };
 pub use ring_buffer::PcmRingBuffer;
-pub use whisper::WhisperCppTranscriber;
+pub use tinyasr::TinyAsrTranscriber;
 pub use worker::{TranscriptionWorker, WorkerConfig, MAX_BUFFERED_SEGMENTS};
 
-/// Target sample rate (Hz) expected by `whisper.cpp`.
+/// Target sample rate (Hz) expected by `tinyasr`.
 pub const TRANSCRIPTION_SAMPLE_RATE: u32 = 16_000;
 
 /// Audio capture source selection for a transcription session.
@@ -137,7 +142,7 @@ pub struct TranscriptionStatus {
     pub language: Option<String>,
     /// Optional browser tab associated with the active session.
     pub tab_id: Option<TabId>,
-    /// Pinned whisper model identifier (`ggml-large-v3-turbo-q5_0`).
+    /// Pinned TinyASR model identifier (`en-es-it-pt`).
     pub model_name: String,
     /// Whether the model file is present and non-empty at the resolved path.
     pub model_ready: bool,

@@ -35,9 +35,9 @@ use thiserror::Error;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use transcription::{
-    default_audio_capture, download_model_from_url, is_model_ready, resolve_model_path,
-    DownloadProgress, TranscriptionHandle, TranscriptionWorker, WhisperCppTranscriber,
-    WorkerConfig, MODEL_SHA256, MODEL_URL,
+    are_models_ready, default_audio_capture, download_model_from_url, download_tinyasr_models,
+    is_model_ready, resolve_model_path, resolve_vad_path_for_model, DownloadProgress,
+    TinyAsrTranscriber, TranscriptionHandle, TranscriptionWorker, WorkerConfig,
 };
 
 use crate::shell::{McpStatus, WhisperModelStatus};
@@ -198,7 +198,7 @@ impl AppRuntime {
                 };
                 TranscriptionWorker::spawn(
                     default_audio_capture(),
-                    Box::new(WhisperCppTranscriber::new(whisper_model_path.clone())),
+                    Box::new(TinyAsrTranscriber::new(whisper_model_path.clone())),
                     worker_config,
                 )?
             }
@@ -276,10 +276,10 @@ impl AppRuntime {
         &self.whisper_model_path
     }
 
-    /// Returns `true` when the pinned Whisper model file is present and non-empty.
+    /// Returns `true` when the pinned TinyASR model and Silero VAD files are present and non-empty.
     #[must_use]
     pub fn is_whisper_model_ready(&self) -> bool {
-        is_model_ready(&self.whisper_model_path)
+        are_models_ready(&self.whisper_model_path)
     }
 
     /// Returns the initial [`WhisperModelStatus`] based on local model presence.
@@ -524,19 +524,22 @@ fn default_os_app_data_dir() -> PathBuf {
 
 const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Single-flight coordinator for downloading the pinned Whisper model off the UI thread.
+/// Single-flight coordinator for downloading the pinned TinyASR + Silero VAD models off the UI thread.
 pub struct WhisperDownloadCoordinator {
     model_path: PathBuf,
-    url: String,
-    expected_sha256: String,
+    custom_source: Option<(String, String)>,
     in_flight: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl WhisperDownloadCoordinator {
-    /// Creates a coordinator targeting [`MODEL_URL`] and [`MODEL_SHA256`].
+    /// Creates a coordinator targeting the pinned TinyASR and Silero VAD archives.
     #[must_use]
     pub fn new(model_path: impl Into<PathBuf>) -> Self {
-        Self::with_source(model_path, MODEL_URL, MODEL_SHA256)
+        Self {
+            model_path: model_path.into(),
+            custom_source: None,
+            in_flight: None,
+        }
     }
 
     /// Creates a coordinator with an explicit download URL and expected SHA-256 hex digest.
@@ -548,8 +551,7 @@ impl WhisperDownloadCoordinator {
     ) -> Self {
         Self {
             model_path: model_path.into(),
-            url: url.into(),
-            expected_sha256: expected_sha256.into(),
+            custom_source: Some((url.into(), expected_sha256.into())),
             in_flight: None,
         }
     }
@@ -570,14 +572,18 @@ impl WhisperDownloadCoordinator {
         if self.is_downloading() {
             return false;
         }
-        if is_model_ready(&self.model_path) {
+        let already_ready = if self.custom_source.is_some() {
+            is_model_ready(&self.model_path)
+        } else {
+            are_models_ready(&self.model_path)
+        };
+        if already_ready {
             let _ = status_tx.try_send(WhisperModelStatus::Ready);
             return false;
         }
 
         let model_path = self.model_path.clone();
-        let url = self.url.clone();
-        let expected_sha256 = self.expected_sha256.clone();
+        let custom_source = self.custom_source.clone();
 
         let handle = tokio::spawn(async move {
             let _ = status_tx
@@ -588,15 +594,23 @@ impl WhisperDownloadCoordinator {
                 .await;
 
             let mut throttle = ProgressThrottle::new(PROGRESS_THROTTLE_INTERVAL);
-            let result = download_model_from_url(&url, &expected_sha256, &model_path, |progress| {
+            let on_progress = |progress: DownloadProgress| {
                 if throttle.should_emit(progress) {
                     let _ = status_tx.try_send(WhisperModelStatus::Downloading {
                         downloaded_bytes: progress.downloaded_bytes,
                         total_bytes: progress.total_bytes,
                     });
                 }
-            })
-            .await;
+            };
+            let result = match custom_source {
+                Some((url, expected_sha256)) => {
+                    download_model_from_url(&url, &expected_sha256, &model_path, on_progress).await
+                }
+                None => {
+                    let vad_path = resolve_vad_path_for_model(&model_path);
+                    download_tinyasr_models(&model_path, &vad_path, on_progress).await
+                }
+            };
 
             let terminal = match result {
                 Ok(()) => WhisperModelStatus::Ready,

@@ -404,7 +404,7 @@ Returns:
 - `source`: active audio source (`"system" | "microphone" | "both"`) or `null`;
 - `language`: active language hint or `null`;
 - `tab_id`: associated browser tab ID or `null`;
-- `model_name`: pinned Whisper model (`"ggml-large-v3-turbo-q5_0"`);
+- `model_name`: pinned TinyASR model (`"en-es-it-pt"`);
 - `model_ready`: whether the model file is present and non-empty;
 - `segments_buffered`: number of buffered transcript segments;
 - `dropped_samples`: total PCM samples dropped due to ring-buffer overflow;

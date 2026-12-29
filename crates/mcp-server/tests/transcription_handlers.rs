@@ -170,8 +170,12 @@ async fn unattached_transcription_returns_engine_error() -> Result<(), Box<dyn s
 #[tokio::test]
 async fn transcription_lifecycle_and_validation() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    let model_path = dir.path().join("ggml-large-v3-turbo-q5_0.bin");
+    let model_path = dir.path().join(transcription::MODEL_FILENAME);
     std::fs::write(&model_path, b"mock-model-bytes")?;
+    std::fs::write(
+        transcription::resolve_vad_path_for_model(&model_path),
+        b"mock-vad-bytes",
+    )?;
 
     let capture = MockAudioCapture::new()
         .with_batch(AudioSource::System, vec![0.5_f32; 160])
@@ -340,8 +344,12 @@ async fn transcription_lifecycle_and_validation() -> Result<(), Box<dyn std::err
 async fn transcription_read_filters_and_compact_text_format(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    let model_path = dir.path().join("ggml-large-v3-turbo-q5_0.bin");
+    let model_path = dir.path().join(transcription::MODEL_FILENAME);
     std::fs::write(&model_path, b"mock-model-bytes")?;
+    std::fs::write(
+        transcription::resolve_vad_path_for_model(&model_path),
+        b"mock-vad-bytes",
+    )?;
 
     let capture = MockAudioCapture::new()
         .with_batch(AudioSource::System, vec![0.5_f32; 160])
@@ -481,8 +489,12 @@ async fn transcription_read_filters_and_compact_text_format(
 async fn transcription_delete_removes_stopped_session_and_rejects_active_or_unknown(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    let model_path = dir.path().join("ggml-large-v3-turbo-q5_0.bin");
+    let model_path = dir.path().join(transcription::MODEL_FILENAME);
     std::fs::write(&model_path, b"mock-model-bytes")?;
+    std::fs::write(
+        transcription::resolve_vad_path_for_model(&model_path),
+        b"mock-vad-bytes",
+    )?;
 
     let capture = MockAudioCapture::new().with_batch(AudioSource::System, vec![0.5_f32; 160]);
     let mut transcriber = MockTranscriber::new();
