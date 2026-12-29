@@ -904,7 +904,7 @@
   },
   {
     "name": "transcription_status",
-    "description": "Return transcription readiness, pinned whisper model status, and active session details.",
+    "description": "Return transcription readiness, pinned tinyasr model status, and active session details.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -913,7 +913,7 @@
   },
   {
     "name": "transcription_start",
-    "description": "Start OS-level call audio capture and local whisper.cpp transcription.",
+    "description": "Start OS-level call audio capture and local tinyasr transcription.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

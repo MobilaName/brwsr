@@ -367,7 +367,7 @@ async fn boot_wires_transcription_handle_into_mcp_and_reports_status() {
     );
     let payload: serde_json::Value =
         serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(payload["model_name"], "ggml-large-v3-turbo-q5_0");
+    assert_eq!(payload["model_name"], transcription::MODEL_NAME);
     assert_eq!(payload["state"], "idle");
     assert_eq!(payload["model_ready"], false);
 
@@ -436,7 +436,11 @@ async fn app_runtime_reports_whisper_model_path_and_readiness() {
     );
 
     fs::create_dir_all(expected_path.parent().unwrap()).unwrap();
-    fs::write(&expected_path, b"ggml-bytes").unwrap();
+    fs::write(&expected_path, b"tzf-bytes").unwrap();
+    // Both TinyASR .tzf and Silero VAD .onnx are required for readiness.
+    assert!(!runtime.is_whisper_model_ready());
+    let vad_path = transcription::resolve_vad_path_for_model(&expected_path);
+    fs::write(&vad_path, b"vad-bytes").unwrap();
     assert!(runtime.is_whisper_model_ready());
     assert_eq!(runtime.initial_whisper_status(), WhisperModelStatus::Ready);
 
@@ -468,7 +472,7 @@ async fn spawn_mock_model_server(status_line: &str, body: Vec<u8>) -> String {
         }
     });
 
-    format!("http://{addr}/ggml-large-v3-turbo-q5_0.bin")
+    format!("http://{addr}/en-es-it-pt.tzf")
 }
 
 #[tokio::test]
@@ -511,6 +515,10 @@ async fn whisper_download_coordinator_single_flight_downloads_and_updates_mcp_mo
 
     assert!(saw_downloading, "expected at least one Downloading update");
     assert!(saw_ready, "expected Ready terminal update");
+
+    // Provide paired Silero VAD file so full TinyASR readiness is satisfied.
+    let vad_path = transcription::resolve_vad_path_for_model(runtime.whisper_model_path());
+    fs::write(&vad_path, b"mock-vad-bytes").unwrap();
     assert!(runtime.is_whisper_model_ready());
 
     // Verify MCP transcription_status now sees model_ready: true without restart.

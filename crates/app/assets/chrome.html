@@ -438,11 +438,11 @@
         <span class="mcp-dot"></span>
         <span id="mcp-label">MCP: Stopped</span>
       </span>
-      <span class="whisper-pill" id="whisper-pill" title="Whisper Model Status">
+      <span class="whisper-pill" id="whisper-pill" title="TinyASR Model Status">
         <span class="whisper-dot"></span>
-        <span id="whisper-label">Whisper: Missing</span>
+        <span id="whisper-label">TinyASR: Missing</span>
       </span>
-      <button class="whisper-download-btn" id="whisper-download-btn" title="Download Whisper speech-to-text model">Download Model</button>
+      <button class="whisper-download-btn" id="whisper-download-btn" title="Download TinyASR speech-to-text models">Download Model</button>
       <button class="creds-btn" id="creds-btn" title="Manage Saved Credentials">Keys</button>
     </div>
   </div>
@@ -516,7 +516,7 @@
               <span class="info-val" id="start-tab-count">0</span>
             </div>
             <div class="info-row">
-              <span class="info-key">Whisper STT</span>
+              <span class="info-key">TinyASR STT</span>
               <span class="info-val" id="start-whisper-status">Missing</span>
             </div>
             <div class="info-row">
@@ -828,28 +828,28 @@
         whisperDownloadBtn.classList.toggle("visible", canDownload);
         whisperDownloadBtn.disabled = !canDownload;
         if (whisper.state === "ready") {
-          whisperLabel.textContent = "Whisper: Ready";
-          whisperPill.title = "Whisper model ready";
+          whisperLabel.textContent = "TinyASR: Ready";
+          whisperPill.title = "TinyASR models ready";
           startWhisperStatus.textContent = "Ready";
         } else if (whisper.state === "downloading") {
           const total = whisper.total_bytes;
           const downloaded = whisper.downloaded_bytes || 0;
           if (typeof total === "number" && total > 0) {
             const pct = Math.min(100, Math.floor((downloaded * 100) / total));
-            whisperLabel.textContent = "Whisper: " + pct + "%";
+            whisperLabel.textContent = "TinyASR: " + pct + "%";
             startWhisperStatus.textContent = "Downloading " + pct + "%";
           } else {
-            whisperLabel.textContent = "Whisper: Downloading...";
+            whisperLabel.textContent = "TinyASR: Downloading...";
             startWhisperStatus.textContent = "Downloading...";
           }
-          whisperPill.title = "Downloading Whisper model";
+          whisperPill.title = "Downloading TinyASR models";
         } else if (whisper.state === "error") {
-          whisperLabel.textContent = "Whisper: Error";
-          whisperPill.title = whisper.message || "Whisper model error";
+          whisperLabel.textContent = "TinyASR: Error";
+          whisperPill.title = whisper.message || "TinyASR model error";
           startWhisperStatus.textContent = "Error";
         } else {
-          whisperLabel.textContent = "Whisper: Missing";
-          whisperPill.title = "Whisper model not downloaded";
+          whisperLabel.textContent = "TinyASR: Missing";
+          whisperPill.title = "TinyASR models not downloaded";
           startWhisperStatus.textContent = "Missing";
         }
 
