@@ -55,6 +55,7 @@
         var doc = resolved.doc || global.document;
         var beforeUrl = currentUrl(global.document);
         var beforeFrameUrl = currentUrl(doc);
+        var baseline = captureActionBaseline(el, doc, null);
         if (typeof el.scrollIntoView === 'function') {
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
         }
@@ -64,13 +65,15 @@
         if (typeof el.click === 'function') {
             el.click();
         }
+        var outcome = finalizeActionEffect(baseline, el, doc, false);
         var afterUrl = currentUrl(global.document);
         var afterFrameUrl = currentUrl(doc);
         return {
             status: 'action',
             performed: true,
             navigation_observed: beforeUrl !== afterUrl || beforeFrameUrl !== afterFrameUrl,
-            dom_changed: false
+            dom_changed: outcome.domChanged,
+            effect: outcome.effect
         };
     }
 
@@ -132,7 +135,7 @@
             return null;
         }
         var observer = new global.MutationObserver(function () {});
-        observer.observe(root, { childList: true, subtree: true, attributes: true });
+        observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true });
         return observer;
     }
 
@@ -369,11 +372,13 @@
             return makeErrorResult(resolved.code, resolved.message);
         }
         var el = resolved.element;
+        var doc = resolved.doc || global.document;
         var inputType = getInputType(el);
         var isEditableInput = inputType === 'textarea' || (getTagName(el) === 'INPUT' && !NON_TEXT_INPUT_TYPES[inputType]);
         if (!isEditableInput && !el.isContentEditable) {
             return makeErrorResult('element_not_interactable', 'element does not accept text input');
         }
+        var baseline = captureActionBaseline(el, doc, null);
         if (typeof el.focus === 'function') {
             el.focus();
         }
@@ -387,11 +392,13 @@
             inputType: req.clear_first && req.text.length === 0 ? 'deleteContentBackward' : 'insertText',
             data: req.text
         });
+        var outcome = finalizeActionEffect(baseline, el, doc, true);
         return {
             status: 'action',
             performed: true,
             navigation_observed: false,
-            dom_changed: true
+            dom_changed: outcome.domChanged,
+            effect: outcome.effect
         };
     }
 
@@ -447,6 +454,7 @@
             target = (doc && doc.activeElement) || (doc && doc.body) || (doc && doc.documentElement) || global;
         }
         var beforeUrl = currentUrl(doc);
+        var baseline = captureActionBaseline(target, doc, null);
         var eventKey = req.key === 'Space' ? ' ' : req.key;
         var EventCtor = typeof global.KeyboardEvent === 'function' ? global.KeyboardEvent : global.Event;
         if (target && typeof target.dispatchEvent === 'function' && typeof EventCtor === 'function') {
@@ -466,12 +474,14 @@
                 target.dispatchEvent(new EventCtor(eventTypes[j], init));
             }
         }
+        var outcome = finalizeActionEffect(baseline, target, doc, false);
         var afterUrl = currentUrl(doc);
         return {
             status: 'action',
             performed: true,
             navigation_observed: beforeUrl !== afterUrl,
-            dom_changed: false
+            dom_changed: outcome.domChanged,
+            effect: outcome.effect
         };
     }
 
@@ -589,6 +599,8 @@
         if (isOptionDisabled(matchedOpt)) {
             return makeErrorResult('element_not_interactable', 'matched option is disabled');
         }
+        var doc = resolved.doc || global.document;
+        var baseline = captureActionBaseline(el, doc, options);
         if (isSelect) {
             if (!el.multiple) {
                 for (var i = 0; i < options.length; i += 1) {
@@ -608,18 +620,20 @@
             }
         }
         var beforeUrl = currentUrl(global.document);
-        var beforeFrameUrl = currentUrl(resolved.doc || global.document);
+        var beforeFrameUrl = currentUrl(doc);
         if (typeof el.focus === 'function') {
             el.focus();
         }
         dispatchInputEvents(el);
+        var outcome = finalizeActionEffect(baseline, el, doc, true);
         var afterUrl = currentUrl(global.document);
-        var afterFrameUrl = currentUrl(resolved.doc || global.document);
+        var afterFrameUrl = currentUrl(doc);
         return {
             status: 'action',
             performed: true,
             navigation_observed: beforeUrl !== afterUrl || beforeFrameUrl !== afterFrameUrl,
-            dom_changed: true
+            dom_changed: outcome.domChanged,
+            effect: outcome.effect
         };
     }
 
@@ -821,10 +835,82 @@
         return JSON.stringify(wrapResponse(check.request.request_id, result));
     }
 
-    function setRevision(revision) {
+    var MUTATION_THROTTLE_MS = 100;
+
+    function clearPendingMutationState() {
+        state.domDirty = false;
+        state.mutationPending = false;
+        state.mutationPendingSignificant = false;
+        if (state.mutationThrottleTimer !== null) {
+            if (typeof global.clearTimeout === 'function') {
+                global.clearTimeout(state.mutationThrottleTimer);
+            }
+            state.mutationThrottleTimer = null;
+        }
+    }
+
+    function setRevision(revision, preserveRegistry) {
         if (typeof revision === 'number' && Number.isInteger(revision) && revision >= 1) {
             state.revision = revision;
-            state.registry.clear();
+            clearPendingMutationState();
+            if (!preserveRegistry) {
+                state.registry.clear();
+            }
+        }
+    }
+
+    function isSignificantMutation(mutation) {
+        if (!mutation) {
+            return false;
+        }
+        if (mutation.type === 'childList') {
+            return true;
+        }
+        if (mutation.type === 'attributes') {
+            var attr = mutation.attributeName;
+            return attr === 'hidden' || attr === 'disabled' || attr === 'aria-disabled' || attr === 'aria-hidden';
+        }
+        return false;
+    }
+
+    function flushMutationEvent() {
+        var significant = state.mutationPendingSignificant;
+        state.mutationPending = false;
+        state.mutationPendingSignificant = false;
+        state.lastMutationEmitAt = Date.now();
+        emitEvent({ event: 'dom_mutated', significant: significant });
+    }
+
+    function scheduleMutationEvent(mutations) {
+        if (mutations && mutations.length) {
+            for (var i = 0; i < mutations.length; i++) {
+                if (isSignificantMutation(mutations[i])) {
+                    state.domDirty = true;
+                    state.mutationPendingSignificant = true;
+                    break;
+                }
+            }
+        }
+        if (state.mutationPending || state.mutationThrottleTimer !== null) {
+            return;
+        }
+        var now = Date.now();
+        var elapsed = state.lastMutationEmitAt === 0 ? MUTATION_THROTTLE_MS : now - state.lastMutationEmitAt;
+        if (elapsed >= MUTATION_THROTTLE_MS) {
+            state.mutationPending = true;
+            if (typeof global.queueMicrotask === 'function') {
+                global.queueMicrotask(flushMutationEvent);
+            } else {
+                flushMutationEvent();
+            }
+            return;
+        }
+        if (typeof global.setTimeout === 'function') {
+            var delay = Math.max(1, MUTATION_THROTTLE_MS - elapsed);
+            state.mutationThrottleTimer = global.setTimeout(function () {
+                state.mutationThrottleTimer = null;
+                flushMutationEvent();
+            }, delay);
         }
     }
 
@@ -836,17 +922,45 @@
         });
     }
 
-    function installLifecycleListeners() {
-        var doc = global.document;
-        if (doc && typeof doc.addEventListener === 'function') {
-            if (doc.readyState === 'interactive' || doc.readyState === 'complete') {
-                emitDomReady(doc);
-            } else {
-                doc.addEventListener('DOMContentLoaded', function () {
-                    emitDomReady(doc);
-                });
-            }
+    function emitLoadComplete(doc) {
+        emitEvent({
+            event: 'load_complete',
+            url: currentUrl(doc),
+            title: String((doc && doc.title) || '')
+        });
+    }
+
+    function installDocumentLifecycleListeners() {
+        if (state.docListenersInstalled) {
+            return;
         }
+        state.docListenersInstalled = true;
+        var doc = global.document;
+        if (!doc || typeof doc.addEventListener !== 'function') {
+            return;
+        }
+        if (doc.readyState === 'complete') {
+            emitDomReady(doc);
+            emitLoadComplete(doc);
+            return;
+        }
+        if (doc.readyState === 'interactive') {
+            emitDomReady(doc);
+        } else {
+            doc.addEventListener('DOMContentLoaded', function () {
+                emitDomReady(doc);
+            });
+        }
+        if (typeof global.addEventListener === 'function') {
+            global.addEventListener('load', function () {
+                emitLoadComplete(global.document);
+            });
+        }
+    }
+
+    function installLifecycleListeners() {
+        installDocumentLifecycleListeners();
+        var doc = global.document;
         if (typeof global.addEventListener === 'function') {
             global.addEventListener('beforeunload', function () {
                 emitEvent({ event: 'navigation_started', url: currentUrl(doc) });
@@ -854,26 +968,7 @@
         }
         if (typeof global.MutationObserver === 'function' && doc && (doc.body || doc.documentElement)) {
             var observer = new global.MutationObserver(function (mutations) {
-                if (state.mutationPending) {
-                    return;
-                }
-                state.mutationPending = true;
-                var significant = false;
-                for (var i = 0; i < mutations.length; i++) {
-                    if (mutations[i].type === 'childList') {
-                        significant = true;
-                        break;
-                    }
-                }
-                var flush = function () {
-                    state.mutationPending = false;
-                    emitEvent({ event: 'dom_mutated', significant: significant });
-                };
-                if (typeof global.queueMicrotask === 'function') {
-                    global.queueMicrotask(flush);
-                } else {
-                    flush();
-                }
+                scheduleMutationEvent(mutations);
             });
             observer.observe(doc.body || doc.documentElement, {
                 childList: true,
@@ -893,7 +988,7 @@
             state.maxRegistrySize = opts.maxRegistrySize;
         }
         if (opts.revision !== undefined) {
-            setRevision(opts.revision);
+            setRevision(opts.revision, Boolean(opts.preserveRegistry));
         }
         if (!state.initialized) {
             state.initialized = true;
@@ -903,6 +998,10 @@
             });
             installLifecycleListeners();
         }
+    }
+
+    if (global.ipc && typeof global.ipc.postMessage === 'function') {
+        installDocumentLifecycleListeners();
     }
 
     global.__agentBridge = {
