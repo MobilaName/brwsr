@@ -108,6 +108,7 @@ fn bridge_events_and_errors_fixture_conform_to_t8_schema() -> Result<(), Box<dyn
             BridgePayload::Event(ev) => match ev.event {
                 BridgeEventKind::BridgeReady { .. }
                 | BridgeEventKind::DomReady { .. }
+                | BridgeEventKind::LoadComplete { .. }
                 | BridgeEventKind::NavigationStarted { .. }
                 | BridgeEventKind::DomMutated { .. } => {}
             },
@@ -316,4 +317,50 @@ fn bridge_screenshot_metrics_round_trips_through_protocol() -> Result<(), Box<dy
         })
     );
     Ok(())
+}
+
+fn run_datepicker_repro(filter: &str) -> Result<(), Box<dyn Error>> {
+    let harness = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bridge_js_harness.mjs");
+    let flag = format!("--repro={filter}");
+    let output = std::process::Command::new("node")
+        .args([harness, &flag])
+        .output()?;
+
+    assert!(
+        output.status.success(),
+        "datepicker repro ({filter}) failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn datepicker_repro_f1_deep_cells_visible_in_default_snapshot() -> Result<(), Box<dyn Error>> {
+    run_datepicker_repro("f1")
+}
+
+#[test]
+fn datepicker_repro_f2_stable_ids_and_revision_bump() -> Result<(), Box<dyn Error>> {
+    run_datepicker_repro("f2")
+}
+
+#[test]
+fn datepicker_repro_f3_click_reports_effect_and_dom_changed() -> Result<(), Box<dyn Error>> {
+    run_datepicker_repro("f3")
+}
+
+#[test]
+fn datepicker_repro_f4_no_duplicate_cell_and_gridcell() -> Result<(), Box<dyn Error>> {
+    run_datepicker_repro("f4")
+}
+
+#[test]
+fn datepicker_repro_f6_max_elements_and_button_names() -> Result<(), Box<dyn Error>> {
+    run_datepicker_repro("f6")
+}
+
+#[test]
+fn mutation_storm_is_rate_limited() -> Result<(), Box<dyn Error>> {
+    run_datepicker_repro("f2_storm")
 }

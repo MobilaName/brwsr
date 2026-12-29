@@ -16,6 +16,7 @@ impl BrowserHandle {
         options.validate()?;
         let mut resolved_options = options.clone();
         self.run_on_tab(tab_id, || async move {
+            self.sync_tab_state(tab_id).await;
             let (revision, bridge_root) = {
                 let registry = self.registry.lock().await;
                 Self::resolve_tab_and_optional_root(
@@ -47,6 +48,7 @@ impl BrowserHandle {
                 .tabs
                 .get(&tab_id)
                 .ok_or(BrowserError::TabNotFound { tab_id })?;
+            let still_loading = entry.state.loading;
             if entry.state.revision != revision {
                 return Err(BrowserError::NavigationInProgress { tab_id });
             }
@@ -65,6 +67,7 @@ impl BrowserHandle {
                     warnings.push(warning);
                 }
             }
+            crate::append_loading_warning(still_loading, &mut warnings);
             if rust_truncated {
                 let msg = "content truncated to max_chars".to_owned();
                 if !warnings.contains(&msg) {

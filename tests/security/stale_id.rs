@@ -64,6 +64,7 @@ async fn security_stale_element_ids_cannot_target_replacement_document(
                 max_depth: 16,
                 root_element_id: None,
                 viewport_only: false,
+                focus: None,
             },
         )
         .await?;

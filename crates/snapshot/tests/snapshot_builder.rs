@@ -186,6 +186,36 @@ fn applies_max_elements_limit_and_skips_registering_dropped_elements() {
 }
 
 #[test]
+fn enforces_max_elements_20_and_sets_truncated_true() {
+    let limits = SnapshotLimits::new(20, 200, 100_000).expect("valid limits");
+    let builder = SnapshotBuilder::new(limits);
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(31);
+    let tab_id = tab(1);
+    let rev = DocumentRevision::first();
+
+    let elements = (1..=25)
+        .map(|i| raw_el(&format!("b_{i}"), "button"))
+        .collect();
+    let raw = RawSnapshot {
+        url: "https://example.com".to_owned(),
+        title: "Test".to_owned(),
+        elements,
+        truncated: false,
+        warnings: Vec::new(),
+    };
+
+    let snap = builder
+        .build(tab_id, rev, raw, &mut registry, &mut rng)
+        .expect("build snapshot");
+
+    assert_eq!(snap.elements.len(), 20);
+    assert!(snap.truncated);
+    assert!(snap.warnings.iter().any(|w| w == "element limit reached"));
+    assert_eq!(registry.active_count(tab_id), 20);
+}
+
+#[test]
 fn applies_per_node_text_cap_on_utf8_boundaries() {
     let limits = SnapshotLimits::new(10, 5, 100_000).expect("valid limits");
     let builder = SnapshotBuilder::new(limits);
@@ -494,5 +524,219 @@ fn registers_iframe_metadata_internally_without_exposing_it_in_snapshot_json() {
     assert!(
         !json.contains("f_1"),
         "internal frame_id must not leak to wire"
+    );
+}
+
+#[test]
+fn preserves_element_ids_across_consecutive_snapshots_and_marks_detached_stale() {
+    let builder = SnapshotBuilder::default();
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(404);
+    let tab_id = tab(5);
+    let rev_1 = DocumentRevision::first();
+
+    let mut save_1 = raw_el("b_1", "button");
+    save_1.name = Some("Save".to_owned());
+    let mut cancel_1 = raw_el("b_2", "button");
+    cancel_1.name = Some("Cancel".to_owned());
+
+    let snap_1 = builder
+        .build(
+            tab_id,
+            rev_1,
+            RawSnapshot {
+                url: "https://example.com/form".to_owned(),
+                title: "Form".to_owned(),
+                elements: vec![save_1, cancel_1],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+            &mut registry,
+            &mut rng,
+        )
+        .expect("snap 1");
+    let save_id_1 = snap_1.elements[0].element_id;
+    let cancel_id_1 = snap_1.elements[1].element_id;
+
+    // Second snapshot: b_1 is still attached (even with updated name),
+    // b_2 was detached, and b_3 is a brand new node with identical role/name to b_2.
+    let mut save_2 = raw_el("b_1", "button");
+    save_2.name = Some("Save Changes".to_owned());
+    let mut cancel_new = raw_el("b_3", "button");
+    cancel_new.name = Some("Cancel".to_owned());
+
+    let snap_2 = builder
+        .build(
+            tab_id,
+            rev_1,
+            RawSnapshot {
+                url: "https://example.com/form".to_owned(),
+                title: "Form".to_owned(),
+                elements: vec![save_2, cancel_new],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+            &mut registry,
+            &mut rng,
+        )
+        .expect("snap 2");
+
+    assert_eq!(
+        snap_2.elements[0].element_id, save_id_1,
+        "same live DOM node (b_1) must preserve ElementId across consecutive snapshots"
+    );
+    assert_ne!(
+        snap_2.elements[1].element_id, cancel_id_1,
+        "different DOM node (b_3) must not reuse detached node (b_2) ElementId"
+    );
+    assert_eq!(
+        registry
+            .resolve(tab_id, save_id_1, rev_1)
+            .expect("resolve b_1"),
+        "b_1"
+    );
+    assert!(
+        matches!(
+            registry.resolve(tab_id, cancel_id_1, rev_1),
+            Err(BrowserError::StaleElement { tab_id: t, element_id: e }) if t == tab_id && e == cancel_id_1
+        ),
+        "detached node (b_2) must become StaleElement"
+    );
+}
+
+#[test]
+fn preserves_element_ids_across_revision_bump_when_attached_but_not_after_navigation() {
+    let builder = SnapshotBuilder::default();
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(405);
+    let tab_id = tab(6);
+    let rev_1 = DocumentRevision::first();
+    let rev_2 = rev_1.next();
+    let rev_3 = rev_2.next();
+
+    let mut btn = raw_el("b_1", "button");
+    btn.name = Some("Search".to_owned());
+
+    let snap_1 = builder
+        .build(
+            tab_id,
+            rev_1,
+            RawSnapshot {
+                url: "https://example.com".to_owned(),
+                title: "Home".to_owned(),
+                elements: vec![btn.clone()],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+            &mut registry,
+            &mut rng,
+        )
+        .expect("snap 1");
+    let el_1 = snap_1.elements[0].element_id;
+
+    // Revision bump without navigation (e.g. DOM mutation): b_1 stays attached.
+    let snap_2 = builder
+        .build(
+            tab_id,
+            rev_2,
+            RawSnapshot {
+                url: "https://example.com".to_owned(),
+                title: "Home".to_owned(),
+                elements: vec![btn.clone()],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+            &mut registry,
+            &mut rng,
+        )
+        .expect("snap 2");
+    assert_eq!(snap_2.elements[0].element_id, el_1);
+    assert_eq!(
+        registry
+            .resolve(tab_id, el_1, rev_2)
+            .expect("resolve rev_2"),
+        "b_1"
+    );
+
+    // Navigation invalidates tab: nothing may be preserved across invalidate_tab.
+    registry.invalidate_tab(tab_id, rev_3);
+    let snap_3 = builder
+        .build(
+            tab_id,
+            rev_3,
+            RawSnapshot {
+                url: "https://example.com/next".to_owned(),
+                title: "Next".to_owned(),
+                elements: vec![btn],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+            &mut registry,
+            &mut rng,
+        )
+        .expect("snap 3");
+    assert_ne!(snap_3.elements[0].element_id, el_1);
+    assert!(matches!(
+        registry.resolve(tab_id, el_1, rev_3),
+        Err(BrowserError::StaleElement { .. })
+    ));
+}
+
+#[test]
+fn repeated_preserved_snapshots_do_not_evict_detached_element_from_stale_set() {
+    let builder = SnapshotBuilder::default();
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(406);
+    let tab_id = tab(7);
+    let rev = DocumentRevision::first();
+
+    let preserved = raw_el("b_keep", "button");
+    let detached = raw_el("b_gone", "button");
+
+    let snap_1 = builder
+        .build(
+            tab_id,
+            rev,
+            RawSnapshot {
+                url: "https://example.com".to_owned(),
+                title: "Page".to_owned(),
+                elements: vec![preserved.clone(), detached],
+                truncated: false,
+                warnings: Vec::new(),
+            },
+            &mut registry,
+            &mut rng,
+        )
+        .expect("snap 1");
+    let keep_id = snap_1.elements[0].element_id;
+    let gone_id = snap_1.elements[1].element_id;
+
+    // Repeatedly snapshot with only b_keep (> MAX_STALE_IDS_PER_TAB = 4096 times).
+    // Preserved IDs must not accumulate ghost entries in stale_order that evict gone_id.
+    for _ in 0..4_200 {
+        let snap = builder
+            .build(
+                tab_id,
+                rev,
+                RawSnapshot {
+                    url: "https://example.com".to_owned(),
+                    title: "Page".to_owned(),
+                    elements: vec![preserved.clone()],
+                    truncated: false,
+                    warnings: Vec::new(),
+                },
+                &mut registry,
+                &mut rng,
+            )
+            .expect("repeated snap");
+        assert_eq!(snap.elements[0].element_id, keep_id);
+    }
+
+    assert!(
+        matches!(
+            registry.resolve(tab_id, gone_id, rev),
+            Err(BrowserError::StaleElement { tab_id: t, element_id: e }) if t == tab_id && e == gone_id
+        ),
+        "detached element must remain StaleElement rather than being evicted to ElementNotFound"
     );
 }

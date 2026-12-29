@@ -46,6 +46,7 @@ This document records verified platform behavior for Brwsr. Capabilities are mar
   - `unsupported.rs` (`#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]`): fallback stub (`wry-unsupported`).
 - `WryBackend::create_tab` attaches `.with_permission_handler(permission_policy)`, returning `PermissionResponse::Deny` for `PermissionKind::ClipboardRead` and `PermissionResponse::Default` for `Camera`, `Microphone`, `DisplayCapture`, `Geolocation`, `Notifications`, and all other permission kinds (never auto-granting).
 - Linux and Windows builds and runtime behavior have **not** been executed or verified on this host.
+- **Redirect loading & `dom_ready` fallback (T8):** Verified on macOS (`WKWebView`) via `wry_contract` (`test_redirects_and_slow_subresource_loading` covering JS `location.replace`, `<meta http-equiv="refresh">`, `load_complete` fallback when `PageLoadEvent::Finished` is omitted, and snapshots after `DOMContentLoaded` with `warnings: ["loading"]` during slow subresource loads). Windows (`WebView2`) and Linux (`WebKitGTK`) redirect/subresource loading behavior is **not** verified on this host.
 
 ## OS-Level Audio Capture & Transcription (`crates/transcription`)
 

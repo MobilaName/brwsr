@@ -74,15 +74,84 @@
         color: true
     };
 
+    var POPUP_ROLES = {
+        dialog: true,
+        alertdialog: true,
+        listbox: true,
+        menu: true,
+        grid: true,
+        tabpanel: true
+    };
+
+    var TOP_POPUP_ROLES = {
+        dialog: true,
+        alertdialog: true,
+        listbox: true,
+        menu: true
+    };
+
+    function isPopupElement(el, role, rolesMap) {
+        if (rolesMap[role]) {
+            return true;
+        }
+        if (getTagName(el) === 'DIALOG' && getAttr(el, 'open') !== null) {
+            return true;
+        }
+        return getAttr(el, 'aria-modal') === 'true';
+    }
+
+    function findTopmostOpenPopup(root, doc) {
+        if (!root) {
+            return null;
+        }
+        var stack = [root];
+        var visited = typeof Set === 'function' ? new Set() : null;
+        var topmost = null;
+        while (stack.length > 0) {
+            var el = stack.pop();
+            if (!el || (visited && visited.has(el)) || SKIP_TAGS[getTagName(el)]) {
+                continue;
+            }
+            if (visited) {
+                visited.add(el);
+            }
+            if (!isVisible(el, doc)) {
+                continue;
+            }
+            if (isPopupElement(el, inferRole(el), TOP_POPUP_ROLES)) {
+                topmost = el;
+            }
+            var children = el.children;
+            if (children && children.length) {
+                for (var i = children.length - 1; i >= 0; i--) {
+                    stack.push(children[i]);
+                }
+            }
+            if (el.shadowRoot && el.shadowRoot.children && el.shadowRoot.children.length) {
+                var sChildren = el.shadowRoot.children;
+                for (var j = sChildren.length - 1; j >= 0; j--) {
+                    stack.push(sChildren[j]);
+                }
+            }
+        }
+        return topmost;
+    }
+
     var state = {
         revision: 1,
         nextId: 1,
         maxRegistrySize: DEFAULT_MAX_REGISTRY_SIZE,
         registry: new Map(),
+        nodeIds: typeof global.WeakMap === 'function' ? new global.WeakMap() : null,
         postMessage: defaultPostMessage,
         initialized: false,
         initializedAt: Date.now(),
+        hasSnapshotted: false,
+        domDirty: false,
         mutationPending: false,
+        mutationPendingSignificant: false,
+        lastMutationEmitAt: 0,
+        mutationThrottleTimer: null,
         inFlightRequests: 0,
         lastNetworkActivityAt: 0
     };
@@ -436,6 +505,61 @@
         return null;
     }
 
+    function extractNodeFallbackName(node) {
+        var tag = getTagName(node);
+        var aria = getAttr(node, 'aria-label');
+        if (aria) {
+            return aria;
+        }
+        if (tag === 'IMG') {
+            return getAttr(node, 'alt');
+        }
+        if (tag === 'SVG' && node.children) {
+            for (var i = 0; i < node.children.length; i++) {
+                if (getTagName(node.children[i]) === 'TITLE' && node.children[i].textContent) {
+                    return node.children[i].textContent;
+                }
+            }
+        }
+        var title = getAttr(node, 'title');
+        if (title) {
+            return title;
+        }
+        if (getAttr(node, 'aria-hidden') !== 'true' && tag !== 'SVG' && node.textContent) {
+            return node.textContent;
+        }
+        return null;
+    }
+
+    function deriveDescendantName(el, maxLen) {
+        if (!el || !el.children || !el.children.length) {
+            return null;
+        }
+        var stack = [];
+        for (var i = el.children.length - 1; i >= 0; i--) {
+            stack.push(el.children[i]);
+        }
+        var visited = 0;
+        while (stack.length > 0 && visited < 32) {
+            var node = stack.pop();
+            visited += 1;
+            var tag = getTagName(node);
+            if (!node || SKIP_TAGS[tag]) {
+                continue;
+            }
+            var candidate = truncateText(extractNodeFallbackName(node), maxLen);
+            if (candidate) {
+                return candidate;
+            }
+            if (node.children && node.children.length) {
+                for (var j = node.children.length - 1; j >= 0; j--) {
+                    stack.push(node.children[j]);
+                }
+            }
+        }
+        return null;
+    }
+
     function computeAccessibleName(el, doc, role, maxLen, sensitive) {
         var ariaLabel = truncateText(getAttr(el, 'aria-label'), maxLen);
         if (ariaLabel) {
@@ -473,13 +597,23 @@
         if (altOrPlaceholder) {
             return altOrPlaceholder;
         }
-        if (!sensitive && TEXT_ROLES[role]) {
-            return truncateText(el.textContent, maxLen);
+        if (!sensitive && getTagName(el) === 'INPUT' && role === 'button') {
+            var inputVal = truncateText(getAttr(el, 'value') || el.value, maxLen);
+            if (inputVal) {
+                return inputVal;
+            }
+        }
+        if (!sensitive && (TEXT_ROLES[role] || role === 'gridcell')) {
+            var ownText = truncateText(el.textContent, maxLen);
+            if (ownText) {
+                return ownText;
+            }
+            return deriveDescendantName(el, maxLen);
         }
         return null;
     }
 
-    function registerElement(el, doc, frameMeta) {
+    function evictRegistryIfFull() {
         while (state.registry.size >= state.maxRegistrySize) {
             var oldestKey = state.registry.keys().next().value;
             if (oldestKey === undefined) {
@@ -487,12 +621,34 @@
             }
             state.registry.delete(oldestKey);
         }
-        var bridgeId = 'b_' + String(state.nextId++);
-        state.registry.set(bridgeId, {
+    }
+
+    function canUseWeakMapKey(el) {
+        return Boolean(state.nodeIds && el && (typeof el === 'object' || typeof el === 'function'));
+    }
+
+    function registerElement(el, doc, frameMeta) {
+        var entry = {
             el: el,
             doc: doc || global.document || null,
             frameMeta: frameMeta || null
-        });
+        };
+        if (canUseWeakMapKey(el) && state.nodeIds.has(el)) {
+            var existingId = state.nodeIds.get(el);
+            if (state.registry.has(existingId)) {
+                state.registry.delete(existingId);
+            } else {
+                evictRegistryIfFull();
+            }
+            state.registry.set(existingId, entry);
+            return existingId;
+        }
+        evictRegistryIfFull();
+        var bridgeId = 'b_' + String(state.nextId++);
+        state.registry.set(bridgeId, entry);
+        if (canUseWeakMapKey(el)) {
+            state.nodeIds.set(el, bridgeId);
+        }
         return bridgeId;
     }
 
@@ -527,6 +683,9 @@
         var el = entry && entry.el;
         if (!el || el.isConnected === false) {
             state.registry.delete(elementId);
+            if (canUseWeakMapKey(el)) {
+                state.nodeIds.delete(el);
+            }
             return {
                 ok: false,
                 code: 'element_not_interactable',
@@ -535,6 +694,9 @@
         }
         if (entry.frameMeta && !isFrameActive(entry.frameMeta)) {
             state.registry.delete(elementId);
+            if (canUseWeakMapKey(el)) {
+                state.nodeIds.delete(el);
+            }
             return {
                 ok: false,
                 code: 'element_not_interactable',
@@ -570,376 +732,3 @@
         return resolved;
     }
 
-    function buildRawElement(el, doc, role, maxTextLen, ancestorHidden, frameMeta) {
-        var sensitive = isSensitiveElement(el);
-        var inputType = getInputType(el);
-        var name = computeAccessibleName(el, doc, role, maxTextLen, sensitive);
-        var text = null;
-        if (!sensitive && TEXT_ROLES[role]) {
-            text = truncateText(el.textContent, maxTextLen);
-        }
-        var value = null;
-        if (!sensitive && inputType !== null && typeof el.value === 'string') {
-            value = truncateText(el.value, maxTextLen);
-        }
-        var checked = null;
-        if (role === 'checkbox' || role === 'radio' || role === 'switch') {
-            checked = Boolean(el.checked || getAttr(el, 'aria-checked') === 'true');
-        }
-        var selected = null;
-        if (role === 'option' || getAttr(el, 'aria-selected') !== null) {
-            selected = Boolean(el.selected || getAttr(el, 'aria-selected') === 'true');
-        }
-        var raw = {
-            bridge_id: registerElement(el, doc, frameMeta),
-            role: role,
-            name: name,
-            text: text,
-            visible: !ancestorHidden && isVisible(el, doc),
-            enabled: isEnabled(el),
-            checked: checked,
-            selected: selected,
-            sensitive: sensitive,
-            input_type: inputType,
-            value: value
-        };
-        if (frameMeta && frameMeta.frameId) {
-            raw.frame_id = frameMeta.frameId;
-        }
-        return raw;
-    }
-
-    function isNonHtmlDocument(doc) {
-        if (!doc) {
-            return false;
-        }
-        if (typeof doc.contentType === 'string' && doc.contentType.length > 0) {
-            var mime = doc.contentType.split(';')[0].trim().toLowerCase();
-            if (mime) {
-                return mime !== 'text/html' && mime !== 'application/xhtml+xml';
-            }
-        }
-        return Boolean(!doc.body && doc.documentElement && getTagName(doc.documentElement) !== 'HTML');
-    }
-
-    function serializeNodeText(node) {
-        if (!node) {
-            return '';
-        }
-        if (typeof global.XMLSerializer === 'function') {
-            try {
-                return new global.XMLSerializer().serializeToString(node) || '';
-            } catch (_err) {
-                // Fall back to outerHTML / textContent below.
-            }
-        }
-        if (typeof node.outerHTML === 'string') {
-            return node.outerHTML;
-        }
-        return typeof node.textContent === 'string' ? node.textContent : '';
-    }
-
-    function extractNonHtmlSource(doc) {
-        if (typeof doc.getElementById === 'function') {
-            var webkitXml = doc.getElementById('webkit-xml-viewer-source-xml');
-            if (webkitXml) {
-                var xmlRoot = (webkitXml.children && webkitXml.children[0]) || webkitXml;
-                return {
-                    anchor: xmlRoot,
-                    raw: serializeNodeText(xmlRoot)
-                };
-            }
-        }
-        if (doc.documentElement && getTagName(doc.documentElement) !== 'HTML') {
-            return {
-                anchor: doc.documentElement,
-                raw: serializeNodeText(doc.documentElement)
-            };
-        }
-        var container = doc.body || doc.documentElement;
-        if (!container) {
-            return { anchor: null, raw: '' };
-        }
-        if (
-            container.children &&
-            container.children.length === 1 &&
-            getTagName(container.children[0]) === 'PRE'
-        ) {
-            var pre = container.children[0];
-            return {
-                anchor: pre,
-                raw: typeof pre.textContent === 'string' ? pre.textContent : ''
-            };
-        }
-        return {
-            anchor: container,
-            raw: typeof container.textContent === 'string' ? container.textContent : ''
-        };
-    }
-
-    function collectNonHtmlSnapshot(doc, maxElements, maxTextLen) {
-        var source = extractNonHtmlSource(doc);
-        var elements = [];
-        var truncated = false;
-
-        if (source.anchor && source.raw) {
-            var lines = source.raw.replace(/\r\n?/g, '\n').split('\n');
-            for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].replace(/\s+$/, '');
-                if (!line.trim()) {
-                    continue;
-                }
-                while (line.length > 0) {
-                    if (elements.length >= maxElements) {
-                        truncated = true;
-                        break;
-                    }
-                    var chunk = line.slice(0, maxTextLen);
-                    line = line.slice(maxTextLen);
-                    elements.push({
-                        bridge_id: registerElement(source.anchor),
-                        role: 'code',
-                        name: null,
-                        text: chunk,
-                        visible: true,
-                        enabled: false,
-                        checked: null,
-                        selected: null,
-                        sensitive: false,
-                        input_type: null,
-                        value: null
-                    });
-                }
-                if (truncated) {
-                    break;
-                }
-            }
-        }
-
-        return {
-            status: 'snapshot',
-            url: currentUrl(doc),
-            title: String(doc.title || ''),
-            elements: elements,
-            truncated: truncated,
-            warnings: []
-        };
-    }
-
-    function pushNodesReverse(stack, list, depth, ancestorHidden, doc, frameMeta, frameDepth) {
-        if (!list || !list.length) {
-            return;
-        }
-        for (var i = list.length - 1; i >= 0; i--) {
-            stack.push({
-                node: list[i],
-                depth: depth,
-                ancestorHidden: ancestorHidden,
-                doc: doc,
-                frameMeta: frameMeta,
-                frameDepth: frameDepth
-            });
-        }
-    }
-
-    function tryResolveIframeDocument(iframeEl) {
-        try {
-            var childDoc = iframeEl.contentDocument
-                || (iframeEl.contentWindow && iframeEl.contentWindow.document)
-                || null;
-            if (!childDoc) {
-                return null;
-            }
-            var _url = childDoc.URL;
-            var root = childDoc.body || childDoc.documentElement;
-            return root ? childDoc : null;
-        } catch (_err) {
-            return null;
-        }
-    }
-
-    function enqueueElementChildren(stack, el, item, selfHidden, warnings, frameState) {
-        var nextDepth = item.depth + 1;
-        var tag = getTagName(el);
-        var assigned = tag === 'SLOT' && typeof el.assignedElements === 'function'
-            ? el.assignedElements({ flatten: true })
-            : null;
-        if (assigned && assigned.length > 0) {
-            pushNodesReverse(stack, assigned, nextDepth, selfHidden, item.doc, item.frameMeta, item.frameDepth);
-        } else {
-            pushNodesReverse(stack, el.children, nextDepth, selfHidden, item.doc, item.frameMeta, item.frameDepth);
-        }
-        if (el.shadowRoot && el.shadowRoot.children && el.shadowRoot.children.length) {
-            pushNodesReverse(stack, el.shadowRoot.children, nextDepth, selfHidden, item.doc, item.frameMeta, item.frameDepth);
-        } else if (!el.shadowRoot && closedShadowHosts && closedShadowHosts.has(el)) {
-            pushWarningOnce(warnings, 'closed shadow DOM skipped');
-        }
-        if (tag === 'IFRAME') {
-            var childDoc = tryResolveIframeDocument(el);
-            if (!childDoc) {
-                frameState.crossOriginCount += 1;
-            } else if (item.frameDepth >= MAX_FRAME_DEPTH) {
-                frameState.maxFrameDepthReached = true;
-            } else {
-                var childRoot = childDoc.body || childDoc.documentElement;
-                if (childRoot) {
-                    var childFrameMeta = {
-                        frameId: 'f_' + String(++frameState.nextFrameId),
-                        frameEl: el,
-                        doc: childDoc,
-                        parentDoc: item.doc,
-                        invalidated: false
-                    };
-                    stack.push({
-                        node: childRoot,
-                        depth: nextDepth,
-                        ancestorHidden: selfHidden,
-                        doc: childDoc,
-                        frameMeta: childFrameMeta,
-                        frameDepth: item.frameDepth + 1
-                    });
-                }
-            }
-        }
-    }
-
-    function hasHiddenAncestor(el, doc) {
-        var cur = el ? el.parentElement : null;
-        while (cur) {
-            if (!isVisible(cur, doc)) {
-                return true;
-            }
-            cur = cur.parentElement;
-        }
-        return false;
-    }
-
-    function isInViewport(el, doc, frameMeta) {
-        if (!el || typeof el.getBoundingClientRect !== 'function') {
-            return true;
-        }
-        var win = global;
-        var topDoc = global.document;
-        var vw = (win && typeof win.innerWidth === 'number' && win.innerWidth > 0)
-            ? win.innerWidth
-            : (topDoc && topDoc.documentElement && topDoc.documentElement.clientWidth) || 0;
-        var vh = (win && typeof win.innerHeight === 'number' && win.innerHeight > 0)
-            ? win.innerHeight
-            : (topDoc && topDoc.documentElement && topDoc.documentElement.clientHeight) || 0;
-        if (vw <= 0 || vh <= 0) {
-            return true;
-        }
-        var rect = el.getBoundingClientRect();
-        if (!rect) {
-            return false;
-        }
-        var left = rect.left;
-        var top = rect.top;
-        var right = rect.right;
-        var bottom = rect.bottom;
-        if (frameMeta && frameMeta.frameEl && typeof frameMeta.frameEl.getBoundingClientRect === 'function') {
-            var fRect = frameMeta.frameEl.getBoundingClientRect();
-            if (!fRect || fRect.right <= 0 || fRect.left >= vw || fRect.bottom <= 0 || fRect.top >= vh) {
-                return false;
-            }
-            left += fRect.left;
-            right += fRect.left;
-            top += fRect.top;
-            bottom += fRect.top;
-        }
-        return right > 0 && left < vw && bottom > 0 && top < vh;
-    }
-
-    function collectSnapshot(req) {
-        var doc = global.document;
-        if (!doc) {
-            return makeErrorResult('internal', 'document is unavailable');
-        }
-        var resolvedRoot = null;
-        if (typeof req.root_element_id === 'string' && req.root_element_id.length > 0) {
-            var resolved = resolveElement(req.root_element_id);
-            if (!resolved.ok) {
-                return makeErrorResult(resolved.code, resolved.message);
-            }
-            resolvedRoot = resolved;
-        }
-        state.registry.clear();
-        var maxElements = Math.max(1, Math.min(Number(req.max_elements) || 500, state.maxRegistrySize));
-        var maxTextLen = Math.max(1, Number(req.max_text_len) || 200);
-        var maxDepth = Math.max(1, Number(req.max_depth) || 16);
-        var includeNonInteractive = Boolean(req.include_non_interactive);
-        var viewportOnly = Boolean(req.viewport_only);
-
-        if (!resolvedRoot && isNonHtmlDocument(doc)) {
-            return collectNonHtmlSnapshot(doc, maxElements, maxTextLen);
-        }
-
-        var elements = [];
-        var truncated = false;
-        var warnings = [];
-        var frameState = { nextFrameId: 0, crossOriginCount: 0, maxFrameDepthReached: false };
-        var visited = typeof Set === 'function' ? new Set() : null;
-        var stack = [];
-        if (resolvedRoot) {
-            var rootDoc = resolvedRoot.doc || doc;
-            stack.push({
-                node: resolvedRoot.element,
-                depth: 0,
-                ancestorHidden: hasHiddenAncestor(resolvedRoot.element, rootDoc),
-                doc: rootDoc,
-                frameMeta: resolvedRoot.frameMeta || null,
-                frameDepth: resolvedRoot.frameMeta ? 1 : 0
-            });
-        } else {
-            var root = doc.body || doc.documentElement;
-            if (root) {
-                stack.push({ node: root, depth: 0, ancestorHidden: false, doc: doc, frameMeta: null, frameDepth: 0 });
-            }
-        }
-
-        while (stack.length > 0) {
-            var item = stack.pop();
-            var el = item.node;
-            var depth = item.depth;
-            if (!el || (visited && visited.has(el)) || SKIP_TAGS[getTagName(el)] || (getTagName(el) === 'INPUT' && getInputType(el) === 'hidden')) {
-                continue;
-            }
-            if (visited) {
-                visited.add(el);
-            }
-            if (depth > maxDepth) {
-                truncated = true;
-                pushWarningOnce(warnings, 'max depth reached');
-                continue;
-            }
-            var selfHidden = item.ancestorHidden || !isVisible(el, item.doc);
-            var role = inferRole(el);
-            var interactive = isInteractive(el, role);
-            if ((interactive || (includeNonInteractive && el !== item.doc.body)) && (!viewportOnly || isInViewport(el, item.doc, item.frameMeta))) {
-                if (elements.length >= maxElements) {
-                    truncated = true;
-                    pushWarningOnce(warnings, 'element limit reached');
-                    break;
-                }
-                elements.push(buildRawElement(el, item.doc, role, maxTextLen, item.ancestorHidden, item.frameMeta));
-            }
-            enqueueElementChildren(stack, el, item, selfHidden, warnings, frameState);
-        }
-
-        if (frameState.crossOriginCount > 0) {
-            pushWarningOnce(warnings, 'cross_origin_iframe_skipped: ' + String(frameState.crossOriginCount));
-        }
-        if (frameState.maxFrameDepthReached) {
-            truncated = true;
-            pushWarningOnce(warnings, 'max frame depth reached');
-        }
-
-        return {
-            status: 'snapshot',
-            url: currentUrl(doc),
-            title: String(doc.title || ''),
-            elements: elements,
-            truncated: truncated,
-            warnings: warnings
-        };
-    }

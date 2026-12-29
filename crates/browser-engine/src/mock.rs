@@ -39,7 +39,9 @@ struct MockTab {
     tab_id: TabId,
     title: String,
     loading: bool,
+    dom_ready: bool,
     revision: DocumentRevision,
+    navigation_epoch: u64,
     history: Vec<String>,
     history_index: usize,
     snapshot: RawSnapshot,
@@ -55,14 +57,21 @@ impl MockTab {
             .unwrap_or(DEFAULT_URL)
     }
 
+    fn advance_navigation_revision(&mut self) {
+        self.revision = self.revision.next();
+        self.navigation_epoch = self.navigation_epoch.saturating_add(1);
+    }
+
     fn to_state(&self, active_tab: Option<TabId>) -> TabState {
         TabState {
             tab_id: self.tab_id,
             url: self.current_url().to_owned(),
             title: self.title.clone(),
             loading: self.loading,
+            dom_ready: self.dom_ready,
             active: active_tab == Some(self.tab_id),
             revision: self.revision,
+            navigation_epoch: self.navigation_epoch,
             can_go_back: self.history_index > 0,
             can_go_forward: self.history_index + 1 < self.history.len(),
             pending_dialog: self.pending_dialog.clone(),
@@ -173,6 +182,19 @@ impl MockEngine {
         Ok(())
     }
 
+    /// Sets the mock `loading` and `dom_ready` flags for `tab_id`.
+    pub fn set_tab_loading_state(
+        &mut self,
+        tab_id: TabId,
+        loading: bool,
+        dom_ready: bool,
+    ) -> Result<(), BrowserError> {
+        let tab = self.tab_mut(tab_id)?;
+        tab.loading = loading;
+        tab.dom_ready = dom_ready;
+        Ok(())
+    }
+
     /// Configures the [`DialogPolicy`] used when [`Self::open_dialog`] is called.
     pub fn set_dialog_policy(&mut self, policy: DialogPolicy) {
         self.dialog_policy = policy;
@@ -255,6 +277,17 @@ impl MockEngine {
         entry.bytes_received = bytes_received;
         entry.path = Some(path.into());
         Ok(entry.clone())
+    }
+
+    /// Simulates a non-navigation significant DOM mutation on `tab_id`,
+    /// advancing `revision` without incrementing `navigation_epoch`.
+    pub fn simulate_dom_mutation(
+        &mut self,
+        tab_id: TabId,
+    ) -> Result<DocumentRevision, BrowserError> {
+        let tab = self.tab_mut(tab_id)?;
+        tab.revision = tab.revision.next();
+        Ok(tab.revision)
     }
 
     /// Simulates an in-progress download failing.
@@ -345,7 +378,7 @@ impl MockEngine {
             });
         };
         tab.history_index = idx;
-        tab.revision = tab.revision.next();
+        tab.advance_navigation_revision();
         let url = tab.current_url().to_owned();
         tab.title = url.clone();
         tab.snapshot.url = url.clone();
@@ -369,6 +402,7 @@ impl MockEngine {
             performed: true,
             navigation_observed: false,
             dom_changed,
+            effect: None,
         })
     }
 }
@@ -414,7 +448,9 @@ impl BrowserEngine for MockEngine {
             tab_id,
             title,
             loading: false,
+            dom_ready: true,
             revision: DocumentRevision::FIRST,
+            navigation_epoch: 1,
             history: vec![url],
             history_index: 0,
             snapshot,
@@ -463,7 +499,7 @@ impl BrowserEngine for MockEngine {
         tab.history.truncate(tab.history_index + 1);
         tab.history.push(url.to_owned());
         tab.history_index = tab.history.len() - 1;
-        tab.revision = tab.revision.next();
+        tab.advance_navigation_revision();
         tab.title = url.to_owned();
         tab.snapshot.url = url.to_owned();
         tab.snapshot.title = tab.title.clone();
@@ -478,7 +514,7 @@ impl BrowserEngine for MockEngine {
     fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
         self.require(Capability::Navigation)?;
         let tab = self.tab_mut(tab_id)?;
-        tab.revision = tab.revision.next();
+        tab.advance_navigation_revision();
         Ok(NavigationOutcome {
             url: tab.current_url().to_owned(),
             title: tab.title.clone(),
@@ -534,6 +570,7 @@ impl BrowserEngine for MockEngine {
                 performed: true,
                 navigation_observed: false,
                 dom_changed: false,
+                effect: None,
             }),
             BridgeOp::ScreenshotMetrics(req) => {
                 let element_rect = req.element_id.as_ref().map(|_| page_bridge::ElementRect {
@@ -694,6 +731,7 @@ impl BrowserEngine for MockEngine {
             performed: true,
             navigation_observed: false,
             dom_changed: false,
+            effect: None,
         })
     }
 
@@ -856,6 +894,7 @@ impl BrowserEngine for MockEngine {
             performed: true,
             navigation_observed: false,
             dom_changed: true,
+            effect: None,
         })
     }
 }

@@ -167,6 +167,18 @@ async fn slice1_status_and_tab_lifecycle_handlers() -> Result<(), Box<dyn std::e
     let status = mcp.call_tool("browser_status", json!({})).await?;
     assert_eq!(status["isError"], false);
     assert_eq!(status["structuredContent"]["ready"], true);
+    assert_eq!(
+        status["structuredContent"]["app_version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(!status["structuredContent"]["git_sha"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+    assert!(!status["structuredContent"]["build_time"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
     assert_eq!(status["structuredContent"]["engine"]["name"], "mock");
     assert!(status["structuredContent"]["capabilities"].is_array());
 
@@ -3755,6 +3767,7 @@ async fn page_act_batch_aborts_mid_batch_on_error_and_stops_on_navigation(
                     performed: true,
                     navigation_observed: true,
                     dom_changed: true,
+                    effect: None,
                 });
             }
             self.inner.click(tab_id, element_id)
@@ -3988,5 +4001,827 @@ async fn page_act_batch_aborts_mid_batch_on_error_and_stops_on_navigation(
     server.shutdown().await;
     drop(mcp);
     actor.join().ok();
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_snapshot_honours_max_elements_20_across_mcp_and_builder(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use browser_domain::SnapshotLimits;
+
+    let (handle, _actor_join) = EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, || {
+        struct ManyElementsMock(MockEngine);
+        impl BrowserEngine for ManyElementsMock {
+            fn capabilities(&self) -> EngineCapabilities {
+                self.0.capabilities()
+            }
+            fn engine_info(&self) -> EngineInfo {
+                self.0.engine_info()
+            }
+            fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+                self.0.create_tab(initial_url)
+            }
+            fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+                self.0.close_tab(tab_id)
+            }
+            fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+                self.0.list_tabs()
+            }
+            fn navigate(
+                &mut self,
+                tab_id: TabId,
+                url: &str,
+            ) -> Result<NavigationOutcome, BrowserError> {
+                self.0.navigate(tab_id, url)
+            }
+            fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                self.0.go_back(tab_id)
+            }
+            fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                self.0.go_forward(tab_id)
+            }
+            fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                self.0.reload(tab_id)
+            }
+            fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+                self.0.focus_tab(tab_id)
+            }
+            fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+                self.0.tab_state(tab_id)
+            }
+            fn eval_bridge(
+                &mut self,
+                tab_id: TabId,
+                request: &BridgeRequest,
+            ) -> Result<BridgeResponse, BrowserError> {
+                self.0.eval_bridge(tab_id, request)
+            }
+            fn capture_snapshot(
+                &mut self,
+                tab_id: TabId,
+                _options: &SnapshotRequest,
+            ) -> Result<RawSnapshot, BrowserError> {
+                let _ = self.0.tab_state(tab_id)?;
+                let elements = (0..30)
+                    .map(|i| RawBridgeElement {
+                        bridge_id: format!("b_{i}"),
+                        role: "button".to_owned(),
+                        name: Some(format!("Btn {i}")),
+                        text: Some(format!("Btn {i}")),
+                        visible: true,
+                        enabled: true,
+                        checked: None,
+                        selected: None,
+                        sensitive: false,
+                        input_type: None,
+                        value: None,
+                        frame_id: None,
+                    })
+                    .collect();
+                Ok(RawSnapshot {
+                    url: "https://example.com/many".to_owned(),
+                    title: "Many".to_owned(),
+                    elements,
+                    truncated: false,
+                    warnings: Vec::new(),
+                })
+            }
+            fn read_page(
+                &mut self,
+                tab_id: TabId,
+                request: &ReadRequest,
+            ) -> Result<RawReadResult, BrowserError> {
+                self.0.read_page(tab_id, request)
+            }
+            fn click(
+                &mut self,
+                tab_id: TabId,
+                element_id: &str,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.click(tab_id, element_id)
+            }
+            fn hover(
+                &mut self,
+                tab_id: TabId,
+                element_id: &str,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.hover(tab_id, element_id)
+            }
+            fn drag(
+                &mut self,
+                tab_id: TabId,
+                request: &page_bridge::DragRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.drag(tab_id, request)
+            }
+            fn type_text(
+                &mut self,
+                tab_id: TabId,
+                request: &TypeRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.type_text(tab_id, request)
+            }
+            fn press_key(
+                &mut self,
+                tab_id: TabId,
+                request: &page_bridge::PressKeyRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.press_key(tab_id, request)
+            }
+            fn scroll(
+                &mut self,
+                tab_id: TabId,
+                request: &ScrollRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.scroll(tab_id, request)
+            }
+            fn select(
+                &mut self,
+                tab_id: TabId,
+                request: &SelectRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.select(tab_id, request)
+            }
+            fn wait(
+                &mut self,
+                tab_id: TabId,
+                request: &WaitRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.wait(tab_id, request)
+            }
+            fn resize_window(
+                &mut self,
+                width: u32,
+                height: u32,
+            ) -> Result<browser_engine::WindowSize, BrowserError> {
+                self.0.resize_window(width, height)
+            }
+            fn capture_screenshot(
+                &mut self,
+                tab_id: TabId,
+                options: &ScreenshotOptions,
+            ) -> Result<ScreenshotData, BrowserError> {
+                self.0.capture_screenshot(tab_id, options)
+            }
+            fn respond_dialog(
+                &mut self,
+                tab_id: TabId,
+                response: &browser_domain::DialogResponse,
+            ) -> Result<(), BrowserError> {
+                self.0.respond_dialog(tab_id, response)
+            }
+        }
+        ManyElementsMock(MockEngine::new())
+    })?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com/many" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+
+    let snap = mcp
+        .call_tool(
+            "page_snapshot",
+            json!({ "tab_id": tab_id, "max_elements": 20 }),
+        )
+        .await?;
+    assert_eq!(snap["isError"], false);
+    assert_eq!(snap["structuredContent"]["truncated"], true);
+    assert_eq!(
+        snap["structuredContent"]["elements"]
+            .as_array()
+            .map(Vec::len),
+        Some(20)
+    );
+
+    // Also verify SnapshotLimits::new(20, ...) directly.
+    let limits = SnapshotLimits::new(20, 200, 10_000)?;
+    assert_eq!(limits.max_elements, 20);
+
+    server.shutdown().await;
+    drop(mcp);
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_click_and_type_surface_effect_and_mask_password_value_after(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use page_bridge::{ActionEffect, AriaChange};
+
+    let (handle, _actor_join) = EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, || {
+        struct EffectMockEngine(MockEngine);
+        impl BrowserEngine for EffectMockEngine {
+            fn capabilities(&self) -> EngineCapabilities {
+                self.0.capabilities()
+            }
+            fn engine_info(&self) -> EngineInfo {
+                self.0.engine_info()
+            }
+            fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+                self.0.create_tab(initial_url)
+            }
+            fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+                self.0.close_tab(tab_id)
+            }
+            fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+                self.0.list_tabs()
+            }
+            fn navigate(
+                &mut self,
+                tab_id: TabId,
+                url: &str,
+            ) -> Result<NavigationOutcome, BrowserError> {
+                self.0.navigate(tab_id, url)
+            }
+            fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                self.0.go_back(tab_id)
+            }
+            fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                self.0.go_forward(tab_id)
+            }
+            fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                self.0.reload(tab_id)
+            }
+            fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+                self.0.focus_tab(tab_id)
+            }
+            fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+                self.0.tab_state(tab_id)
+            }
+            fn eval_bridge(
+                &mut self,
+                tab_id: TabId,
+                request: &BridgeRequest,
+            ) -> Result<BridgeResponse, BrowserError> {
+                self.0.eval_bridge(tab_id, request)
+            }
+            fn capture_snapshot(
+                &mut self,
+                tab_id: TabId,
+                _options: &SnapshotRequest,
+            ) -> Result<RawSnapshot, BrowserError> {
+                let _ = self.0.tab_state(tab_id)?;
+                Ok(RawSnapshot {
+                    url: "https://example.com/effect".to_owned(),
+                    title: "Effect".to_owned(),
+                    elements: vec![
+                        RawBridgeElement {
+                            bridge_id: "b_toggle".to_owned(),
+                            role: "button".to_owned(),
+                            name: Some("Open calendar".to_owned()),
+                            text: Some("Open calendar".to_owned()),
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: None,
+                            value: None,
+                            frame_id: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_text".to_owned(),
+                            role: "textbox".to_owned(),
+                            name: Some("City".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: false,
+                            input_type: Some("text".to_owned()),
+                            value: None,
+                            frame_id: None,
+                        },
+                        RawBridgeElement {
+                            bridge_id: "b_pass".to_owned(),
+                            role: "textbox".to_owned(),
+                            name: Some("Password".to_owned()),
+                            text: None,
+                            visible: true,
+                            enabled: true,
+                            checked: None,
+                            selected: None,
+                            sensitive: true,
+                            input_type: Some("password".to_owned()),
+                            value: None,
+                            frame_id: None,
+                        },
+                    ],
+                    truncated: false,
+                    warnings: Vec::new(),
+                })
+            }
+            fn read_page(
+                &mut self,
+                tab_id: TabId,
+                request: &ReadRequest,
+            ) -> Result<RawReadResult, BrowserError> {
+                self.0.read_page(tab_id, request)
+            }
+            fn click(
+                &mut self,
+                _tab_id: TabId,
+                _element_id: &str,
+            ) -> Result<ActionOutcome, BrowserError> {
+                Ok(ActionOutcome {
+                    performed: true,
+                    navigation_observed: false,
+                    dom_changed: true,
+                    effect: Some(ActionEffect {
+                        target_state_changed: true,
+                        aria_changes: vec![AriaChange {
+                            target: Some("Open calendar".to_owned()),
+                            attribute: "aria-expanded".to_owned(),
+                            before: Some("false".to_owned()),
+                            after: Some("true".to_owned()),
+                        }],
+                        value_after: None,
+                        focus_changed: true,
+                        new_popups: vec!["dialog".to_owned()],
+                    }),
+                })
+            }
+            fn hover(
+                &mut self,
+                tab_id: TabId,
+                element_id: &str,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.hover(tab_id, element_id)
+            }
+            fn drag(
+                &mut self,
+                tab_id: TabId,
+                request: &page_bridge::DragRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.drag(tab_id, request)
+            }
+            fn type_text(
+                &mut self,
+                _tab_id: TabId,
+                request: &TypeRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                let value_after = if request.element_id == "b_pass" {
+                    None
+                } else {
+                    Some(request.text.clone())
+                };
+                Ok(ActionOutcome {
+                    performed: true,
+                    navigation_observed: false,
+                    dom_changed: true,
+                    effect: Some(ActionEffect {
+                        target_state_changed: true,
+                        aria_changes: Vec::new(),
+                        value_after,
+                        focus_changed: true,
+                        new_popups: Vec::new(),
+                    }),
+                })
+            }
+            fn press_key(
+                &mut self,
+                tab_id: TabId,
+                request: &page_bridge::PressKeyRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.press_key(tab_id, request)
+            }
+            fn scroll(
+                &mut self,
+                tab_id: TabId,
+                request: &ScrollRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.scroll(tab_id, request)
+            }
+            fn select(
+                &mut self,
+                tab_id: TabId,
+                request: &SelectRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.select(tab_id, request)
+            }
+            fn wait(
+                &mut self,
+                tab_id: TabId,
+                request: &WaitRequest,
+            ) -> Result<ActionOutcome, BrowserError> {
+                self.0.wait(tab_id, request)
+            }
+            fn resize_window(
+                &mut self,
+                width: u32,
+                height: u32,
+            ) -> Result<browser_engine::WindowSize, BrowserError> {
+                self.0.resize_window(width, height)
+            }
+            fn capture_screenshot(
+                &mut self,
+                tab_id: TabId,
+                options: &ScreenshotOptions,
+            ) -> Result<ScreenshotData, BrowserError> {
+                self.0.capture_screenshot(tab_id, options)
+            }
+            fn respond_dialog(
+                &mut self,
+                tab_id: TabId,
+                response: &browser_domain::DialogResponse,
+            ) -> Result<(), BrowserError> {
+                self.0.respond_dialog(tab_id, response)
+            }
+        }
+        EffectMockEngine(MockEngine::new())
+    })?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com/effect" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing rev")?;
+    let els = snap["structuredContent"]["elements"]
+        .as_array()
+        .ok_or("missing els")?;
+    let toggle_el = els[0]["element_id"].as_str().ok_or("toggle")?.to_owned();
+    let city_el = els[1]["element_id"].as_str().ok_or("city")?.to_owned();
+    let pass_el = els[2]["element_id"].as_str().ok_or("pass")?.to_owned();
+
+    let clicked = mcp
+        .call_tool(
+            "page_click",
+            json!({ "tab_id": tab_id, "element_id": toggle_el, "expected_revision": rev }),
+        )
+        .await?;
+    assert_eq!(clicked["isError"], false);
+    assert_eq!(
+        clicked["structuredContent"]["effect"]["target_state_changed"],
+        true
+    );
+    assert_eq!(
+        clicked["structuredContent"]["effect"]["aria_changes"][0]["attribute"],
+        "aria-expanded"
+    );
+    assert_eq!(
+        clicked["structuredContent"]["effect"]["new_popups"],
+        json!(["dialog"])
+    );
+
+    let typed_city = mcp
+        .call_tool(
+            "page_type",
+            json!({
+                "tab_id": tab_id,
+                "element_id": city_el,
+                "text": "Amsterdam",
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(typed_city["isError"], false);
+    assert_eq!(
+        typed_city["structuredContent"]["effect"]["value_after"],
+        "Amsterdam"
+    );
+
+    let typed_pass = mcp
+        .call_tool(
+            "page_type",
+            json!({
+                "tab_id": tab_id,
+                "element_id": pass_el,
+                "text": "secret-pass",
+                "expected_revision": rev
+            }),
+        )
+        .await?;
+    assert_eq!(typed_pass["isError"], false);
+    assert!(
+        typed_pass["structuredContent"]["effect"]["value_after"].is_null(),
+        "password value_after must be masked/null"
+    );
+
+    server.shutdown().await;
+    drop(mcp);
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_act_batch_forwards_per_step_effect_and_handles_stop_on_no_effect(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::{Arc, Mutex};
+
+    use page_bridge::ActionEffect;
+
+    let actions_log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let actions_clone = Arc::clone(&actions_log);
+    let (handle, _actor_join) =
+        EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, move || {
+            struct NoEffectBatchMock {
+                inner: MockEngine,
+                actions_log: Arc<Mutex<Vec<String>>>,
+            }
+            impl BrowserEngine for NoEffectBatchMock {
+                fn capabilities(&self) -> EngineCapabilities {
+                    self.inner.capabilities()
+                }
+                fn engine_info(&self) -> EngineInfo {
+                    self.inner.engine_info()
+                }
+                fn create_tab(
+                    &mut self,
+                    initial_url: Option<&str>,
+                ) -> Result<TabState, BrowserError> {
+                    self.inner.create_tab(initial_url)
+                }
+                fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+                    self.inner.close_tab(tab_id)
+                }
+                fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+                    self.inner.list_tabs()
+                }
+                fn navigate(
+                    &mut self,
+                    tab_id: TabId,
+                    url: &str,
+                ) -> Result<NavigationOutcome, BrowserError> {
+                    self.inner.navigate(tab_id, url)
+                }
+                fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                    self.inner.go_back(tab_id)
+                }
+                fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                    self.inner.go_forward(tab_id)
+                }
+                fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+                    self.inner.reload(tab_id)
+                }
+                fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+                    self.inner.focus_tab(tab_id)
+                }
+                fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+                    self.inner.tab_state(tab_id)
+                }
+                fn eval_bridge(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &BridgeRequest,
+                ) -> Result<BridgeResponse, BrowserError> {
+                    self.inner.eval_bridge(tab_id, request)
+                }
+                fn capture_snapshot(
+                    &mut self,
+                    tab_id: TabId,
+                    _options: &SnapshotRequest,
+                ) -> Result<RawSnapshot, BrowserError> {
+                    let _ = self.inner.tab_state(tab_id)?;
+                    Ok(RawSnapshot {
+                        url: "https://example.com/batch".to_owned(),
+                        title: "Batch".to_owned(),
+                        elements: vec![
+                            RawBridgeElement {
+                                bridge_id: "b_effect".to_owned(),
+                                role: "button".to_owned(),
+                                name: Some("Effect".to_owned()),
+                                text: Some("Effect".to_owned()),
+                                visible: true,
+                                enabled: true,
+                                checked: None,
+                                selected: None,
+                                sensitive: false,
+                                input_type: None,
+                                value: None,
+                                frame_id: None,
+                            },
+                            RawBridgeElement {
+                                bridge_id: "b_noop".to_owned(),
+                                role: "button".to_owned(),
+                                name: Some("Noop".to_owned()),
+                                text: Some("Noop".to_owned()),
+                                visible: true,
+                                enabled: true,
+                                checked: None,
+                                selected: None,
+                                sensitive: false,
+                                input_type: None,
+                                value: None,
+                                frame_id: None,
+                            },
+                        ],
+                        truncated: false,
+                        warnings: Vec::new(),
+                    })
+                }
+                fn read_page(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &ReadRequest,
+                ) -> Result<RawReadResult, BrowserError> {
+                    self.inner.read_page(tab_id, request)
+                }
+                fn click(
+                    &mut self,
+                    _tab_id: TabId,
+                    element_id: &str,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    if let Ok(mut log) = self.actions_log.lock() {
+                        log.push(format!("click:{element_id}"));
+                    }
+                    let has_effect = element_id == "b_effect";
+                    Ok(ActionOutcome {
+                        performed: true,
+                        navigation_observed: false,
+                        dom_changed: has_effect,
+                        effect: Some(ActionEffect {
+                            target_state_changed: has_effect,
+                            aria_changes: Vec::new(),
+                            value_after: None,
+                            focus_changed: false,
+                            new_popups: Vec::new(),
+                        }),
+                    })
+                }
+                fn hover(
+                    &mut self,
+                    tab_id: TabId,
+                    element_id: &str,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    self.inner.hover(tab_id, element_id)
+                }
+                fn drag(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &page_bridge::DragRequest,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    self.inner.drag(tab_id, request)
+                }
+                fn type_text(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &TypeRequest,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    self.inner.type_text(tab_id, request)
+                }
+                fn press_key(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &page_bridge::PressKeyRequest,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    self.inner.press_key(tab_id, request)
+                }
+                fn scroll(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &ScrollRequest,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    self.inner.scroll(tab_id, request)
+                }
+                fn select(
+                    &mut self,
+                    tab_id: TabId,
+                    request: &SelectRequest,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    self.inner.select(tab_id, request)
+                }
+                fn wait(
+                    &mut self,
+                    _tab_id: TabId,
+                    _request: &WaitRequest,
+                ) -> Result<ActionOutcome, BrowserError> {
+                    Ok(ActionOutcome {
+                        performed: true,
+                        navigation_observed: false,
+                        dom_changed: false,
+                        effect: None,
+                    })
+                }
+                fn resize_window(
+                    &mut self,
+                    width: u32,
+                    height: u32,
+                ) -> Result<browser_engine::WindowSize, BrowserError> {
+                    self.inner.resize_window(width, height)
+                }
+                fn capture_screenshot(
+                    &mut self,
+                    tab_id: TabId,
+                    options: &ScreenshotOptions,
+                ) -> Result<ScreenshotData, BrowserError> {
+                    self.inner.capture_screenshot(tab_id, options)
+                }
+                fn respond_dialog(
+                    &mut self,
+                    tab_id: TabId,
+                    response: &browser_domain::DialogResponse,
+                ) -> Result<(), BrowserError> {
+                    self.inner.respond_dialog(tab_id, response)
+                }
+            }
+            NoEffectBatchMock {
+                inner: MockEngine::new(),
+                actions_log: actions_clone,
+            }
+        })?;
+    let server =
+        McpServerHandle::bind_with_browser(McpServerConfig::new(TEST_TOKEN), handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://example.com/batch" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing rev")?;
+    let els = snap["structuredContent"]["elements"]
+        .as_array()
+        .ok_or("missing els")?;
+    let effect_el = els[0]["element_id"].as_str().ok_or("effect")?.to_owned();
+    let noop_el = els[1]["element_id"].as_str().ok_or("noop")?.to_owned();
+
+    // stop_on_no_effect: false runs all steps even when a step has no effect.
+    let batch_explicit_false = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev,
+                "stop_on_no_effect": false,
+                "steps": [
+                    { "action": "click", "element_id": effect_el },
+                    { "action": "click", "element_id": noop_el }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(batch_explicit_false["isError"], false);
+    assert_eq!(
+        batch_explicit_false["structuredContent"]["completed_steps"],
+        2
+    );
+    assert_eq!(
+        batch_explicit_false["structuredContent"]["stopped_reason"],
+        serde_json::Value::Null
+    );
+
+    // stop_on_no_effect: true continues when step has effect, stops when step has no effect.
+    if let Ok(mut guard) = actions_log.lock() {
+        guard.clear();
+    }
+    let batch_stop = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev,
+                "stop_on_no_effect": true,
+                "steps": [
+                    { "action": "click", "element_id": effect_el },
+                    { "action": "wait", "condition": "dom_ready", "timeout_ms": 500 },
+                    { "action": "click", "element_id": noop_el },
+                    { "action": "scroll", "direction": "down", "amount": 100 }
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(batch_stop["isError"], false);
+    let stop_body = &batch_stop["structuredContent"];
+    assert_eq!(stop_body["completed_steps"], 3);
+    assert_eq!(stop_body["total_steps"], 4);
+    assert_eq!(stop_body["stopped_reason"], "no_effect");
+    let stop_steps = stop_body["step_results"].as_array().ok_or("stop_steps")?;
+    assert_eq!(stop_steps.len(), 3);
+    assert_eq!(stop_steps[0]["effect"]["target_state_changed"], true);
+    assert!(stop_steps[1].get("effect").is_none());
+    assert_eq!(stop_steps[2]["effect"]["target_state_changed"], false);
+    assert_eq!(
+        *actions_log.lock().map_err(|_| "poisoned")?,
+        vec!["click:b_effect".to_owned(), "click:b_noop".to_owned()]
+    );
+
+    server.shutdown().await;
+    drop(mcp);
     Ok(())
 }

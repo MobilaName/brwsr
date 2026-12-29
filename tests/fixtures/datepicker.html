@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Datepicker &amp; Combobox Fixture</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 24px; }
+      .search-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .listbox { border: 1px solid #ccc; list-style: none; padding: 4px; margin: 4px 0; max-width: 240px; }
+      .listbox[hidden] { display: none; }
+      .dialog { border: 1px solid #888; padding: 12px; margin-top: 12px; max-width: 360px; }
+      .dialog[hidden] { display: none; }
+      table.calendar { border-collapse: collapse; width: 300px; table-layout: fixed; }
+      table.calendar td { padding: 0; height: 28px; text-align: center; }
+      table.calendar td > button { display: block; box-sizing: border-box; width: 100%; height: 28px; margin: 0; padding: 0; border: 0; }
+      table.calendar button[aria-selected="true"] { background: #0057b8; color: #fff; font-weight: bold; }
+    </style>
+  </head>
+  <body>
+    <h1>Stay Search</h1>
+    <form id="search-form" onsubmit="return false;">
+      <div class="search-bar">
+        <label for="dest-input">Destination</label>
+        <input
+          id="dest-input"
+          type="text"
+          role="combobox"
+          aria-label="Destination"
+          aria-expanded="false"
+          aria-controls="dest-listbox"
+          autocomplete="off"
+        />
+        <button id="dates-btn" type="button" aria-expanded="true" aria-controls="datepicker-dialog">
+          Select dates
+        </button>
+        <button id="clear-btn" type="button" title="Clear search">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <title>Clear</title>
+            <path d="M2 2 L12 12 M12 2 L2 12" stroke="currentColor" stroke-width="2" />
+          </svg>
+        </button>
+        <button id="svg-icon-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 14 14">
+            <title>Next month</title>
+            <path d="M4 2 L10 7 L4 12" stroke="currentColor" stroke-width="2" fill="none" />
+          </svg>
+        </button>
+        <button id="noop-btn" type="button">No-op filter</button>
+        <button id="search-btn" type="button">Search</button>
+      </div>
+
+      <div id="dest-listbox" class="listbox" role="listbox" aria-label="Destination suggestions">
+        <div role="option" data-value="Amsterdam" aria-selected="false" tabindex="-1">Amsterdam</div>
+        <div role="option" data-value="London" aria-selected="false" tabindex="-1">London</div>
+        <div role="option" data-value="Paris" aria-selected="false" tabindex="-1">Paris</div>
+      </div>
+    </form>
+
+    <p id="selected-dates">Selected: none</p>
+    <p id="search-summary">No search submitted</p>
+
+    <div id="datepicker-dialog" class="dialog" role="dialog" aria-label="Choose dates">
+      <div role="tabpanel" aria-label="January 2026">
+        <!-- Deeply nested wrapper (>16 levels from body) to reproduce F1 -->
+        <div class="dp-l1"><div class="dp-l2"><div class="dp-l3"><div class="dp-l4">
+        <div class="dp-l5"><div class="dp-l6"><div class="dp-l7"><div class="dp-l8">
+        <div class="dp-l9"><div class="dp-l10"><div class="dp-l11"><div class="dp-l12">
+        <div class="dp-l13"><div class="dp-l14"><div class="dp-l15"><div class="dp-l16">
+        <div class="dp-l17"><div class="dp-l18">
+          <table id="calendar-grid" class="calendar" role="grid" aria-label="January 2026">
+            <thead>
+              <tr role="row">
+                <th role="columnheader">Thu</th>
+                <th role="columnheader">Fri</th>
+                <th role="columnheader">Sat</th>
+                <th role="columnheader">Sun</th>
+                <th role="columnheader">Mon</th>
+              </tr>
+            </thead>
+            <tbody id="calendar-body"></tbody>
+          </table>
+        </div></div></div></div>
+        </div></div></div></div>
+        </div></div></div></div>
+        </div></div></div></div>
+        </div></div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var DAYS = [
+          { day: 15, label: 'January 15, 2026' },
+          { day: 16, label: 'January 16, 2026' },
+          { day: 17, label: 'January 17, 2026' },
+          { day: 18, label: 'January 18, 2026' },
+          { day: 19, label: 'January 19, 2026' }
+        ];
+        var selectedDays = [];
+        var calendarBody = document.getElementById('calendar-body');
+        var selectedDatesEl = document.getElementById('selected-dates');
+        var destInput = document.getElementById('dest-input');
+        var destListbox = document.getElementById('dest-listbox');
+        var searchSummary = document.getElementById('search-summary');
+
+        function renderCalendar() {
+          // Re-render row & cells on selection to reproduce F2/F3 DOM replacement
+          calendarBody.innerHTML = '';
+          var row = document.createElement('tr');
+          row.setAttribute('role', 'row');
+          for (var i = 0; i < DAYS.length; i += 1) {
+            var info = DAYS[i];
+            var isSelected = selectedDays.indexOf(info.day) !== -1;
+            var td = document.createElement('td');
+            td.setAttribute('role', 'cell');
+            td.setAttribute('tabindex', '0');
+            td.setAttribute('aria-label', info.label);
+
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'gridcell');
+            btn.setAttribute('aria-label', info.label);
+            btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+            btn.textContent = String(info.day);
+            btn.addEventListener('click', (function (d) {
+              return function () {
+                if (selectedDays.length >= 2) {
+                  selectedDays = [d];
+                } else if (selectedDays.indexOf(d) === -1) {
+                  selectedDays.push(d);
+                }
+                selectedDatesEl.textContent = 'Selected: ' + selectedDays.join(' -> ');
+                renderCalendar();
+              };
+            })(info.day));
+
+            td.appendChild(btn);
+            row.appendChild(td);
+          }
+          calendarBody.appendChild(row);
+        }
+
+        destListbox.addEventListener('click', function (ev) {
+          var opt = ev.target && ev.target.closest ? ev.target.closest('[role="option"]') : null;
+          if (!opt) return;
+          var opts = destListbox.querySelectorAll('[role="option"]');
+          for (var i = 0; i < opts.length; i += 1) {
+            opts[i].setAttribute('aria-selected', opts[i] === opt ? 'true' : 'false');
+          }
+          destInput.value = opt.getAttribute('data-value') || opt.textContent;
+        });
+
+        document.getElementById('search-btn').addEventListener('click', function () {
+          searchSummary.textContent =
+            'Search: ' + (destInput.value || 'anywhere') + ' | ' + selectedDatesEl.textContent;
+        });
+
+        document.getElementById('clear-btn').addEventListener('click', function () {
+          destInput.value = '';
+          selectedDays = [];
+          selectedDatesEl.textContent = 'Selected: none';
+          renderCalendar();
+        });
+
+        renderCalendar();
+      })();
+    </script>
+  </body>
+</html>

@@ -22,6 +22,7 @@ fn snapshot_request_round_trips_with_protocol_version() -> Result<(), BridgeErro
             max_depth: 16,
             root_element_id: None,
             viewport_only: false,
+            focus: None,
         }),
     };
     let msg = BridgeMessage::request(req);
@@ -43,6 +44,7 @@ fn snapshot_request_supports_scoping_viewport_only_backwards_compat_and_validati
         max_depth: 12,
         root_element_id: Some("b_42".to_string()),
         viewport_only: true,
+        focus: None,
     };
     scoped
         .validate()
@@ -79,6 +81,7 @@ fn snapshot_request_supports_scoping_viewport_only_backwards_compat_and_validati
         max_depth: 8,
         root_element_id: Some("   ".to_string()),
         viewport_only: false,
+        focus: None,
     };
     assert!(matches!(
         empty_root.validate(),
@@ -205,6 +208,7 @@ fn responses_and_events_round_trip() -> Result<(), BridgeError> {
             performed: true,
             navigation_observed: false,
             dom_changed: true,
+            effect: None,
         }),
     });
 
@@ -788,5 +792,68 @@ fn upload_file_request_round_trips_redacts_content_and_validates() -> Result<(),
         Err(ref err) if err.error_code() == "INVALID_ARGUMENT"
     ));
 
+    Ok(())
+}
+
+#[test]
+fn action_effect_redacts_debug_and_clamps_bounds() -> Result<(), BridgeError> {
+    use page_bridge::{
+        ActionEffect, AriaChange, MAX_EFFECT_ARIA_CHANGES, MAX_EFFECT_NEW_POPUPS,
+        MAX_EFFECT_TEXT_LEN,
+    };
+
+    let mut aria_changes = Vec::new();
+    for i in 0..25 {
+        aria_changes.push(AriaChange {
+            target: Some(format!("target-{i}")),
+            attribute: "aria-selected".to_string(),
+            before: Some("false".to_string()),
+            after: Some("true".to_string()),
+        });
+    }
+    let new_popups: Vec<String> = (0..15).map(|i| format!("dialog: Popup {i}")).collect();
+    let long_value = "x".repeat(400);
+
+    let msg = BridgeMessage::response(BridgeResponse {
+        request_id: "req_eff".to_string(),
+        revision: DocumentRevision::first(),
+        result: BridgeResult::Action(ActionOutcome {
+            performed: true,
+            navigation_observed: false,
+            dom_changed: true,
+            effect: Some(ActionEffect {
+                target_state_changed: true,
+                aria_changes,
+                value_after: Some(long_value.clone()),
+                focus_changed: true,
+                new_popups,
+            }),
+        }),
+    });
+
+    let debug_str = format!("{msg:?}");
+    assert!(!debug_str.contains(&long_value));
+    assert!(debug_str.contains("<redacted>"));
+
+    let json = msg.to_json()?;
+    let decoded = BridgeMessage::from_json(&json)?;
+    let BridgePayload::Response(BridgeResponse {
+        result: BridgeResult::Action(outcome),
+        ..
+    }) = decoded.payload
+    else {
+        return Err(BridgeError::InvalidMessage(serde::de::Error::custom(
+            "expected action response",
+        )));
+    };
+    let effect = outcome
+        .effect
+        .ok_or_else(|| BridgeError::InvalidMessage(serde::de::Error::custom("expected effect")))?;
+    assert_eq!(effect.aria_changes.len(), MAX_EFFECT_ARIA_CHANGES);
+    assert_eq!(effect.new_popups.len(), MAX_EFFECT_NEW_POPUPS);
+    assert_eq!(
+        effect.value_after.as_deref().map(str::len),
+        Some(MAX_EFFECT_TEXT_LEN)
+    );
     Ok(())
 }

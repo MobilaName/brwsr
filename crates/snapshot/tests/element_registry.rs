@@ -167,3 +167,54 @@ fn register_in_frame_tracks_frame_id_and_invalidate_frame_only_stales_target_fra
         Err(BrowserError::StaleElement { tab_id, element_id }) if tab_id == tab_1 && element_id == frame1_el
     ));
 }
+
+#[test]
+fn advance_revision_preserves_active_elements_across_non_navigation_bump() {
+    let mut registry = ElementRegistry::new();
+    let mut rng = DeterministicRandom::new(7);
+    let tab_1 = tab(1);
+    let rev_1 = DocumentRevision::first();
+    let rev_2 = rev_1.next();
+
+    let el_1 = registry
+        .register(tab_1, rev_1, "b_1", &mut rng)
+        .expect("register rev 1");
+
+    registry.advance_revision(tab_1, rev_2);
+
+    assert_eq!(registry.current_revision(tab_1), Some(rev_2));
+    assert_eq!(registry.active_count(tab_1), 1);
+
+    // Stale expected_revision (rev_1) is still rejected with StaleElement.
+    assert!(matches!(
+        registry.resolve(tab_1, el_1, rev_1),
+        Err(BrowserError::StaleElement { tab_id, element_id }) if tab_id == tab_1 && element_id == el_1
+    ));
+
+    // Active element survives the non-navigation bump and can be preserved across snapshot.
+    assert_eq!(
+        registry
+            .resolve(tab_1, el_1, rev_2)
+            .expect("active element survives advance_revision"),
+        "b_1"
+    );
+
+    registry
+        .begin_snapshot(tab_1, rev_2)
+        .expect("begin_snapshot");
+    let preserved = registry
+        .take_preserved_id(tab_1, "b_1")
+        .expect("b_1 preserved");
+    assert_eq!(preserved, el_1);
+    registry
+        .reregister_preserved(tab_1, rev_2, preserved, "b_1", None::<String>)
+        .expect("reregister_preserved");
+    registry.finish_snapshot(tab_1);
+
+    assert_eq!(
+        registry
+            .resolve(tab_1, el_1, rev_2)
+            .expect("preserved element resolves at rev_2"),
+        "b_1"
+    );
+}

@@ -114,6 +114,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "focus": {
+          "description": "Optional focus mode; \"popup\" restricts traversal to the topmost open dialog/popup subtree.",
+          "enum": [
+            "popup"
+          ],
+          "type": "string"
+        },
         "include_non_interactive": {
           "default": false,
           "description": "Include non-interactive elements in the snapshot.",
@@ -144,6 +151,51 @@
         "viewport_only": {
           "default": false,
           "description": "Include only elements intersecting the viewport bounding box.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "page_find",
+    "description": "Find matching non-sensitive page elements by query, role, or text without returning a full snapshot.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 20,
+          "description": "Maximum number of matching elements to return (1..=50, default 20).",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Case-insensitive substring to match against element name, text, or role.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "description": "Exact case-insensitive accessibility role filter (e.g. button, link, textbox).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tab_id": {
+          "description": "Opaque identifier of the target tab.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "description": "Case-insensitive substring to match against element text or accessible name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "visible_only": {
+          "default": false,
+          "description": "When true, exclude elements that are not currently visible.",
           "type": "boolean"
         }
       },
@@ -679,6 +731,11 @@
         "stop_on_navigation": {
           "default": true,
           "description": "Abort remaining steps if a step triggers navigation or changes the document revision.",
+          "type": "boolean"
+        },
+        "stop_on_no_effect": {
+          "default": false,
+          "description": "Abort remaining steps if an action step produces no observable effect.",
           "type": "boolean"
         },
         "tab_id": {

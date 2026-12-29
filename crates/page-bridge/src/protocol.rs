@@ -106,7 +106,17 @@ impl BridgeMessage {
 
     /// Deserializes and validates a bridge message from JSON.
     pub fn from_json(json: &str) -> Result<Self, BridgeError> {
-        serde_json::from_str(json).map_err(BridgeError::InvalidMessage)
+        let mut msg: Self = serde_json::from_str(json).map_err(BridgeError::InvalidMessage)?;
+        if let BridgePayload::Response(BridgeResponse {
+            result: BridgeResult::Action(ref mut outcome),
+            ..
+        }) = msg.payload
+        {
+            if let Some(ref mut effect) = outcome.effect {
+                effect.clamp_bounds();
+            }
+        }
+        Ok(msg)
     }
 }
 
@@ -164,6 +174,14 @@ pub enum BridgeOp {
     ScreenshotMetrics(ScreenshotMetricsRequest),
 }
 
+/// Focus scoping mode for a `page_snapshot` request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotFocus {
+    /// Restrict traversal to the topmost open dialog/popup subtree.
+    Popup,
+}
+
 /// Parameters controlling how the bridge collects a snapshot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -182,6 +200,9 @@ pub struct SnapshotRequest {
     /// Whether to include only elements intersecting the viewport bounding box.
     #[serde(default)]
     pub viewport_only: bool,
+    /// Optional focus mode (`"popup"` restricts traversal to the topmost open popup).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<SnapshotFocus>,
 }
 
 impl SnapshotRequest {
@@ -191,6 +212,11 @@ impl SnapshotRequest {
             if root_id.trim().is_empty() {
                 return Err(browser_domain::BrowserError::InvalidArgument {
                     message: "root_element_id must not be empty".to_owned(),
+                });
+            }
+            if self.focus.is_some() {
+                return Err(browser_domain::BrowserError::InvalidArgument {
+                    message: "root_element_id and focus cannot be combined".to_owned(),
                 });
             }
         }
@@ -842,8 +868,100 @@ impl fmt::Debug for RawBridgeElement {
     }
 }
 
+/// Maximum number of ARIA changes included in an [`ActionEffect`].
+pub const MAX_EFFECT_ARIA_CHANGES: usize = 16;
+
+/// Maximum number of newly opened popups included in an [`ActionEffect`].
+pub const MAX_EFFECT_NEW_POPUPS: usize = 8;
+
+/// Maximum byte/char length for string fields inside [`ActionEffect`].
+pub const MAX_EFFECT_TEXT_LEN: usize = 256;
+
+fn truncate_chars(s: &mut String, max_chars: usize) {
+    if let Some((idx, _)) = s.char_indices().nth(max_chars) {
+        s.truncate(idx);
+    }
+}
+
+/// Single ARIA attribute change observed during an interaction.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AriaChange {
+    /// Element role or accessible label, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// ARIA attribute name (e.g. `aria-selected`, `aria-expanded`).
+    pub attribute: String,
+    /// Attribute value before the action, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Attribute value after the action, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+/// Bounded post-action effect summary reported by the page bridge.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionEffect {
+    /// Whether the target element's state (selected, checked, expanded, value, or attachment) changed.
+    pub target_state_changed: bool,
+    /// Bounded list of ARIA state attribute changes observed during the action.
+    #[serde(default)]
+    pub aria_changes: Vec<AriaChange>,
+    /// Target element value after the action; always `None` for sensitive/password fields.
+    #[serde(default)]
+    pub value_after: Option<String>,
+    /// Whether `document.activeElement` changed.
+    pub focus_changed: bool,
+    /// Bounded list of newly visible popup/dialog/listbox labels or roles.
+    #[serde(default)]
+    pub new_popups: Vec<String>,
+}
+
+impl ActionEffect {
+    /// Enforces protocol size bounds on untrusted bridge effect payloads.
+    pub fn clamp_bounds(&mut self) {
+        self.aria_changes.truncate(MAX_EFFECT_ARIA_CHANGES);
+        for change in &mut self.aria_changes {
+            if let Some(ref mut target) = change.target {
+                truncate_chars(target, MAX_EFFECT_TEXT_LEN);
+            }
+            truncate_chars(&mut change.attribute, MAX_EFFECT_TEXT_LEN);
+            if let Some(ref mut before) = change.before {
+                truncate_chars(before, MAX_EFFECT_TEXT_LEN);
+            }
+            if let Some(ref mut after) = change.after {
+                truncate_chars(after, MAX_EFFECT_TEXT_LEN);
+            }
+        }
+        if let Some(ref mut val) = self.value_after {
+            truncate_chars(val, MAX_EFFECT_TEXT_LEN);
+        }
+        self.new_popups.truncate(MAX_EFFECT_NEW_POPUPS);
+        for popup in &mut self.new_popups {
+            truncate_chars(popup, MAX_EFFECT_TEXT_LEN);
+        }
+    }
+}
+
+impl fmt::Debug for ActionEffect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActionEffect")
+            .field("target_state_changed", &self.target_state_changed)
+            .field("aria_changes", &self.aria_changes)
+            .field(
+                "value_after",
+                &self.value_after.as_ref().map(|_| "<redacted>"),
+            )
+            .field("focus_changed", &self.focus_changed)
+            .field("new_popups", &self.new_popups)
+            .finish()
+    }
+}
+
 /// Outcome flags for interaction and wait operations.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionOutcome {
     /// Whether the requested interaction was executed.
@@ -852,6 +970,9 @@ pub struct ActionOutcome {
     pub navigation_observed: bool,
     /// Whether a material DOM mutation was observed.
     pub dom_changed: bool,
+    /// Bounded summary of observed post-action effects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<ActionEffect>,
 }
 
 /// Structured error returned by the injected bridge.
@@ -905,6 +1026,13 @@ pub enum BridgeEventKind {
     },
     /// Document finished initial DOM parsing.
     DomReady {
+        /// Current document URL.
+        url: String,
+        /// Current document title.
+        title: String,
+    },
+    /// Document and subresources finished loading (`window.load` / `readyState === 'complete'`).
+    LoadComplete {
         /// Current document URL.
         url: String,
         /// Current document title.

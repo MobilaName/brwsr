@@ -26,6 +26,8 @@ struct PageActBatchArgs {
     steps: Vec<BatchStepArgs>,
     #[serde(default = "default_true")]
     stop_on_navigation: bool,
+    #[serde(default)]
+    stop_on_no_effect: bool,
 }
 
 #[derive(Deserialize)]
@@ -381,28 +383,41 @@ pub(crate) async fn handle_page_act_batch(
 
     for (index, step) in validated_steps.into_iter().enumerate() {
         let action = step.action_name();
+        let is_wait = matches!(step, ValidatedStep::Wait(_));
         match step
             .execute(handle, credentials, tab_id, args.expected_revision)
             .await
         {
             Ok(outcome) => {
-                step_results.push(json!({
+                let no_effect = outcome_has_no_effect(&outcome);
+                let mut step_result = json!({
                     "index": index,
                     "action": action,
                     "performed": outcome.performed,
                     "navigation_observed": outcome.navigation_observed,
                     "dom_changed": outcome.dom_changed,
-                }));
+                });
+                if let (Some(effect), Some(map)) = (&outcome.effect, step_result.as_object_mut()) {
+                    map.insert("effect".to_owned(), json!(effect));
+                }
+                step_results.push(step_result);
                 let state = handle.tab_state(tab_id).await?;
                 let navigated = outcome.navigation_observed
                     || state.loading
                     || state.revision != args.expected_revision;
-                if args.stop_on_navigation && navigated {
+                let stop_reason = if args.stop_on_navigation && navigated {
+                    Some("navigation")
+                } else if args.stop_on_no_effect && !is_wait && no_effect {
+                    Some("no_effect")
+                } else {
+                    None
+                };
+                if let Some(reason) = stop_reason {
                     return Ok(CallToolResult::structured(json!({
                         "completed_steps": index + 1,
                         "total_steps": total_steps,
                         "final_revision": state.revision,
-                        "stopped_reason": "navigation",
+                        "stopped_reason": reason,
                         "step_results": step_results,
                     })));
                 }
@@ -442,4 +457,16 @@ pub(crate) async fn handle_page_act_batch(
         "stopped_reason": null,
         "step_results": step_results,
     })))
+}
+
+fn outcome_has_no_effect(outcome: &ActionOutcome) -> bool {
+    if outcome.dom_changed || outcome.navigation_observed {
+        return false;
+    }
+    outcome.effect.as_ref().is_none_or(|effect| {
+        !effect.target_state_changed
+            && !effect.focus_changed
+            && effect.aria_changes.is_empty()
+            && effect.new_popups.is_empty()
+    })
 }

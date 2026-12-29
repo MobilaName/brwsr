@@ -281,6 +281,13 @@ pub(super) fn page_act_batch_schema() -> Map<String, Value> {
                     true,
                 ),
             ),
+            (
+                "stop_on_no_effect",
+                bool_prop(
+                    "Abort remaining steps if an action step produces no observable effect.",
+                    false,
+                ),
+            ),
         ],
         &["tab_id", "expected_revision", "steps"],
     )
