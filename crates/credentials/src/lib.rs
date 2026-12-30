@@ -13,6 +13,8 @@ pub mod password;
 pub mod secret;
 pub mod service;
 pub mod totp;
+pub mod vault_crypto;
+pub mod vault_file;
 
 pub use browser_domain::EntryId;
 pub use domain::{host_matches, https_host, OriginError};
@@ -21,7 +23,9 @@ pub use kind::CredentialKind;
 pub use password::{generate_password, PasswordError};
 pub use secret::{MemoryStore, SecretKind, SecretStore, SecretValue, StoreError};
 pub use service::{
-    CredentialService, CredentialSummary, ResolveRequest, ResolvedCredential, SaveCredential,
-    UpdateCredential,
+    CredentialService, CredentialSummary, MigrationReport, ResolveRequest, ResolvedCredential,
+    SaveCredential, UpdateCredential,
 };
 pub use totp::{Totp, TotpError};
+pub use vault_crypto::{VaultCryptoError, VaultKdfParams};
+pub use vault_file::{EntrySecrets, PortableVault, VaultEntryMetadata, VaultStatus};
