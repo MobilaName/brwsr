@@ -25,7 +25,7 @@ use browser_core::{
 };
 use browser_domain::BrowserError;
 use browser_engine::BrowserEngine;
-use credentials::{CredentialService, KeyringStore, MemoryStore, SecretStore};
+use credentials::{CredentialService, MemoryStore};
 use mcp_server::{
     ConnectionManifest, ManifestError, ManifestHandle, McpServerConfig, McpServerError,
     McpServerHandle, TokenStore,
@@ -44,6 +44,8 @@ use crate::shell::{McpStatus, WhisperModelStatus};
 
 /// Default SQLite database filename inside the application-data directory.
 pub const DEFAULT_DB_FILENAME: &str = "brwsr.db";
+/// Default portable credential vault filename inside the application-data directory.
+pub const DEFAULT_VAULT_FILENAME: &str = "vault.brwsr";
 /// Default profile name created on first launch.
 pub const DEFAULT_PROFILE_NAME: &str = "Default";
 /// Default bounded timeout for graceful MCP and tab shutdown.
@@ -101,6 +103,11 @@ impl AppConfig {
     }
 }
 
+enum CredentialBackendMode {
+    Memory,
+    Portable,
+}
+
 /// Running application runtime owning persistence, active profile, browser core, and MCP server.
 pub struct AppRuntime {
     config: AppConfig,
@@ -131,7 +138,7 @@ impl AppRuntime {
             browser,
             Some(engine_thread),
             None,
-            Arc::new(MemoryStore::default()),
+            CredentialBackendMode::Memory,
         )
         .await
     }
@@ -153,7 +160,7 @@ impl AppRuntime {
             browser,
             Some(engine_thread),
             Some(transcription),
-            Arc::new(MemoryStore::default()),
+            CredentialBackendMode::Memory,
         )
         .await
     }
@@ -163,7 +170,7 @@ impl AppRuntime {
         config: AppConfig,
         browser: BrowserHandle,
     ) -> Result<Self, AppError> {
-        Self::boot_internal(config, browser, None, None, Arc::new(KeyringStore)).await
+        Self::boot_internal(config, browser, None, None, CredentialBackendMode::Portable).await
     }
 
     async fn boot_internal(
@@ -171,7 +178,7 @@ impl AppRuntime {
         browser: BrowserHandle,
         engine_thread: Option<JoinHandle<()>>,
         transcription_override: Option<TranscriptionHandle>,
-        secret_store: Arc<dyn SecretStore>,
+        credential_mode: CredentialBackendMode,
     ) -> Result<Self, AppError> {
         std::fs::create_dir_all(&config.app_data_dir)?;
 
@@ -204,8 +211,16 @@ impl AppRuntime {
             }
         };
 
-        // 2c. Initialize credential vault service (own SQLite connection + OS keychain or test store).
-        let credentials = Arc::new(CredentialService::new(Db::open(&db_path)?, secret_store));
+        // 2c. Initialize credential vault service (portable vault.brwsr in desktop mode,
+        // or in-memory store in headless tests).
+        let credentials = Arc::new(match credential_mode {
+            CredentialBackendMode::Memory => {
+                CredentialService::new(Db::open(&db_path)?, Arc::new(MemoryStore::default()))
+            }
+            CredentialBackendMode::Portable => {
+                CredentialService::open_portable(config.app_data_dir.join(DEFAULT_VAULT_FILENAME))?
+            }
+        });
 
         // 3-6. Bind MCP listener on 127.0.0.1, publish manifest, report status.
         let (mcp_server, mcp_status) = if settings.mcp_enabled {
@@ -268,6 +283,12 @@ impl AppRuntime {
     #[must_use]
     pub fn credentials(&self) -> Arc<CredentialService> {
         Arc::clone(&self.credentials)
+    }
+
+    /// Returns the path to the application SQLite database (`brwsr.db`).
+    #[must_use]
+    pub fn db_path(&self) -> PathBuf {
+        self.config.app_data_dir.join(DEFAULT_DB_FILENAME)
     }
 
     /// Returns the resolved filesystem path for the pinned Whisper model.
@@ -380,6 +401,7 @@ impl AppRuntime {
         // and remove the connection manifest.
         self.stop_mcp_server().await;
         self.mcp_status = McpStatus::Stopped;
+        self.credentials.lock();
 
         // 1b. Stop any active transcription session before closing tabs/profiles.
         if let Some(transcription) = self.transcription.take() {

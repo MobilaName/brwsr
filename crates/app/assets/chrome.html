@@ -17,210 +17,79 @@
     --err: #cf222e;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: transparent;
-  }
+  html { width: 100%; height: 100%; overflow: hidden; background: transparent; }
   body {
-    width: 100%;
-    height: 76px;
-    overflow: hidden;
+    width: 100%; height: 76px; overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-    font-size: 12px;
-    color: var(--text);
-    background: var(--bg);
-    user-select: none;
+    font-size: 12px; color: var(--text); background: var(--bg); user-select: none;
   }
-  body.start-open {
-    height: 100vh;
-    background: #111622;
-  }
-  body.creds-open {
-    height: 100vh;
-    background: rgba(28, 32, 38, 0.35);
-  }
-  .chrome {
-    display: flex;
-    flex-direction: column;
-    height: 76px;
-    border-bottom: 1px solid var(--border);
-  }
+  body.start-open { height: 100vh; background: #111622; }
+  body.creds-open { height: 100vh; background: rgba(28, 32, 38, 0.35); }
+  .chrome { display: flex; flex-direction: column; height: 76px; border-bottom: 1px solid var(--border); }
   .tab-bar {
-    display: flex;
-    align-items: center;
-    height: 34px;
-    padding: 4px 8px 0 8px;
-    gap: 4px;
-    background: var(--bg);
-    overflow-x: auto;
+    display: flex; align-items: center; height: 34px; padding: 4px 8px 0 8px;
+    gap: 4px; background: var(--bg); overflow-x: auto;
   }
   .tab {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 190px;
-    min-width: 90px;
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 6px 6px 0 0;
-    background: var(--tab-bg);
-    color: var(--muted);
-    cursor: pointer;
-    border: 1px solid transparent;
-    border-bottom: none;
+    display: flex; align-items: center; gap: 6px; max-width: 190px; min-width: 90px;
+    height: 28px; padding: 0 8px; border-radius: 6px 6px 0 0;
+    background: var(--tab-bg); color: var(--muted); cursor: pointer;
+    border: 1px solid transparent; border-bottom: none;
   }
-  .tab.active {
-    background: var(--tab-active);
-    color: var(--text);
-    border-color: var(--border);
-    font-weight: 500;
-  }
-  .tab-title {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .tab.active { background: var(--tab-active); color: var(--text); border-color: var(--border); font-weight: 500; }
+  .tab-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab-close {
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 13px;
-    line-height: 1;
-    padding: 1px 3px;
-    border-radius: 3px;
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 1px 3px; border-radius: 3px;
   }
   .tab-close:hover { background: rgba(0, 0, 0, 0.08); color: var(--text); }
   .new-tab {
-    width: 24px;
-    height: 24px;
-    border: none;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 16px;
-    cursor: pointer;
-    flex-shrink: 0;
+    width: 24px; height: 24px; border: none; border-radius: 5px;
+    background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; flex-shrink: 0;
   }
   .new-tab:hover { background: rgba(0, 0, 0, 0.08); color: var(--text); }
-  .toolbar {
-    display: flex;
-    align-items: center;
-    height: 41px;
-    padding: 0 8px;
-    gap: 6px;
-    background: var(--bar-bg);
-  }
+  .toolbar { display: flex; align-items: center; height: 41px; padding: 0 8px; gap: 6px; background: var(--bar-bg); }
   .nav-btn {
-    width: 26px;
-    height: 26px;
-    border: 1px solid transparent;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text);
-    font-size: 14px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 26px; height: 26px; border: 1px solid transparent; border-radius: 5px;
+    background: transparent; color: var(--text); font-size: 14px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
   }
   .nav-btn:hover:not(:disabled) { background: rgba(0, 0, 0, 0.06); }
   .nav-btn:disabled { opacity: 0.35; cursor: default; }
-  .address-form {
-    flex: 1;
-    display: flex;
-    align-items: center;
-  }
+  .address-form { flex: 1; display: flex; align-items: center; }
   .address-input {
-    width: 100%;
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: #ffffff;
-    color: var(--text);
-    font-size: 12px;
-    outline: none;
-    user-select: text;
+    width: 100%; height: 28px; padding: 0 10px; border: 1px solid var(--border);
+    border-radius: 6px; background: #ffffff; color: var(--text); font-size: 12px;
+    outline: none; user-select: text;
   }
   .address-input:focus { border-color: var(--accent); }
   .loading-pill {
-    display: none;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: rgba(10, 102, 194, 0.1);
-    color: var(--accent);
-    font-size: 11px;
-    font-weight: 500;
-    flex-shrink: 0;
+    display: none; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+    background: rgba(10, 102, 194, 0.1); color: var(--accent); font-size: 11px; font-weight: 500; flex-shrink: 0;
   }
   .loading-pill.active { display: inline-flex; }
-  .mcp-pill,
-  .whisper-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: #ffffff;
-    font-size: 11px;
-    color: var(--muted);
-    flex-shrink: 0;
+  .mcp-pill, .whisper-pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--border); background: #ffffff; font-size: 11px; color: var(--muted); flex-shrink: 0;
   }
-  .mcp-dot,
-  .whisper-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--muted);
-  }
-  .mcp-pill.ready .mcp-dot,
-  .whisper-pill.ready .whisper-dot { background: var(--ok); }
-  .mcp-pill.ready,
-  .whisper-pill.ready { color: var(--ok); }
+  .mcp-dot, .whisper-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .mcp-pill.ready .mcp-dot, .whisper-pill.ready .whisper-dot { background: var(--ok); }
+  .mcp-pill.ready, .whisper-pill.ready { color: var(--ok); }
   .mcp-pill.starting .mcp-dot { background: var(--warn); }
   .whisper-pill.downloading .whisper-dot { background: var(--accent); }
   .whisper-pill.downloading { color: var(--accent); }
-  .mcp-pill.error .mcp-dot,
-  .whisper-pill.error .whisper-dot { background: var(--err); }
-  .mcp-pill.error,
-  .whisper-pill.error { color: var(--err); }
+  .mcp-pill.error .mcp-dot, .whisper-pill.error .whisper-dot { background: var(--err); }
+  .mcp-pill.error, .whisper-pill.error { color: var(--err); }
   .whisper-download-btn {
-    display: none;
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: #ffffff;
-    color: var(--accent);
-    font-size: 11px;
-    font-weight: 500;
-    cursor: pointer;
-    flex-shrink: 0;
+    display: none; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px;
+    background: #ffffff; color: var(--accent); font-size: 11px; font-weight: 500; cursor: pointer; flex-shrink: 0;
   }
   .whisper-download-btn.visible { display: inline-flex; align-items: center; }
-  .whisper-download-btn:hover:not(:disabled) {
-    background: rgba(10, 102, 194, 0.08);
-    border-color: var(--accent);
-  }
+  .whisper-download-btn:hover:not(:disabled) { background: rgba(10, 102, 194, 0.08); border-color: var(--accent); }
   .whisper-download-btn:disabled { opacity: 0.45; cursor: default; }
   .creds-btn {
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: #ffffff;
-    color: var(--text);
-    font-size: 11px;
-    font-weight: 500;
-    cursor: pointer;
-    flex-shrink: 0;
+    height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px;
+    background: #ffffff; color: var(--text); font-size: 11px; font-weight: 500; cursor: pointer; flex-shrink: 0;
   }
   .creds-btn:hover { background: rgba(0, 0, 0, 0.04); border-color: var(--accent); }
   .creds-panel {
@@ -239,8 +108,26 @@
     user-select: text;
   }
   .creds-panel.open { display: flex; }
-  .creds-hdr { display: flex; align-items: center; justify-content: space-between; }
+  .creds-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .creds-hdr-left { display: flex; align-items: center; gap: 8px; }
   .creds-hdr h3 { font-size: 14px; font-weight: 600; }
+  .vault-badge {
+    padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--bar-bg); color: var(--muted);
+  }
+  .vault-badge.unlocked { color: var(--ok); border-color: var(--ok); }
+  .vault-badge.locked { color: var(--warn); border-color: var(--warn); }
+  .vault-msg { color: var(--ok); font-size: 11px; min-height: 14px; }
+  .vault-box {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bar-bg);
+  }
+  .vault-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .vault-row input[type="password"] {
+    flex: 1; min-width: 160px; height: 28px; padding: 0 8px;
+    border: 1px solid var(--border); border-radius: 5px; font-size: 12px;
+  }
+  .vault-hint { color: var(--muted); font-size: 11px; }
   .creds-err { color: var(--err); font-size: 11px; min-height: 14px; }
   .creds-list { display: flex; flex-direction: column; gap: 6px; }
   .creds-row {
@@ -448,10 +335,49 @@
   </div>
   <div class="creds-panel" id="creds-panel">
     <div class="creds-hdr">
-      <h3>Credentials Vault</h3>
-      <button class="btn-sm" id="creds-close-btn">Close</button>
+      <div class="creds-hdr-left">
+        <h3>Credentials Vault</h3>
+        <span class="vault-badge" id="vault-status-badge">Uninitialized</span>
+      </div>
+      <div class="creds-actions">
+        <button type="button" class="btn-sm" id="vault-change-pin-toggle" style="display:none;">Change PIN</button>
+        <button type="button" class="btn-sm" id="vault-lock-btn" style="display:none;">Lock</button>
+        <button class="btn-sm" id="creds-close-btn">Close</button>
+      </div>
     </div>
     <div class="creds-err" id="creds-err"></div>
+    <div class="vault-msg" id="vault-msg"></div>
+    <form class="vault-box" id="vault-init-form" style="display:none;">
+      <div class="vault-row">
+        <input type="password" id="vault-init-pin" placeholder="Create Vault PIN (8+ chars recommended, min 6)" autocomplete="new-password" required />
+        <button type="submit" class="btn-sm btn-primary">Create Vault</button>
+      </div>
+      <div class="vault-hint">Min 6 chars (8+ recommended), at least 3 of: uppercase, lowercase, digit, symbol.</div>
+    </form>
+    <form class="vault-box" id="vault-unlock-form" style="display:none;">
+      <div class="vault-row">
+        <input type="password" id="vault-unlock-pin" placeholder="Enter Vault PIN to unlock" autocomplete="current-password" required />
+        <button type="submit" class="btn-sm btn-primary">Unlock Vault</button>
+      </div>
+      <div class="vault-hint">Vault is locked. Saved domains are visible below; unlock to edit or autofill.</div>
+    </form>
+    <form class="vault-box" id="vault-change-pin-form" style="display:none;">
+      <div class="vault-row">
+        <input type="password" id="vault-old-pin" placeholder="Current PIN" autocomplete="current-password" required />
+        <input type="password" id="vault-new-pin" placeholder="New PIN (min 6 chars)" autocomplete="new-password" required />
+        <button type="submit" class="btn-sm btn-primary">Update PIN</button>
+      </div>
+      <div class="vault-hint">Min 6 chars (8+ recommended), at least 3 of: uppercase, lowercase, digit, symbol.</div>
+    </form>
+    <div class="vault-box" id="vault-legacy-box" style="display:none;">
+      <div class="vault-row">
+        <span id="vault-legacy-label">Legacy OS keychain entries found.</span>
+        <button type="button" class="btn-sm btn-primary" id="vault-migrate-btn">Migrate to Vault</button>
+        <button type="button" class="btn-sm" id="vault-clear-legacy-btn">Clear Legacy Entries</button>
+        <button type="button" class="btn-sm" id="vault-clear-confirm-btn" style="display:none;color:var(--err);border-color:var(--err);">Confirm Clear</button>
+        <button type="button" class="btn-sm" id="vault-clear-cancel-btn" style="display:none;">Cancel</button>
+      </div>
+    </div>
     <div class="creds-list" id="creds-list"></div>
     <form class="creds-form" id="creds-form">
       <input type="text" id="cred-domain" placeholder="Domain (e.g. example.com)" required />
@@ -573,6 +499,23 @@
       const credsPanel = document.getElementById("creds-panel");
       const credsCloseBtn = document.getElementById("creds-close-btn");
       const credsErr = document.getElementById("creds-err");
+      const vaultStatusBadge = document.getElementById("vault-status-badge");
+      const vaultMsg = document.getElementById("vault-msg");
+      const vaultInitForm = document.getElementById("vault-init-form");
+      const vaultInitPin = document.getElementById("vault-init-pin");
+      const vaultUnlockForm = document.getElementById("vault-unlock-form");
+      const vaultUnlockPin = document.getElementById("vault-unlock-pin");
+      const vaultLockBtn = document.getElementById("vault-lock-btn");
+      const vaultChangePinToggle = document.getElementById("vault-change-pin-toggle");
+      const vaultChangePinForm = document.getElementById("vault-change-pin-form");
+      const vaultOldPin = document.getElementById("vault-old-pin");
+      const vaultNewPin = document.getElementById("vault-new-pin");
+      const vaultLegacyBox = document.getElementById("vault-legacy-box");
+      const vaultLegacyLabel = document.getElementById("vault-legacy-label");
+      const vaultMigrateBtn = document.getElementById("vault-migrate-btn");
+      const vaultClearLegacyBtn = document.getElementById("vault-clear-legacy-btn");
+      const vaultClearConfirmBtn = document.getElementById("vault-clear-confirm-btn");
+      const vaultClearCancelBtn = document.getElementById("vault-clear-cancel-btn");
       const credsList = document.getElementById("creds-list");
       const credsForm = document.getElementById("creds-form");
       const credDomain = document.getElementById("cred-domain");
@@ -590,6 +533,8 @@
       const startTabCount = document.getElementById("start-tab-count");
       const startWhisperStatus = document.getElementById("start-whisper-status");
       let credsOpen = false;
+      let changePinOpen = false;
+      let confirmClearOpen = false;
       let editingEntryId = null;
       let lastAddressUrl = "";
       let currentMcpEndpoint = "";
@@ -634,6 +579,49 @@
         post({ type: "set_credentials_panel", open: false });
       });
       credCancelBtn.addEventListener("click", resetCredForm);
+
+      function bindPinForm(form, input, type) {
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const pin = input.value;
+          input.value = "";
+          post({ type, pin });
+        });
+      }
+      function setClearConfirm(open) {
+        confirmClearOpen = open;
+        vaultClearLegacyBtn.style.display = open ? "none" : "inline-block";
+        vaultClearConfirmBtn.style.display = open ? "inline-block" : "none";
+        vaultClearCancelBtn.style.display = open ? "inline-block" : "none";
+      }
+      bindPinForm(vaultInitForm, vaultInitPin, "initialize_vault");
+      bindPinForm(vaultUnlockForm, vaultUnlockPin, "unlock_vault");
+      vaultLockBtn.addEventListener("click", () => {
+        changePinOpen = false;
+        setClearConfirm(false);
+        resetCredForm();
+        post({ type: "lock_vault" });
+      });
+      vaultChangePinToggle.addEventListener("click", () => {
+        changePinOpen = !changePinOpen;
+        vaultChangePinForm.style.display = changePinOpen ? "flex" : "none";
+      });
+      vaultChangePinForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const oldPin = vaultOldPin.value;
+        const newPin = vaultNewPin.value;
+        vaultOldPin.value = "";
+        vaultNewPin.value = "";
+        changePinOpen = false;
+        post({ type: "change_vault_pin", old_pin: oldPin, new_pin: newPin });
+      });
+      vaultMigrateBtn.addEventListener("click", () => post({ type: "migrate_legacy_credentials" }));
+      vaultClearLegacyBtn.addEventListener("click", () => setClearConfirm(true));
+      vaultClearCancelBtn.addEventListener("click", () => setClearConfirm(false));
+      vaultClearConfirmBtn.addEventListener("click", () => {
+        setClearConfirm(false);
+        post({ type: "clear_legacy_credentials" });
+      });
 
       credsForm.addEventListener("submit", (e) => {
         e.preventDefault();
@@ -688,6 +676,7 @@
         addressInput.blur();
       });
 
+      const ctrlActions = { t: "new_tab", w: "close_active_tab", r: "reload", PageDown: "next_tab", PageUp: "previous_tab" };
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && document.activeElement === addressInput) {
           e.preventDefault();
@@ -695,52 +684,24 @@
           addressInput.blur();
           return;
         }
-        const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "");
-        if (isMac) {
-          return;
-        }
+        if (/Mac|iPhone|iPad|iPod/i.test(navigator.platform || "")) return;
         const lower = (e.key || "").toLowerCase();
         if (e.key === "F5" && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
           post({ type: "reload" });
         } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-          if (lower === "d") {
-            e.preventDefault();
-            window.__focusAddressBar();
-          } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            post({ type: "go_back" });
-          } else if (e.key === "ArrowRight") {
-            e.preventDefault();
-            post({ type: "go_forward" });
-          }
+          if (lower === "d") { e.preventDefault(); window.__focusAddressBar(); }
+          else if (e.key === "ArrowLeft") { e.preventDefault(); post({ type: "go_back" }); }
+          else if (e.key === "ArrowRight") { e.preventDefault(); post({ type: "go_forward" }); }
         } else if (e.ctrlKey && !e.altKey && !e.metaKey) {
           if (e.key === "Tab") {
             e.preventDefault();
             post({ type: e.shiftKey ? "previous_tab" : "next_tab" });
           } else if (!e.shiftKey) {
-            if (lower === "t") {
-              e.preventDefault();
-              post({ type: "new_tab" });
-            } else if (lower === "w") {
-              e.preventDefault();
-              post({ type: "close_active_tab" });
-            } else if (lower === "l") {
-              e.preventDefault();
-              window.__focusAddressBar();
-            } else if (lower === "r") {
-              e.preventDefault();
-              post({ type: "reload" });
-            } else if (e.key === "PageDown") {
-              e.preventDefault();
-              post({ type: "next_tab" });
-            } else if (e.key === "PageUp") {
-              e.preventDefault();
-              post({ type: "previous_tab" });
-            } else if (/^[1-9]$/.test(e.key)) {
-              e.preventDefault();
-              post({ type: "switch_to_tab_number", number: Number(e.key) });
-            }
+            const mapped = ctrlActions[lower] || ctrlActions[e.key];
+            if (mapped) { e.preventDefault(); post({ type: mapped }); }
+            else if (lower === "l") { e.preventDefault(); window.__focusAddressBar(); }
+            else if (/^[1-9]$/.test(e.key)) { e.preventDefault(); post({ type: "switch_to_tab_number", number: Number(e.key) }); }
           }
         }
       });
@@ -867,6 +828,22 @@
         document.body.classList.toggle("creds-open", credsOpen);
         credsPanel.classList.toggle("open", credsOpen);
         credsErr.textContent = credsOpen && state.last_error ? state.last_error : "";
+        const vaultStatus = state.vault_status || "uninitialized";
+        const isUnlocked = vaultStatus === "unlocked";
+        const legacyCount = Number(state.legacy_credential_count || 0);
+        if (!isUnlocked) { changePinOpen = false; confirmClearOpen = false; }
+        vaultStatusBadge.className = "vault-badge " + vaultStatus;
+        vaultStatusBadge.textContent = vaultStatus.charAt(0).toUpperCase() + vaultStatus.slice(1);
+        vaultMsg.textContent = credsOpen && state.vault_message ? state.vault_message : "";
+        vaultInitForm.style.display = vaultStatus === "uninitialized" ? "flex" : "none";
+        vaultUnlockForm.style.display = vaultStatus === "locked" ? "flex" : "none";
+        vaultLockBtn.style.display = isUnlocked ? "inline-block" : "none";
+        vaultChangePinToggle.style.display = isUnlocked ? "inline-block" : "none";
+        vaultChangePinForm.style.display = isUnlocked && changePinOpen ? "flex" : "none";
+        vaultLegacyBox.style.display = isUnlocked && legacyCount > 0 ? "flex" : "none";
+        vaultLegacyLabel.textContent = legacyCount + " legacy credential" + (legacyCount === 1 ? "" : "s") + " in OS keychain.";
+        setClearConfirm(confirmClearOpen);
+        credsForm.style.display = isUnlocked ? "grid" : "none";
         if (credsOpen) {
           credsList.textContent = "";
           for (const c of state.credentials || []) {
@@ -883,39 +860,40 @@
             sub.textContent = (c.username || "(no username)") + (flags ? " \u2022 " + flags : "");
             meta.appendChild(dom);
             meta.appendChild(sub);
-
-            const actions = document.createElement("div");
-            actions.className = "creds-actions";
-            const editBtn = document.createElement("button");
-            editBtn.className = "btn-sm";
-            editBtn.type = "button";
-            editBtn.textContent = "Edit";
-            editBtn.addEventListener("click", () => {
-              editingEntryId = c.entry_id;
-              credDomain.value = c.domain;
-              credDomain.disabled = true;
-              credAllowed.value = (c.allowed_domains || []).join(", ");
-              credAllowed.disabled = true;
-              credUsername.value = c.username || "";
-              credLabel.value = c.label || "";
-              credPassword.value = "";
-              credTotp.value = "";
-              credGenPw.checked = false;
-              credCancelBtn.style.display = "inline-block";
-            });
-            const delBtn = document.createElement("button");
-            delBtn.className = "btn-sm";
-            delBtn.type = "button";
-            delBtn.textContent = "Delete";
-            delBtn.addEventListener("click", () => {
-              if (editingEntryId === c.entry_id) resetCredForm();
-              post({ type: "delete_credential", entry_id: c.entry_id });
-            });
-            actions.appendChild(editBtn);
-            actions.appendChild(delBtn);
-
             row.appendChild(meta);
-            row.appendChild(actions);
+
+            if (isUnlocked) {
+              const actions = document.createElement("div");
+              actions.className = "creds-actions";
+              const editBtn = document.createElement("button");
+              editBtn.className = "btn-sm";
+              editBtn.type = "button";
+              editBtn.textContent = "Edit";
+              editBtn.addEventListener("click", () => {
+                editingEntryId = c.entry_id;
+                credDomain.value = c.domain;
+                credDomain.disabled = true;
+                credAllowed.value = (c.allowed_domains || []).join(", ");
+                credAllowed.disabled = true;
+                credUsername.value = c.username || "";
+                credLabel.value = c.label || "";
+                credPassword.value = "";
+                credTotp.value = "";
+                credGenPw.checked = false;
+                credCancelBtn.style.display = "inline-block";
+              });
+              const delBtn = document.createElement("button");
+              delBtn.className = "btn-sm";
+              delBtn.type = "button";
+              delBtn.textContent = "Delete";
+              delBtn.addEventListener("click", () => {
+                if (editingEntryId === c.entry_id) resetCredForm();
+                post({ type: "delete_credential", entry_id: c.entry_id });
+              });
+              actions.appendChild(editBtn);
+              actions.appendChild(delBtn);
+              row.appendChild(actions);
+            }
             credsList.appendChild(row);
           }
         }

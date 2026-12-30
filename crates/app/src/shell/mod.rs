@@ -5,14 +5,16 @@
 //! touches `wry::WebView` or `browser-engine-wry` directly.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use browser_core::{BrowserEvent, BrowserHandle};
 use browser_domain::{BrowserError, EntryId, TabId};
 use browser_engine::TabState;
 use credentials::{
-    CredentialService, CredentialSummary, SaveCredential, SecretValue, UpdateCredential,
+    CredentialService, CredentialSummary, SaveCredential, SecretStore, SecretValue,
+    UpdateCredential, VaultStatus,
 };
+use persistence::Db;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -175,6 +177,29 @@ pub enum ShellAction {
         /// Entry to delete.
         entry_id: EntryId,
     },
+    /// Initialize a new portable credential vault with a user-chosen PIN (UI-only).
+    InitializeVault {
+        /// User-chosen vault PIN (redacted in `Debug`).
+        pin: String,
+    },
+    /// Unlock the portable credential vault for the current session (UI-only).
+    UnlockVault {
+        /// User-entered vault PIN (redacted in `Debug`).
+        pin: String,
+    },
+    /// Lock the portable credential vault and zeroize in-memory secrets (UI-only).
+    LockVault,
+    /// Change the portable credential vault PIN (UI-only).
+    ChangeVaultPin {
+        /// Current vault PIN (redacted in `Debug`).
+        old_pin: String,
+        /// New vault PIN (redacted in `Debug`).
+        new_pin: String,
+    },
+    /// Migrate legacy SQLite + OS-keychain credentials into the unlocked portable vault (UI-only).
+    MigrateLegacyCredentials,
+    /// Delete migrated legacy SQLite + OS-keychain credentials (UI-only).
+    ClearLegacyCredentials,
 }
 
 impl fmt::Debug for ShellAction {
@@ -241,6 +266,22 @@ impl fmt::Debug for ShellAction {
                 .debug_struct("DeleteCredential")
                 .field("entry_id", entry_id)
                 .finish(),
+            Self::InitializeVault { .. } => f
+                .debug_struct("InitializeVault")
+                .field("pin", &"<redacted>")
+                .finish(),
+            Self::UnlockVault { .. } => f
+                .debug_struct("UnlockVault")
+                .field("pin", &"<redacted>")
+                .finish(),
+            Self::LockVault => f.write_str("LockVault"),
+            Self::ChangeVaultPin { .. } => f
+                .debug_struct("ChangeVaultPin")
+                .field("old_pin", &"<redacted>")
+                .field("new_pin", &"<redacted>")
+                .finish(),
+            Self::MigrateLegacyCredentials => f.write_str("MigrateLegacyCredentials"),
+            Self::ClearLegacyCredentials => f.write_str("ClearLegacyCredentials"),
         }
     }
 }
@@ -266,6 +307,9 @@ impl ShellAction {
                 | Self::GoForward
                 | Self::Reload
                 | Self::DownloadWhisperModel
+                | Self::LockVault
+                | Self::MigrateLegacyCredentials
+                | Self::ClearLegacyCredentials
         ) && value.as_object().is_some_and(|obj| obj.len() != 1)
         {
             return Err(ShellError::InvalidAction {
@@ -301,6 +345,12 @@ pub struct ShellState {
     pub credentials: Vec<CredentialSummary>,
     /// Whether the credentials manager panel is currently open.
     pub credentials_open: bool,
+    /// Current lock status of the portable credential vault.
+    pub vault_status: VaultStatus,
+    /// Number of legacy SQLite + OS-keychain credentials eligible for migration.
+    pub legacy_credential_count: usize,
+    /// Human-readable vault status or migration message for the UI, if any.
+    pub vault_message: Option<String>,
     /// Last non-fatal error message to surface in the UI, if any.
     pub last_error: Option<String>,
 }
@@ -320,6 +370,9 @@ impl ShellState {
             whisper_status: WhisperModelStatus::Missing,
             credentials: Vec::new(),
             credentials_open: false,
+            vault_status: VaultStatus::Uninitialized,
+            legacy_credential_count: 0,
+            vault_message: None,
             last_error: None,
         }
     }
@@ -336,6 +389,7 @@ impl ShellState {
 pub struct ShellController {
     handle: BrowserHandle,
     credentials: Option<Arc<CredentialService>>,
+    legacy: Option<(Mutex<Db>, Arc<dyn SecretStore>)>,
     state: ShellState,
 }
 
@@ -345,6 +399,7 @@ impl ShellController {
         Self {
             handle,
             credentials: None,
+            legacy: None,
             state: ShellState::initial(mcp_status),
         }
     }
@@ -352,13 +407,28 @@ impl ShellController {
     /// Attaches a [`CredentialService`] for the UI credentials manager.
     #[must_use]
     pub fn with_credentials(mut self, credentials: Arc<CredentialService>) -> Self {
-        self.credentials = Some(credentials);
+        self.set_credentials_service(credentials);
         self
     }
 
     /// Sets or replaces the [`CredentialService`] on a running controller.
     pub fn set_credentials_service(&mut self, credentials: Arc<CredentialService>) {
+        self.state.vault_status = credentials.vault_status();
         self.credentials = Some(credentials);
+        let _ = self.refresh_credentials();
+    }
+
+    /// Attaches legacy SQLite + [`SecretStore`] context for UI-triggered migration.
+    #[must_use]
+    pub fn with_legacy_credentials(mut self, db: Db, store: Arc<dyn SecretStore>) -> Self {
+        self.set_legacy_credentials(db, store);
+        self
+    }
+
+    /// Sets or replaces the legacy SQLite + [`SecretStore`] context on a running controller.
+    pub fn set_legacy_credentials(&mut self, db: Db, store: Arc<dyn SecretStore>) {
+        self.legacy = Some((Mutex::new(db), store));
+        self.refresh_legacy_count();
     }
 
     /// Returns the current projected [`ShellState`].
@@ -616,7 +686,63 @@ impl ShellController {
                 svc.delete(entry_id)?;
                 self.refresh_credentials()
             }
+            ShellAction::InitializeVault { .. }
+            | ShellAction::UnlockVault { .. }
+            | ShellAction::LockVault
+            | ShellAction::ChangeVaultPin { .. }
+            | ShellAction::MigrateLegacyCredentials
+            | ShellAction::ClearLegacyCredentials => self.dispatch_vault_action(action),
         }
+    }
+
+    fn dispatch_vault_action(&mut self, action: ShellAction) -> Result<(), BrowserError> {
+        self.state.vault_message = None;
+        let message = match action {
+            ShellAction::InitializeVault { pin } => {
+                self.require_credentials()?.initialize_vault(&pin)?;
+                "Vault initialized and unlocked.".to_owned()
+            }
+            ShellAction::UnlockVault { pin } => {
+                self.require_credentials()?.unlock(&pin)?;
+                "Vault unlocked.".to_owned()
+            }
+            ShellAction::LockVault => {
+                self.require_credentials()?.lock();
+                "Vault locked.".to_owned()
+            }
+            ShellAction::ChangeVaultPin { old_pin, new_pin } => {
+                self.require_credentials()?.change_pin(&old_pin, &new_pin)?;
+                "Vault PIN updated.".to_owned()
+            }
+            ShellAction::MigrateLegacyCredentials => {
+                let report =
+                    self.with_legacy_vault(|svc, db, store| svc.migrate_from_legacy(db, store))?;
+                format!(
+                    "Migrated {} entries ({} skipped, {} missing secrets).",
+                    report.migrated, report.skipped_existing, report.missing_secrets
+                )
+            }
+            ShellAction::ClearLegacyCredentials => {
+                let removed =
+                    self.with_legacy_vault(|svc, db, store| svc.clear_legacy(db, store))?;
+                format!("Cleared {removed} legacy entries.")
+            }
+            _ => unreachable!("non-vault action passed to dispatch_vault_action"),
+        };
+        self.state.vault_message = Some(message);
+        self.refresh_credentials()
+    }
+
+    fn with_legacy_vault<T>(
+        &self,
+        f: impl FnOnce(&CredentialService, &Db, &dyn SecretStore) -> Result<T, BrowserError>,
+    ) -> Result<T, BrowserError> {
+        let svc = self.require_credentials()?;
+        let (db, store) = self.require_legacy()?;
+        let guard = db.lock().map_err(|_| BrowserError::EngineError {
+            detail: "legacy database lock poisoned".to_owned(),
+        })?;
+        f(svc, &guard, store.as_ref())
     }
 
     fn require_credentials(&self) -> Result<&CredentialService, BrowserError> {
@@ -627,9 +753,35 @@ impl ShellController {
             })
     }
 
+    fn require_legacy(&self) -> Result<&(Mutex<Db>, Arc<dyn SecretStore>), BrowserError> {
+        self.legacy
+            .as_ref()
+            .ok_or_else(|| BrowserError::EngineError {
+                detail: "legacy credential store is not available".to_owned(),
+            })
+    }
+
+    fn refresh_legacy_count(&mut self) {
+        if let Some((db, _)) = &self.legacy {
+            if let Ok(guard) = db.lock() {
+                if let Some(svc) = self.credentials.as_deref() {
+                    if let Ok(count) = svc.legacy_entry_count(&guard) {
+                        self.state.legacy_credential_count = count;
+                    }
+                } else if let Ok(rows) = guard.credentials().list() {
+                    self.state.legacy_credential_count = rows.len();
+                }
+            }
+        }
+    }
+
     fn refresh_credentials(&mut self) -> Result<(), BrowserError> {
-        let list = self.require_credentials()?.list(None)?;
+        let svc = self.require_credentials()?;
+        let status = svc.vault_status();
+        let list = svc.list(None)?;
+        self.state.vault_status = status;
         self.state.credentials = list;
+        self.refresh_legacy_count();
         Ok(())
     }
 

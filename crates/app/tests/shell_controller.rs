@@ -476,3 +476,233 @@ fn chrome_html_renders_8bit_about_blank_start_page_with_mcp_info() {
     assert!(html.contains("start-open"));
     assert!(html.contains(r#"lastAddressUrl === "about:blank""#));
 }
+
+#[test]
+fn vault_shell_actions_parse_reject_unknown_fields_and_redact_pins() {
+    let init = ShellAction::from_json(r#"{"type":"initialize_vault","pin":"MyVault#2026"}"#)
+        .expect("valid initialize_vault");
+    assert!(!format!("{init:?}").contains("MyVault#2026"));
+
+    let unlock = ShellAction::from_json(r#"{"type":"unlock_vault","pin":"UnlockPin#9"}"#)
+        .expect("valid unlock_vault");
+    assert!(!format!("{unlock:?}").contains("UnlockPin#9"));
+
+    let lock = ShellAction::from_json(r#"{"type":"lock_vault"}"#).expect("valid lock_vault");
+    assert_eq!(lock, ShellAction::LockVault);
+    assert!(ShellAction::from_json(r#"{"type":"lock_vault","extra":1}"#).is_err());
+
+    let change = ShellAction::from_json(
+        r#"{"type":"change_vault_pin","old_pin":"OldPin#1","new_pin":"NewPin#2"}"#,
+    )
+    .expect("valid change_vault_pin");
+    let change_dbg = format!("{change:?}");
+    assert!(!change_dbg.contains("OldPin#1"));
+    assert!(!change_dbg.contains("NewPin#2"));
+
+    let migrate = ShellAction::from_json(r#"{"type":"migrate_legacy_credentials"}"#)
+        .expect("valid migrate_legacy_credentials");
+    assert_eq!(migrate, ShellAction::MigrateLegacyCredentials);
+    assert!(ShellAction::from_json(r#"{"type":"migrate_legacy_credentials","x":1}"#).is_err());
+
+    let clear = ShellAction::from_json(r#"{"type":"clear_legacy_credentials"}"#)
+        .expect("valid clear_legacy_credentials");
+    assert_eq!(clear, ShellAction::ClearLegacyCredentials);
+    assert!(ShellAction::from_json(r#"{"type":"clear_legacy_credentials","x":1}"#).is_err());
+}
+
+#[tokio::test]
+async fn shell_controller_manages_portable_vault_lifecycle_and_lists_while_locked() {
+    use credentials::{CredentialService, VaultStatus};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault_path = dir.path().join("vault.brwsr");
+    let svc = Arc::new(CredentialService::open_portable(&vault_path).unwrap());
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+    let mut controller =
+        ShellController::new(handle.clone(), McpStatus::Stopped).with_credentials(svc);
+
+    assert_eq!(controller.state().vault_status, VaultStatus::Uninitialized);
+
+    let state = controller
+        .handle_action(ShellAction::InitializeVault {
+            pin: "InitPin#2026".to_owned(),
+        })
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.vault_status, VaultStatus::Unlocked);
+
+    let state = controller
+        .handle_action(ShellAction::SaveCredential {
+            domain: "portal.example".to_owned(),
+            allowed_domains: vec![],
+            username: Some("alice".to_owned()),
+            label: None,
+            password: Some("SecretPw#1".to_owned()),
+            generate_password: false,
+            totp_secret: None,
+        })
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.credentials.len(), 1);
+
+    let state = controller.handle_action(ShellAction::LockVault).await;
+    assert_eq!(state.vault_status, VaultStatus::Locked);
+    assert_eq!(state.credentials.len(), 1);
+    assert_eq!(state.credentials[0].domain, "portal.example");
+
+    let state = controller
+        .handle_action(ShellAction::UnlockVault {
+            pin: "WrongPin#1".to_owned(),
+        })
+        .await;
+    assert!(state.last_error.is_some());
+    assert_eq!(state.vault_status, VaultStatus::Locked);
+
+    let state = controller
+        .handle_action(ShellAction::UnlockVault {
+            pin: "InitPin#2026".to_owned(),
+        })
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.vault_status, VaultStatus::Unlocked);
+
+    let state = controller
+        .handle_action(ShellAction::ChangeVaultPin {
+            old_pin: "InitPin#2026".to_owned(),
+            new_pin: "NewPin#2026".to_owned(),
+        })
+        .await;
+    assert!(state.last_error.is_none());
+
+    let state = controller.handle_action(ShellAction::LockVault).await;
+    assert_eq!(state.vault_status, VaultStatus::Locked);
+
+    let state = controller
+        .handle_action(ShellAction::UnlockVault {
+            pin: "NewPin#2026".to_owned(),
+        })
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.vault_status, VaultStatus::Unlocked);
+
+    drop(controller);
+    drop(handle);
+    let _ = actor_thread.join();
+}
+
+#[tokio::test]
+async fn shell_controller_migrates_and_clears_legacy_credentials() {
+    use credentials::{
+        CredentialService, MemoryStore, SaveCredential, SecretKind, SecretStore, SecretValue,
+        VaultStatus,
+    };
+    use persistence::Db;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_db_path = dir.path().join("legacy.db");
+    let legacy_store = Arc::new(MemoryStore::default());
+    let legacy_id = {
+        let legacy_svc = CredentialService::new(
+            Db::open(&legacy_db_path).unwrap(),
+            Arc::clone(&legacy_store) as _,
+        );
+        legacy_svc
+            .save(SaveCredential {
+                domain: "legacy.example".to_owned(),
+                allowed_domains: vec![],
+                username: Some("legacy-user".to_owned()),
+                label: None,
+                password: Some(SecretValue::new("LegacyPw#1".to_owned())),
+                generate_password: false,
+                totp_secret: None,
+            })
+            .unwrap()
+    };
+    let legacy_db = Db::open(&legacy_db_path).unwrap();
+
+    let vault_path = dir.path().join("vault.brwsr");
+    let portable_svc = Arc::new(CredentialService::open_portable(&vault_path).unwrap());
+
+    let (handle, actor_thread) = EngineActor::spawn_thread(16, MockEngine::new).expect("actor");
+    let mut controller = ShellController::new(handle.clone(), McpStatus::Stopped)
+        .with_credentials(portable_svc)
+        .with_legacy_credentials(legacy_db, Arc::clone(&legacy_store) as Arc<dyn SecretStore>);
+
+    assert_eq!(controller.state().legacy_credential_count, 1);
+    assert_eq!(controller.state().vault_status, VaultStatus::Uninitialized);
+
+    // Migrating while uninitialized/locked fails cleanly without deleting legacy entries.
+    let state = controller
+        .handle_action(ShellAction::MigrateLegacyCredentials)
+        .await;
+    assert!(state.last_error.is_some());
+    assert_eq!(state.legacy_credential_count, 1);
+
+    // Initialize and migrate.
+    let state = controller
+        .handle_action(ShellAction::InitializeVault {
+            pin: "MigratePin#1".to_owned(),
+        })
+        .await;
+    assert!(state.last_error.is_none());
+
+    let state = controller
+        .handle_action(ShellAction::MigrateLegacyCredentials)
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.credentials.len(), 1);
+    assert_eq!(state.credentials[0].domain, "legacy.example");
+    assert_eq!(state.legacy_credential_count, 1);
+    assert!(state
+        .vault_message
+        .as_deref()
+        .is_some_and(|m| m.contains("Migrated 1")));
+    assert!(legacy_store.get(legacy_id, SecretKind::Password).is_ok());
+
+    // Clear legacy entries explicitly.
+    let state = controller
+        .handle_action(ShellAction::ClearLegacyCredentials)
+        .await;
+    assert!(state.last_error.is_none());
+    assert_eq!(state.legacy_credential_count, 0);
+    assert_eq!(state.credentials.len(), 1);
+    assert!(state
+        .vault_message
+        .as_deref()
+        .is_some_and(|m| m.contains("Cleared 1")));
+    assert!(legacy_store.get(legacy_id, SecretKind::Password).is_err());
+
+    drop(controller);
+    drop(handle);
+    let _ = actor_thread.join();
+}
+
+#[test]
+fn chrome_html_renders_vault_ui_and_actions_contract() {
+    let html = include_str!("../assets/chrome.html");
+    assert!(html.contains(r#"id="vault-status-badge""#));
+    assert!(html.contains(r#"id="vault-msg""#));
+    assert!(html.contains(r#"id="vault-init-form""#));
+    assert!(html.contains(r#"id="vault-init-pin""#));
+    assert!(html.contains("initialize_vault"));
+    assert!(html.contains("vault_status"));
+    assert!(html.contains(r#"id="vault-unlock-form""#));
+    assert!(html.contains(r#"id="vault-unlock-pin""#));
+    assert!(html.contains("unlock_vault"));
+    assert!(html.contains(r#"vaultStatus === "unlocked""#));
+    assert!(html.contains(r#"id="vault-lock-btn""#));
+    assert!(html.contains("lock_vault"));
+    assert!(html.contains(r#"id="vault-change-pin-form""#));
+    assert!(html.contains(r#"id="vault-old-pin""#));
+    assert!(html.contains(r#"id="vault-new-pin""#));
+    assert!(html.contains("change_vault_pin"));
+    assert!(html.contains(r#"id="vault-legacy-box""#));
+    assert!(html.contains(r#"id="vault-migrate-btn""#));
+    assert!(html.contains("migrate_legacy_credentials"));
+    assert!(html.contains(r#"id="vault-clear-legacy-btn""#));
+    assert!(html.contains("clear_legacy_credentials"));
+    assert!(html.contains("legacy_credential_count"));
+}
