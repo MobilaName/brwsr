@@ -4825,3 +4825,318 @@ async fn page_act_batch_forwards_per_step_effect_and_handles_stop_on_no_effect(
     drop(mcp);
     Ok(())
 }
+
+#[tokio::test]
+async fn portable_vault_locked_enforces_vault_locked_and_allows_credential_list(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use credentials::{CredentialService, SaveCredential, SecretValue, VaultStatus};
+    use std::sync::Arc;
+
+    struct LockedVaultMockEngine(MockEngine);
+    impl BrowserEngine for LockedVaultMockEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            self.0.capabilities()
+        }
+        fn engine_info(&self) -> EngineInfo {
+            self.0.engine_info()
+        }
+        fn resize_window(
+            &mut self,
+            width: u32,
+            height: u32,
+        ) -> Result<browser_engine::WindowSize, BrowserError> {
+            self.0.resize_window(width, height)
+        }
+        fn create_tab(&mut self, initial_url: Option<&str>) -> Result<TabState, BrowserError> {
+            let state = self.0.create_tab(initial_url)?;
+            self.0
+                .set_tab_snapshot(state.tab_id, sample_raw_snapshot())?;
+            self.0.tab_state(state.tab_id)
+        }
+        fn close_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.close_tab(tab_id)
+        }
+        fn focus_tab(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+            self.0.focus_tab(tab_id)
+        }
+        fn list_tabs(&self) -> Result<Vec<TabState>, BrowserError> {
+            self.0.list_tabs()
+        }
+        fn navigate(
+            &mut self,
+            tab_id: TabId,
+            url: &str,
+        ) -> Result<NavigationOutcome, BrowserError> {
+            self.0.navigate(tab_id, url)
+        }
+        fn reload(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.reload(tab_id)
+        }
+        fn go_back(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_back(tab_id)
+        }
+        fn go_forward(&mut self, tab_id: TabId) -> Result<NavigationOutcome, BrowserError> {
+            self.0.go_forward(tab_id)
+        }
+        fn tab_state(&self, tab_id: TabId) -> Result<TabState, BrowserError> {
+            self.0.tab_state(tab_id)
+        }
+        fn eval_bridge(
+            &mut self,
+            tab_id: TabId,
+            request: &BridgeRequest,
+        ) -> Result<BridgeResponse, BrowserError> {
+            self.0.eval_bridge(tab_id, request)
+        }
+        fn read_page(
+            &mut self,
+            tab_id: TabId,
+            options: &ReadRequest,
+        ) -> Result<RawReadResult, BrowserError> {
+            self.0.read_page(tab_id, options)
+        }
+        fn capture_snapshot(
+            &mut self,
+            tab_id: TabId,
+            options: &SnapshotRequest,
+        ) -> Result<RawSnapshot, BrowserError> {
+            self.0.capture_snapshot(tab_id, options)
+        }
+        fn click(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.click(tab_id, element_id)
+        }
+        fn hover(
+            &mut self,
+            tab_id: TabId,
+            element_id: &str,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.hover(tab_id, element_id)
+        }
+        fn drag(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::DragRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.drag(tab_id, request)
+        }
+        fn type_text(
+            &mut self,
+            tab_id: TabId,
+            request: &TypeRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.type_text(tab_id, request)
+        }
+        fn press_key(
+            &mut self,
+            tab_id: TabId,
+            request: &page_bridge::PressKeyRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.press_key(tab_id, request)
+        }
+        fn scroll(
+            &mut self,
+            tab_id: TabId,
+            request: &ScrollRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.scroll(tab_id, request)
+        }
+        fn select(
+            &mut self,
+            tab_id: TabId,
+            request: &SelectRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.select(tab_id, request)
+        }
+        fn wait(
+            &mut self,
+            tab_id: TabId,
+            request: &WaitRequest,
+        ) -> Result<ActionOutcome, BrowserError> {
+            self.0.wait(tab_id, request)
+        }
+        fn capture_screenshot(
+            &mut self,
+            tab_id: TabId,
+            options: &ScreenshotOptions,
+        ) -> Result<ScreenshotData, BrowserError> {
+            self.0.capture_screenshot(tab_id, options)
+        }
+        fn respond_dialog(
+            &mut self,
+            tab_id: TabId,
+            response: &browser_domain::DialogResponse,
+        ) -> Result<(), BrowserError> {
+            self.0.respond_dialog(tab_id, response)
+        }
+    }
+
+    fn assert_vault_locked(res: &Value, context: &str) {
+        assert_eq!(res["isError"], true, "{context} should fail: {res}");
+        assert_eq!(
+            res["structuredContent"]["code"], "VAULT_LOCKED",
+            "{context} should return VAULT_LOCKED: {res}"
+        );
+    }
+
+    let dir = tempfile::tempdir()?;
+    let vault_path = dir.path().join("vault.brwsr");
+    let svc = Arc::new(CredentialService::open_portable(&vault_path)?);
+    svc.initialize_vault("Alpha#2026")?;
+
+    let entry_id = svc.save(SaveCredential {
+        domain: "example.com".to_owned(),
+        allowed_domains: vec!["sso.example.net".to_owned()],
+        username: Some("alice@example.com".to_owned()),
+        label: Some("work".to_owned()),
+        password: Some(SecretValue::new("locked-vault-secret-pw".to_owned())),
+        generate_password: false,
+        totp_secret: Some(SecretValue::new(
+            "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_owned(),
+        )),
+    })?;
+    svc.lock();
+    assert_eq!(svc.vault_status(), VaultStatus::Locked);
+
+    let mut cfg = McpServerConfig::new(TEST_TOKEN);
+    cfg.credentials = Some(svc);
+
+    let (handle, _actor_join) = EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, || {
+        LockedVaultMockEngine(MockEngine::new())
+    })?;
+    let server = McpServerHandle::bind_with_browser(cfg, handle).await?;
+    let mut mcp = McpTestClient::connect(&server).await?;
+
+    // 1. credential_list succeeds while locked and exposes only non-secret metadata.
+    let listed = mcp
+        .call_tool("credential_list", json!({ "domain": "example.com" }))
+        .await?;
+    assert_ne!(listed["isError"], true, "credential_list failed: {listed}");
+    let entries = listed["structuredContent"]["credentials"]
+        .as_array()
+        .ok_or("missing credentials array")?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["entry_id"], entry_id.to_string());
+    assert_eq!(entries[0]["domain"], "example.com");
+    assert_eq!(entries[0]["allowed_domains"], json!(["sso.example.net"]));
+    assert_eq!(entries[0]["username"], "alice@example.com");
+    assert_eq!(entries[0]["label"], "work");
+    assert_eq!(entries[0]["has_password"], true);
+    assert_eq!(entries[0]["has_totp"], true);
+    let listed_raw = listed.to_string();
+    assert!(!listed_raw.contains("locked-vault-secret-pw"));
+    assert!(!listed_raw.contains("GEZDGNBVGY3TQOJQ"));
+
+    // 2. credential_save and credential_update return VAULT_LOCKED while locked.
+    let save_res = mcp
+        .call_tool(
+            "credential_save",
+            json!({
+                "domain": "other.example.com",
+                "username": "bob@example.com",
+                "password": "another-secret-password"
+            }),
+        )
+        .await?;
+    assert_vault_locked(&save_res, "credential_save");
+
+    let update_res = mcp
+        .call_tool(
+            "credential_update",
+            json!({
+                "entry_id": entry_id.to_string(),
+                "label": "updated"
+            }),
+        )
+        .await?;
+    assert_vault_locked(&update_res, "credential_update");
+
+    // 3. credential_fill and page_act_batch (with credential_fill) return VAULT_LOCKED.
+    let opened = mcp
+        .call_tool("tabs_open", json!({ "url": "https://login.example.com/" }))
+        .await?;
+    let tab_id = opened["structuredContent"]["tab_id"]
+        .as_str()
+        .ok_or("missing tab_id")?
+        .to_owned();
+    let snap = mcp
+        .call_tool("page_snapshot", json!({ "tab_id": tab_id }))
+        .await?;
+    let rev = snap["structuredContent"]["document_revision"]
+        .as_u64()
+        .ok_or("missing document_revision")?;
+    let elem_id = snap["structuredContent"]["elements"][1]["element_id"]
+        .as_str()
+        .ok_or("missing input element_id")?
+        .to_owned();
+
+    let fill_res = mcp
+        .call_tool(
+            "credential_fill",
+            json!({
+                "tab_id": tab_id,
+                "element_id": elem_id,
+                "expected_revision": rev,
+                "kind": "password"
+            }),
+        )
+        .await?;
+    assert_vault_locked(&fill_res, "credential_fill");
+
+    let batch_res = mcp
+        .call_tool(
+            "page_act_batch",
+            json!({
+                "tab_id": tab_id,
+                "expected_revision": rev,
+                "steps": [
+                    { "action": "credential_fill", "element_id": elem_id, "kind": "password" }
+                ]
+            }),
+        )
+        .await?;
+    assert_vault_locked(&batch_res, "page_act_batch(credential_fill)");
+    assert_eq!(batch_res["structuredContent"]["stopped_reason"], "error");
+    assert_eq!(
+        batch_res["structuredContent"]["step_results"][0]["error_code"],
+        "VAULT_LOCKED"
+    );
+
+    // 4. No vault unlock/lock/change_pin/migrate tools are exposed over MCP.
+    let list_req = json!({
+        "jsonrpc": "2.0",
+        "id": 999,
+        "method": "tools/list",
+        "params": {}
+    });
+    let (list_status, _, list_body) = post_mcp(
+        &mcp.client,
+        &mcp.endpoint,
+        &mcp.origin,
+        mcp.session_id.as_deref(),
+        &list_req,
+    )
+    .await?;
+    assert_eq!(list_status, StatusCode::OK);
+    let tools = list_body.ok_or("missing tools/list body")?["result"]["tools"]
+        .as_array()
+        .ok_or("tools must be an array")?
+        .clone();
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap_or("");
+        assert!(
+            !name.contains("unlock")
+                && !name.contains("lock")
+                && !name.contains("pin")
+                && !name.contains("migrate"),
+            "unexpected vault management MCP tool exposed: {name}"
+        );
+    }
+
+    server.shutdown().await;
+    drop(mcp);
+    Ok(())
+}

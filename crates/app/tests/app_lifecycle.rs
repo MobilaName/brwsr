@@ -735,3 +735,56 @@ async fn boot_persists_transcription_sessions_in_app_db() {
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn boot_with_browser_opens_portable_vault_and_shutdown_locks_it() {
+    use browser_core::{EngineActor, DEFAULT_ENGINE_CHANNEL_CAPACITY};
+    use credentials::VaultStatus;
+
+    let dir = tempdir().unwrap();
+    use_ephemeral_port(dir.path());
+
+    let (browser, engine_thread) =
+        EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, MockEngine::default).unwrap();
+
+    let runtime = AppRuntime::boot_with_browser(AppConfig::new(dir.path()), browser)
+        .await
+        .expect("boot_with_browser should succeed");
+
+    let creds = runtime.credentials();
+    assert_eq!(
+        creds.vault_status(),
+        VaultStatus::Uninitialized,
+        "desktop boot must use uninitialized PortableVault, not Legacy KeyringStore"
+    );
+
+    creds.initialize_vault("ValidPin#2026").unwrap();
+    assert_eq!(creds.vault_status(), VaultStatus::Unlocked);
+    assert!(
+        dir.path().join("vault.brwsr").exists(),
+        "initializing vault must create <app_data_dir>/vault.brwsr"
+    );
+
+    runtime.shutdown().await.expect("shutdown should succeed");
+    assert_eq!(
+        creds.vault_status(),
+        VaultStatus::Locked,
+        "shutdown must lock and zeroize the portable vault"
+    );
+
+    // Re-booting against the same app_data_dir must open the existing vault in Locked state,
+    // expose non-secret metadata, and unlock with the existing PIN.
+    let (browser2, engine_thread2) =
+        EngineActor::spawn_thread(DEFAULT_ENGINE_CHANNEL_CAPACITY, MockEngine::default).unwrap();
+    let runtime2 = AppRuntime::boot_with_browser(AppConfig::new(dir.path()), browser2)
+        .await
+        .expect("second boot_with_browser should succeed");
+    assert_eq!(runtime2.db_path(), dir.path().join(DEFAULT_DB_FILENAME));
+    assert_eq!(runtime2.credentials().vault_status(), VaultStatus::Locked);
+    runtime2.credentials().unlock("ValidPin#2026").unwrap();
+    assert_eq!(runtime2.credentials().vault_status(), VaultStatus::Unlocked);
+    runtime2.shutdown().await.unwrap();
+
+    let _ = engine_thread.join();
+    let _ = engine_thread2.join();
+}

@@ -24,6 +24,14 @@ fn main() -> ExitCode {
                     .set_whisper_status(runtime.initial_whisper_status())
                     .await;
                 let _ = handle.set_credentials_service(runtime.credentials()).await;
+                if let Ok(legacy_db) = persistence::Db::open(runtime.db_path()) {
+                    let _ = handle
+                        .set_legacy_credentials(
+                            legacy_db,
+                            std::sync::Arc::new(credentials::KeyringStore),
+                        )
+                        .await;
+                }
 
                 let mut download_rx = handle.take_download_requests();
                 let mut downloader = WhisperDownloadCoordinator::new(runtime.whisper_model_path());

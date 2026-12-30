@@ -38,11 +38,13 @@ This document records the Rust crate dependencies pinned in the workspace (`Carg
 - `sha2 = "0.11.3"` — incremental SHA-256 verification of downloaded model archives before decompression and atomic installation.
 - macOS-only (`#[cfg(target_os = "macos")]`): `objc2-screen-capture-kit = "0.3.2"`, `objc2-core-media = "0.3.2"`, `objc2-core-audio-types = "0.3.2"`, `objc2-core-foundation = "0.3.2"`, `dispatch2 = "0.3.1"` (for `ScreenCaptureKit` system/call audio capture).
 
-### Credential vault (`crates/credentials`, ADR-013)
-- `keyring = "3.6.3"` (`default-features = false`; MIT OR Apache-2.0) — OS keychain access. Features per target: macOS `apple-native` (Keychain), Windows `windows-native` (Credential Manager), Linux `sync-secret-service` + `crypto-rust` (Secret Service over D-Bus, pure-Rust crypto, needs `libdbus-1` at build/run time).
+### Credential vault (`crates/credentials`, ADR-013 / ADR-017)
+- `argon2 = "0.5.3"` (MIT OR Apache-2.0) — Argon2id KDF for deriving the vault key-encryption key (KEK) from the user's PIN.
+- `chacha20poly1305 = "0.10.1"` (Apache-2.0 OR MIT) — XChaCha20-Poly1305 AEAD for DEK wrapping and `secrets_payload` encryption in `vault.brwsr`.
+- `keyring = "3.6.3"` (`default-features = false`; MIT OR Apache-2.0) — OS keychain access, retained for explicit UI-triggered legacy migration and cleanup. Features per target: macOS `apple-native` (Keychain), Windows `windows-native` (Credential Manager), Linux `sync-secret-service` + `crypto-rust` (Secret Service over D-Bus, pure-Rust crypto, needs `libdbus-1` at build/run time).
 - `hmac = "0.13.0"` and `sha1 = "0.11.0"` (MIT OR Apache-2.0) — RFC 6238 TOTP (HMAC-SHA1); base32 decoding is hand-written (~15 lines).
-- `zeroize = "1.9.1"` (Apache-2.0 OR MIT) — wipe secret values on drop.
-- `getrandom = "0.4.4"` — CSPRNG for generated passwords (already used elsewhere).
+- `zeroize = "1.9.1"` (Apache-2.0 OR MIT) — wipe PINs, KEKs, DEKs, and secret values on lock/drop.
+- `getrandom = "0.4.4"` — CSPRNG for salts, nonces, DEKs, and generated passwords (already used elsewhere).
 
 ### Testing (dev-dependencies)
 - `tempfile = "3.27.0"` — isolated temporary profiles, databases, and manifests.

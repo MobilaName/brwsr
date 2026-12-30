@@ -14,7 +14,8 @@ use browser_domain::BrowserError;
 use browser_engine_wry::{
     run_event_loop_with_shell, ShellHost, ShellShortcut, WryConfig, WryEngine,
 };
-use credentials::CredentialService;
+use credentials::{CredentialService, SecretStore};
+use persistence::Db;
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::window::Window;
 use tokio::sync::{mpsc, watch};
@@ -68,6 +69,7 @@ enum ShellControl {
     SetMcpStatus(McpStatus),
     SetWhisperStatus(WhisperModelStatus),
     SetCredentialsService(Arc<CredentialService>),
+    SetLegacyCredentials(Db, Arc<dyn SecretStore>),
     Sync,
     Shutdown,
 }
@@ -125,6 +127,20 @@ impl ShellRuntimeHandle {
     ) -> Result<(), BrowserError> {
         self.control_tx
             .send(ShellControl::SetCredentialsService(credentials))
+            .await
+            .map_err(|_| BrowserError::EngineError {
+                detail: "shell worker closed".to_owned(),
+            })
+    }
+
+    /// Attaches legacy SQLite + [`SecretStore`] context for UI-triggered migration.
+    pub async fn set_legacy_credentials(
+        &self,
+        db: Db,
+        store: Arc<dyn SecretStore>,
+    ) -> Result<(), BrowserError> {
+        self.control_tx
+            .send(ShellControl::SetLegacyCredentials(db, store))
             .await
             .map_err(|_| BrowserError::EngineError {
                 detail: "shell worker closed".to_owned(),
@@ -506,29 +522,20 @@ where
             }
             maybe_ctrl = control_rx.recv() => {
                 match maybe_ctrl {
-                    Some(ShellControl::Action(ShellAction::DownloadWhisperModel)) => {
-                        let _ = download_tx.try_send(());
+                    Some(ctrl) => {
+                        if !handle_shell_control(
+                            ctrl,
+                            &mut controller,
+                            &download_tx,
+                            &notify_shell,
+                            &state_tx,
+                        )
+                        .await
+                        {
+                            break;
+                        }
                     }
-                    Some(ShellControl::Action(action)) => {
-                        let state = controller.handle_action(action).await;
-                        emit_state(&notify_shell, &state_tx, state);
-                    }
-                    Some(ShellControl::SetMcpStatus(status)) => {
-                        let state = controller.set_mcp_status(status);
-                        emit_state(&notify_shell, &state_tx, state);
-                    }
-                    Some(ShellControl::SetWhisperStatus(status)) => {
-                        let state = controller.set_whisper_status(status);
-                        emit_state(&notify_shell, &state_tx, state);
-                    }
-                    Some(ShellControl::SetCredentialsService(svc)) => {
-                        controller.set_credentials_service(svc);
-                    }
-                    Some(ShellControl::Sync) => {
-                        let state = controller.sync_from_core().await;
-                        emit_state(&notify_shell, &state_tx, state);
-                    }
-                    Some(ShellControl::Shutdown) | None => break,
+                    None => break,
                 }
             }
             maybe_event = events.recv() => {
@@ -574,6 +581,49 @@ where
         caller_task.abort();
     }
     Ok(())
+}
+
+async fn handle_shell_control<N>(
+    ctrl: ShellControl,
+    controller: &mut ShellController,
+    download_tx: &mpsc::Sender<()>,
+    notify_shell: &N,
+    state_tx: &watch::Sender<ShellState>,
+) -> bool
+where
+    N: Fn(&str),
+{
+    match ctrl {
+        ShellControl::Action(ShellAction::DownloadWhisperModel) => {
+            let _ = download_tx.try_send(());
+        }
+        ShellControl::Action(action) => {
+            let state = controller.handle_action(action).await;
+            emit_state(notify_shell, state_tx, state);
+        }
+        ShellControl::SetMcpStatus(status) => {
+            let state = controller.set_mcp_status(status);
+            emit_state(notify_shell, state_tx, state);
+        }
+        ShellControl::SetWhisperStatus(status) => {
+            let state = controller.set_whisper_status(status);
+            emit_state(notify_shell, state_tx, state);
+        }
+        ShellControl::SetCredentialsService(svc) => {
+            controller.set_credentials_service(svc);
+            emit_state(notify_shell, state_tx, controller.state().clone());
+        }
+        ShellControl::SetLegacyCredentials(db, store) => {
+            controller.set_legacy_credentials(db, store);
+            emit_state(notify_shell, state_tx, controller.state().clone());
+        }
+        ShellControl::Sync => {
+            let state = controller.sync_from_core().await;
+            emit_state(notify_shell, state_tx, state);
+        }
+        ShellControl::Shutdown => return false,
+    }
+    true
 }
 
 #[cfg(test)]

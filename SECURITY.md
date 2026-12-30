@@ -72,14 +72,15 @@ Snapshots must:
 - avoid hidden input values;
 - apply response-size limits.
 
-### Credential vault (ADR-013)
+### Credential vault (`vault.brwsr`, ADR-013 / ADR-017)
 
-- Passwords and TOTP seeds live only in the OS keychain (service `brwsr`, account `<entry_id>:password|totp`); SQLite stores non-secret metadata only (domain, label, username, presence flags).
-- Agents never receive secret values: `credential_fill` resolves the secret in Rust and types it through the existing engine path; generated passwords are never returned.
-- Fill requires an `https` tab whose host equals the entry domain (or a registered `allowed_domains` alias) or is a subdomain of it; look-alike hosts are rejected. No public-suffix list is used.
-- Secret values are wrapped in a redacted-`Debug`, zeroize-on-drop type and must never appear in logs, errors, snapshots, or tool results.
-- Deleting entries is UI-only; agents cannot delete.
-- Any process running as the same OS user may still be able to read keychain items the user has approved; the keychain is the trust boundary.
+- **Portable encrypted vault (`<app_data_dir>/vault.brwsr`):** Passwords and TOTP seeds are stored in a self-contained, transportable JSON envelope (`VaultFileV1`) encrypted with XChaCha20-Poly1305.
+- **PIN complexity & key hierarchy:** User PINs must be 6–128 characters, contain no control characters, include at least 3 of 4 character classes (uppercase, lowercase, digit, symbol), and avoid trivial repeated or sequential runs. Argon2id (`m_cost = 65536` KiB / 64 MiB, `t_cost = 3`, `p_cost = 1`, 16-byte CSPRNG salt) derives a 256-bit KEK that wraps a random 256-bit DEK via XChaCha20-Poly1305 (24-byte CSPRNG nonce). `secrets_payload` is encrypted with the DEK using XChaCha20-Poly1305 with AAD binding `magic`, `version`, and `metadata` to detect metadata tampering on unlock.
+- **Atomic writes & `.bak` backup:** Every write creates `vault.brwsr.tmp` (`0600` on Unix) + `sync_all()`, copies any existing `vault.brwsr` to `vault.brwsr.bak` (`0600` on Unix), and atomically renames `.tmp` to `vault.brwsr`.
+- **Session unlock & zeroization:** The vault is unlocked once per app session via a UI-only prompt (never exposed as an MCP tool). `lock()` and `AppRuntime::shutdown()` explicitly zeroize the in-memory DEK and decrypted secrets (`Zeroizing` / `SecretValue` with redacted `Debug`).
+- **Locked behavior:** Non-secret metadata (`domain`, `allowed_domains`, `label`, `username`, `has_password`, `has_totp`) remains readable by `credential_list` and the Vault UI while locked; `credential_fill`, `credential_save`, `credential_update`, and `page_act_batch` (containing `credential_fill`) return `VAULT_LOCKED`.
+- **Agent & origin invariants:** Agents never receive secret values (`credential_fill` resolves secrets in Rust and types through the engine path; generated passwords are never returned). Fill requires an `https` tab whose host equals the entry domain (or a registered `allowed_domains` alias) or is a subdomain of it (no public-suffix list). Secret values and PINs must never appear in logs, errors, `Debug` output, snapshots, or tool results.
+- **UI-only lifecycle & legacy migration:** Vault initialization, unlock, lock, PIN change (`change_pin`), entry deletion, and legacy OS keychain migration/cleanup (`KeyringStore` + SQLite `credentials`) are UI-only. Legacy OS keychain entries remain intact until explicitly cleared by the user.
 
 Screenshots can contain sensitive data. Treat them as sensitive output and do not persist them by default.
 

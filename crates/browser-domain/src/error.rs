@@ -1,7 +1,7 @@
 //! Typed errors for the browser domain.
 //!
 //! [`BrowserError`] is the single domain error vocabulary: every variant
-//! maps 1:1 to one of the twelve stable MCP error codes from
+//! maps 1:1 to one of the thirteen stable MCP error codes from
 //! MCP_SPEC.md §5 via [`BrowserError::error_code`].
 //!
 //! `Display` output is contractually safe for MCP responses: typed context
@@ -111,6 +111,10 @@ pub enum BrowserError {
         /// Name of the limit that was exceeded.
         limit: String,
     },
+
+    /// The credential vault is locked or uninitialized.
+    #[error("vault is locked")]
+    VaultLocked,
 }
 
 impl BrowserError {
@@ -129,6 +133,7 @@ impl BrowserError {
             Self::Timeout { .. } => "TIMEOUT",
             Self::EngineError { .. } => "ENGINE_ERROR",
             Self::ResourceLimit { .. } => "RESOURCE_LIMIT",
+            Self::VaultLocked => "VAULT_LOCKED",
         }
     }
 
@@ -192,11 +197,12 @@ mod tests {
             BrowserError::ResourceLimit {
                 limit: "max snapshot elements".to_owned(),
             },
+            BrowserError::VaultLocked,
         ]
     }
 
     /// Independent source of truth: MCP_SPEC.md §5 error contract.
-    const SPEC_CODES: [&str; 12] = [
+    const SPEC_CODES: [&str; 13] = [
         "INVALID_ARGUMENT",
         "UNAUTHORIZED",
         "ORIGIN_REJECTED",
@@ -209,6 +215,7 @@ mod tests {
         "TIMEOUT",
         "ENGINE_ERROR",
         "RESOURCE_LIMIT",
+        "VAULT_LOCKED",
     ];
 
     #[test]
@@ -257,6 +264,8 @@ mod tests {
             .error_code(),
             "RESOURCE_LIMIT"
         );
+        assert_eq!(BrowserError::VaultLocked.error_code(), "VAULT_LOCKED");
+        assert_eq!(BrowserError::VaultLocked.to_string(), "vault is locked");
     }
 
     #[test]

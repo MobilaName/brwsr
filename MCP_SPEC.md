@@ -527,7 +527,7 @@ Returns non-secret metadata only:
   ]
 }
 ```
-Never returns passwords or TOTP secrets.
+Never returns passwords or TOTP secrets. Succeeds even while the credential vault (`vault.brwsr`) is locked or uninitialized, because non-secret metadata is readable without unlocking.
 
 ### `credential_save`
 Input:
@@ -545,7 +545,8 @@ Input:
 - `domain` is required (`1..=253` host characters); `allowed_domains` is optional (max `16` entries).
 - `password` (`1..=1024`) and `generate_password` are mutually exclusive (`INVALID_ARGUMENT` if both set).
 - `totp_secret` (`1..=256`) must be valid base32.
-- Returns `{ "entry_id": "cred_..." }` only; secrets are stored in the OS keychain and never returned.
+- Returns `{ "entry_id": "cred_..." }` only; secrets are stored in the encrypted credential vault (`vault.brwsr`) and never returned.
+- Returns `VAULT_LOCKED` if the vault is locked or uninitialized (unlock/initialization is UI-only).
 
 ### `credential_update`
 Input:
@@ -559,7 +560,7 @@ Input:
   "totp_secret": "..."
 }
 ```
-Updates mutable fields only (`domain` and `allowed_domains` are immutable). Empty `username` or `label` clears that field. Returns `{ "ok": true, "entry_id": "cred_..." }`.
+Updates mutable fields only (`domain` and `allowed_domains` are immutable). Empty `username` or `label` clears that field. Returns `{ "ok": true, "entry_id": "cred_..." }`, or `VAULT_LOCKED` if the vault is locked or uninitialized.
 
 Note: Credential deletion (`delete`) is UI-only and is intentionally not exposed over MCP.
 
@@ -583,7 +584,8 @@ Input:
   - `PERMISSION_DENIED`: tab URL is not `https`, or `domain` override / `entry_id` is not allowed for the tab host.
   - `INVALID_ARGUMENT`: no matching entry, missing requested `kind` on entry, or multiple matches without `username`/`entry_id` selector (message lists usernames only).
   - `STALE_ELEMENT` / `ELEMENT_NOT_FOUND` / `TAB_NOT_FOUND`: normal element/tab validation.
-  - `ENGINE_ERROR`: OS keychain or metadata store failure.
+  - `VAULT_LOCKED`: the credential vault is locked or uninitialized (unlock is UI-only via the browser chrome `Keys` drawer; no MCP unlock tool exists).
+  - `ENGINE_ERROR`: vault or metadata store failure.
 
 ## 5. Skills (SEP-2640)
 
@@ -602,6 +604,7 @@ Return structured, actionable errors:
 - `STALE_ELEMENT`
 - `NAVIGATION_IN_PROGRESS`
 - `PERMISSION_DENIED`
+- `VAULT_LOCKED`
 - `UNSUPPORTED_CAPABILITY`
 - `TIMEOUT`
 - `ENGINE_ERROR`
