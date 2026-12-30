@@ -266,3 +266,23 @@
 
 **Trade-offs**
 - High-frequency background DOM mutations (e.g., live tickers inserting nodes) between `page_snapshot` and `page_click` will cause `STALE_ELEMENT`, requiring the agent to re-snapshot; `style`/`class`-only animations are excluded to minimize false-positive churn.
+
+## ADR-017: Portable PIN-protected credential vault (`vault.brwsr`)
+
+**Status:** Accepted (supersedes OS-keychain primary storage in ADR-013; retains `KeyringStore` for UI-triggered legacy migration)
+
+**Decision:** Replace the OS keychain + SQLite `credentials` table as the active credential vault with a self-contained, PIN/password-protected, transportable vault file (`<app_data_dir>/vault.brwsr`, `VaultFileV1` JSON envelope):
+- **Key hierarchy & AEAD:** Enforce PIN complexity (6–128 chars, >= 3 of 4 character classes, no control chars, no trivial repeated/sequential runs), derive a 256-bit KEK via Argon2id (`m_cost = 65536` KiB, `t_cost = 3`, `p_cost = 1`, 16-byte CSPRNG salt), wrap a random 256-bit DEK with XChaCha20-Poly1305 (24-byte CSPRNG nonce), and encrypt `secrets_payload` with the DEK using XChaCha20-Poly1305 with AAD binding `magic`, `version`, and `metadata`.
+- **Atomic `.bak` writes:** Write every update to `vault.brwsr.tmp` (`0600` on Unix) + `sync_all()`, copy any existing `vault.brwsr` to `vault.brwsr.bak` (`0600` on Unix), and atomically rename `.tmp` -> `vault.brwsr`.
+- **Session unlock, zeroization & `VAULT_LOCKED`:** Unlock once per app session via a UI-only prompt (`ShellAction`s only; never exposed as MCP tools) and explicitly zeroize in-memory DEK/secrets on `lock()` and `AppRuntime::shutdown()`. While locked or uninitialized, `credential_list` and the Vault UI still read non-secret metadata from the envelope, whereas `credential_fill`, `credential_save`, `credential_update`, and `page_act_batch` (containing `credential_fill`) return `BrowserError::VaultLocked` (`VAULT_LOCKED`).
+- **UI-only `change_pin` & legacy migration:** `change_pin(old_pin, new_pin)` re-wraps the existing DEK with a fresh salt and nonce without re-encrypting every entry. Existing `KeyringStore` + SQLite `credentials` entries can be migrated idempotently via `migrate_from_legacy` in the UI and remain intact until `clear_legacy` is explicitly triggered.
+
+**Why**
+- **Transportability & cross-platform consistency:** A single `vault.brwsr` file is portable across machines and avoids macOS Keychain signing prompts and Linux headless Secret Service (`libdbus`) failures.
+- **Stronger session & memory boundaries:** Secrets are decrypted in memory only after explicit user unlock and are zeroized on lock or app exit.
+- **Safe, non-destructive upgrade path:** Keeping `KeyringStore` for explicit UI-triggered migration lets existing users move credentials into `vault.brwsr` without risking data loss.
+
+**Trade-offs**
+- Users must create a PIN and unlock the vault once per session in the browser UI before agents can save, update, or fill credentials (`VAULT_LOCKED` otherwise).
+- Argon2id (`64 MiB`, `t = 3`) adds ~50–150 ms latency on unlock and `change_pin`.
+- Adds `argon2` (`0.5.3`) and `chacha20poly1305` (`0.10.1`) to `crates/credentials` (see `DEPENDENCIES.md`).

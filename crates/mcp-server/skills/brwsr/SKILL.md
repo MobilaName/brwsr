@@ -48,9 +48,10 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
    - Finish with `transcription_stop` (`session_id`), and delete sensitive/unwanted stopped sessions with `transcription_delete` (`session_id`).
 
 6. **Credential Vault (blind autofill on HTTPS)**
-   - Call `credential_list` (`domain?`) to inspect non-secret metadata (`entry_id`, `domain`, `allowed_domains`, `username`, `label`, `has_password`, `has_totp`).
-   - Use `credential_save` (with `password` or `generate_password: true`, optional `totp_secret`) or `credential_update` to create/update entries; secrets are stored in the OS keychain and never returned.
-   - Call `credential_fill` (`tab_id`, `element_id`, `expected_revision`, `kind: "username" | "password" | "otp"`, optional `domain`/`username`/`entry_id`) to type credentials directly into form fields without exposing secrets. Deletion is UI-only (`Keys` button in browser chrome).
+   - Call `credential_list` (`domain?`) to inspect non-secret metadata (`entry_id`, `domain`, `allowed_domains`, `username`, `label`, `has_password`, `has_totp`). This works even while the portable vault (`vault.brwsr`) is locked or uninitialized.
+   - Use `credential_save` (with `password` or `generate_password: true`, optional `totp_secret`) or `credential_update` to create/update entries; secrets are stored in the encrypted `vault.brwsr` vault and never returned.
+   - Call `credential_fill` (`tab_id`, `element_id`, `expected_revision`, `kind: "username" | "password" | "otp"`, optional `domain`/`username`/`entry_id`) to type credentials directly into form fields without exposing secrets.
+   - If `credential_save`, `credential_update`, `credential_fill`, or `page_act_batch` (with `credential_fill`) returns `VAULT_LOCKED`, the vault is locked or uninitialized—ask the user to initialize or unlock it in the browser chrome `Keys` drawer (unlock, PIN changes, and deletion are UI-only; no MCP unlock tool exists).
 
 ## Rules & Pitfalls
 
@@ -61,4 +62,4 @@ Use `brwsr` through its typed MCP tools—never assume CSS selectors or arbitrar
 - **Permission-gated file uploads:** Use `page_upload_file` (`tab_id`, `element_id`, `expected_revision`, `paths` of 1–10 local file paths) to attach files to an `<input type="file">`. Paths are restricted to user-approved upload directories or explicit human confirmation (`PERMISSION_DENIED` otherwise).
 - **Never** fabricate `element_id`s or reuse them across navigations.
 - **Never** expect password values or hidden fields in `page_snapshot`—they are intentionally omitted/masked.
-- **Handle structured errors** (`TAB_NOT_FOUND`, `STALE_ELEMENT`, `NAVIGATION_IN_PROGRESS`, `TIMEOUT`, `RESOURCE_LIMIT`, `PERMISSION_DENIED`) by waiting or re-snapshotting rather than blind retries.
+- **Handle structured errors** (`TAB_NOT_FOUND`, `STALE_ELEMENT`, `NAVIGATION_IN_PROGRESS`, `TIMEOUT`, `RESOURCE_LIMIT`, `PERMISSION_DENIED`, `VAULT_LOCKED`) by waiting, re-snapshotting, or asking the user to unlock the vault in the `Keys` drawer rather than blind retries.
